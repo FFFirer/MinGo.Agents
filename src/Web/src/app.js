@@ -112,9 +112,14 @@ function show(state) {
     messages.push({ role: "user", text: state.turn.prompt },
       { role: "assistant", text: state.turn.text, tools: state.turn.tools });
   }
-  render(messages.map((message, index) =>
-    h(AgentMessage, { key: index, role: message.role, text: message.text, tools: run?.status === "completed" ? run.tools.map(tool => tool.call.name + " · " + tool.result) : message.tools ?? [] })),
-  el("messages"));
+  render(messages.map((message, index) => {
+    const run = byMessage.get(index);
+    const href = run && "/usage?" + new URLSearchParams({ session: state.session.id, run: run.id });
+    return h("div", { key: index }, h(AgentMessage, {
+      role: message.role, text: message.text,
+      tools: run?.status === "completed" ? run.tools.map(tool => tool.call.name + " · " + tool.result) : message.tools ?? []
+    }), href && h("a", { href }, "Inspect"));
+  }), el("messages"));
   el("empty").hidden = messages.length !== 0;
   el("transcript").scrollTop = el("transcript").scrollHeight;
   syncControls();
