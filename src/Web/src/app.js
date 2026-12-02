@@ -10,6 +10,7 @@ import { readTurn } from "./turn-stream.js";
 const views = new Map();
 let activeId = null;
 let models = [];
+let modelsLoaded = false;
 let selectedModelId = "";
 let navigation = 0;
 
@@ -39,7 +40,14 @@ function syncControls() {
     onSelect: id => { selectedModelId = id; syncControls(); }
   }), el("models"));
   el("prompt").readOnly = busy;
-  el("send").disabled = busy || (existing ? !state.session : !selectedModelId);
+  const modelMissing = modelsLoaded && (existing
+    ? Boolean(state.session && !models.some(model => model.id === state.session.modelId))
+    : models.length === 0);
+  el("model-setup").hidden = !modelMissing;
+  el("model-setup-message").textContent = existing
+    ? "此会话绑定的模型已不可用。你可以查看历史消息，或启用模型后开启新会话。"
+    : "请先添加提供商并启用至少一个模型。";
+  el("send").disabled = busy || modelMissing || (existing ? !state.session : !selectedModelId);
   el("session-actions").hidden = !existing;
   el("session-actions-trigger").disabled = busy || !state.session;
   if (el("session-actions-trigger").disabled) setSessionActionsOpen(false);
@@ -73,7 +81,7 @@ function show(state) {
       { role: "assistant", text: state.turn.text, tools: state.turn.tools });
   }
   render(messages.map((message, index) =>
-    h(AgentMessage, { key: index, role: message.role, text: message.text, tools: message.tools ?? [] })),
+    h(AgentMessage, { key: index, role: message.role, text: message.text, tools: run?.status === "completed" ? run.tools.map(tool => tool.call.name + " · " + tool.result) : message.tools ?? [] })),
   el("messages"));
   el("empty").hidden = messages.length !== 0;
   el("transcript").scrollTop = el("transcript").scrollHeight;
@@ -190,11 +198,6 @@ el("delete").onclick = () => {
 };
 
 el("prompt").oninput = () => { view(activeId).draft = el("prompt").value; };
-el("example").onclick = () => {
-  if (el("prompt").readOnly) return;
-  view(activeId).draft = el("prompt").value = "/time";
-  el("prompt").focus();
-};
 el("stop").onclick = () => {
   view(activeId).turn?.controller.abort();
   syncControls();
@@ -304,6 +307,7 @@ export function startChat(id) {
   void refreshSessions().catch(() => {});
   void json("/models").then(items => {
     models = items;
+    modelsLoaded = true;
     selectedModelId = models[0]?.id ?? "";
     syncControls();
   }).catch(error => {

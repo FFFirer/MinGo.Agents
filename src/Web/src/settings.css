@@ -54,3 +54,18 @@ button.danger:hover:enabled { border-color: #9e2921; background: #fff1ee; }
 @media (prefers-reduced-motion: no-preference) {
   .model-refresh[aria-busy="true"] .icon { animation: feedback-spin .8s linear infinite; }
 }
+
+.tool-browser { display: grid; grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr); gap: 1rem; max-width: 70rem; align-items: start; }
+.tool-list-panel, .tool-details { min-width: 0; padding: 1rem; border: 1px solid #dce7e0; border-radius: .65rem; background: white; }
+.tool-search { display: grid; gap: .4rem; }
+.tool-search input { min-width: 0; width: 100%; padding: .5rem; border: 1px solid #d1ded6; border-radius: .45rem; font: inherit; }
+.tool-list-status { margin: .65rem 0; color: #49665e; font-size: .9rem; }
+.tool-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; max-height: 55dvh; overflow: auto; }
+.tool-list button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+.tool-list button[aria-current] { background: #d6e8df; border-color: #8ab4a2; }
+.tool-details h2 { margin-top: 0; overflow-wrap: anywhere; }
+.tool-details pre { padding: .75rem; border-radius: .45rem; background: #f3f7f4; white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; }
+@media (max-width: 800px) {
+  .tool-browser { grid-template-columns: minmax(0, 1fr); }
+  .tool-list { max-height: 30dvh; }
+}

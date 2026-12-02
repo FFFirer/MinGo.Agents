@@ -54,6 +54,7 @@ app.MapGet("/settings.html", () => Results.Redirect("/settings/providers"));
 app.MapFallbackToFile("/usage", "index.html");
 app.MapFallbackToFile("/", "index.html");
 app.MapFallbackToFile("/sessions/{id:guid}", "index.html");
+app.MapFallbackToFile("/settings/tools", "index.html");
 app.MapFallbackToFile("/settings/providers", "index.html");
 app.MapFallbackToFile("/settings/providers/new", "index.html");
 app.MapFallbackToFile("/settings/providers/{id}/edit", "index.html");

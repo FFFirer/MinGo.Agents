@@ -1,3 +1,4 @@
+export const toolsPath = "/settings/tools";
 export const providersPath = "/settings/providers";
 export const newProviderPath = providersPath + "/new";
 
@@ -15,6 +16,7 @@ export function resolvePage(pathname) {
   const session = /^\/sessions\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(path);
   if (session) return { kind: "chat", id: session[1].toLowerCase() };
   if (path === "/settings" || path === "/settings.html") return { kind: "redirect" };
+  if (path === toolsPath) return { kind: "tools" };
   if (path === providersPath) return { kind: "provider-list" };
   if (path === newProviderPath) return { kind: "provider-new" };
   const edit = /^\/settings\/providers\/([a-zA-Z0-9_-]{1,64})\/edit$/.exec(path);

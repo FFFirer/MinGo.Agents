@@ -1,12 +1,12 @@
 # MinGo.Agents
 
-使用 .NET 10 的可嵌入 Agent 运行时和 ASP.NET Core 独立服务。默认使用离线演示模型，启动后可以直接完成多轮对话与工具调用。
+使用 .NET 10 的可嵌入 Agent 运行时和 ASP.NET Core 独立服务。配置并启用模型后即可开始对话。
 
 ## 调研与首版范围
 
 - Pi Coding Agent 的 SDK 暴露进程内会话、模型和工具，调用方可以订阅运行事件。这里用 `AgentRuntime` 和 `IAsyncEnumerable<AgentEvent>` 提供对应的进程内入口，存储通过 `ISessionStore` 注入。[Pi Coding Agent SDK](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md)
 - OpenCode v2 把服务端能力通过面向资源的客户端和事件流暴露给交互层。这里将模型与会话作为 HTTP 资源，Web UI 使用同一套公开 API，通过 SSE 读取每轮事件。[OpenCode v2 官方仓库中的客户端说明](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/plugin/skill/opencode.md)
-- 最小闭环是选择模型 → 创建或恢复会话 → 提交消息 → 流式返回文本及工具事件 → 持久化本轮 → 继续对话。首版使用固定会话模型、单进程 JSON 存储和一个只读 UTC 时间工具。会话分支、上下文压缩、自定义工具注册、共享事件总线和多用户部署留待后续迭代。
+- 最小闭环是选择模型 → 创建或恢复会话 → 提交消息 → 流式返回文本及工具事件 → 持久化本轮 → 继续对话。当前使用固定会话模型和单进程 JSON 存储，支持宿主注册工具及查询运行记录。
 
 | 模块 | 职责 |
 | --- | --- |
@@ -23,7 +23,7 @@ npm --prefix src/Web run build
 dotnet run --project src/Server
 ```
 
-访问 [MinGo Agent](http://127.0.0.1:5080)。发送任意消息可体验多轮上下文，输入 `/time` 会触发工具调用。服务默认监听回环地址，面向本机单用户，会话目录默认为服务内容根目录下的 `data/sessions`。通过 `Agent__SessionDirectory` 可以覆盖目录。每个目录由一个运行时实例独占写入。
+访问 [MinGo Agent](http://127.0.0.1:5080)。首次使用时，在模型设置中添加提供商并启用至少一个模型，再返回新会话发送消息。服务默认监听回环地址，面向本机单用户，会话目录默认为服务内容根目录下的 `data/sessions`。通过 `Agent__SessionDirectory` 可以覆盖目录。每个目录由一个运行时实例独占写入。
 
 ## 前端开发
 
@@ -70,11 +70,12 @@ dotnet run --project src/Server
 ## 嵌入运行
 
 ```powershell
-dotnet run --project examples/Embedded
-dotnet run --project examples/Embedded -- "第一轮" "/time"
+$env:MINGO_MODEL_ENDPOINT = "http://127.0.0.1:1234/v1/chat/completions"
+$env:MINGO_MODEL_ID = "your-model-id"
+dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 ```
 
-宿主引用 Core，构造 `AgentRuntime` 并传入会话存储、提供商和模型目录。调用 `CreateAsync` 新建会话，或用 `GetAsync` 和已有 ID 找回会话。枚举 `RunAsync` 接收事件，传入取消令牌可停止生成。嵌入调用者负责管理提供商 `HttpClient` 的生命周期。
+将端点和模型 ID 替换为实际值。需要认证时，通过 MINGO_MODEL_API_KEY 提供密钥。宿主引用 Core，构造 `AgentRuntime` 并传入会话存储、提供商和模型目录。调用 `CreateAsync` 新建会话，或用 `GetAsync` 和已有 ID 找回会话。枚举 `RunAsync` 接收事件，传入取消令牌可停止生成。嵌入调用者负责管理提供商 `HttpClient` 的生命周期。
 
 ## HTTP API
 
@@ -92,11 +93,20 @@ dotnet run --project examples/Embedded -- "第一轮" "/time"
 | `DELETE /api/sessions/{id}` | 删除会话 |
 | `POST /api/sessions/{id}/turns` | 根据 `{ text }` 生成并返回 SSE |
 
-事件的 JSON 字段为 `type` 和 `text`。类型包括 `delta`（文本片段）、`tool`（工具结果通知）、`done`（持久化完成）和 `error`（流开始后失败）。同一会话只接受一个正在执行的生成或修改操作，冲突时返回 HTTP 409。浏览器停止或断开连接时，服务取消尚在运行的生成。成功的用户消息和助手回复一起写入会话文件。失败时丢弃未提交的本轮消息，工具事件仅在当前响应流中展示。
+事件保留 `type` 和 `text`，运行时事件包含 `runId`。新增 `run_start` 和 `tool_start`，工具开始及结果事件带结构化 `execution`。同一会话只接受一个正在执行的生成或修改操作，冲突时返回 HTTP 409。浏览器停止或断开连接时，服务取消尚在运行的生成。成功的用户消息和助手回复一起写入会话文件。失败时本轮不进入后续模型的对话上下文，运行记录仍可通过会话详情的 `runs` 查询。
 
 在同一个聊天页面切换会话时，已开始的生成会继续运行。停止按钮只取消当前会话的生成。
 
 Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮。可通过 `Agent:Concurrency:MaxActiveTurns`、`Agent:Concurrency:DefaultMaxActiveTurnsPerProvider` 和 `Agent:Concurrency:Providers:<providerId>:MaxActiveTurns` 配置，重启后生效。容量用尽时立即返回 HTTP 429，响应中的 `code` 为 `global_capacity` 或 `provider_capacity`。
+
+
+### 工具注册与运行记录
+
+参考 [Pi Agent Core](https://github.com/earendil-works/pi/blob/main/packages/agent/README.md#tools) 的工具定义与执行接口，以及 [Pi 会话历史](https://pi.dev/) 对执行记录的保留方式。MinGo 使用现有会话快照原子保存运行记录，旧会话自动获得空的运行列表。
+
+- 宿主可用 `AgentRuntime(..., tools: [...])` 注册工具。定义包含名称、描述和 JSON Schema，执行委托接收 JSON 对象及取消令牌。运行时检查 JSON 对象格式，工具负责检查自身参数约束。省略注册列表时保留 `utc_time`，空列表禁用所有工具。嵌入示例设置 `MINGO_ENABLE_TOOLS=1` 后可调用自定义 `host_name`。
+- 同一模型响应中的工具按顺序执行，各结果回传到对应调用。每次执行前后均保存检查点，成功的对话消息与运行完成状态一同提交。运行记录含输入、输出、模型、时间和工具调用及结果。工具应只返回允许写入会话历史的数据。
+- 正常收尾时，未启动的工具标记为 `skipped`，执行结果无法确认的工具标记为 `unknown`。进程突然退出时，最后的 `running` 检查点仍可能存在，应视为执行结果未确认。运行时不会自动重新执行这些调用。记录通过 `AgentRuntime.GetAsync` 或 `GET /api/sessions/{id}` 读取。
 
 ## 用量分析
 

@@ -53,13 +53,13 @@ export function ChatPage() {
         <div id="empty">
           <span class="mark">M</span>
           <h2>今天想聊什么？</h2>
-          <button id="example" type="button">试试 /time</button>
         </div>
         <div id="messages" />
         <div id="run-links" aria-label="未完成运行的检查入口" />
       </section>
       <footer>
         <div id="status" class="feedback"><span role="status" /><span role="alert" /></div>
+        <p id="model-setup" hidden><span id="model-setup-message" /> <a href={providersPath}>前往模型设置</a></p>
         <form id="composer">
           <input id="task-id" aria-label="任务标识" placeholder="任务标识（可选）" list="task-options" maxLength={120} />
           <datalist id="task-options" />

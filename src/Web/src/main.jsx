@@ -1,6 +1,7 @@
 import { render } from "preact";
 import { AppLayout, SidebarHome } from "./layout.jsx";
 import { ChatPage, ChatSidebar } from "./chat-page.jsx";
+import { ToolsPage } from "./tools-page.jsx";
 import { SettingsPage, SettingsSidebar } from "./settings-page.jsx";
 import { resolvePage, providersPath } from "./routes.js";
 import "./app.css";
@@ -19,6 +20,9 @@ if (location.pathname === "/usage") {
   render(<AppLayout sidebar={<ChatSidebar sessionId={page.id} />}><ChatPage /></AppLayout>, root);
   const { startChat } = await import("./app.js");
   startChat(page.id);
+} else if (page.kind === "tools") {
+  document.title = "工具清单 · MinGo Agent";
+  render(<AppLayout sidebar={<SettingsSidebar page={page} />}><ToolsPage /></AppLayout>, root);
 } else if (page.kind !== "missing") {
   document.title = "设置 · MinGo Agent";
   render(<AppLayout sidebar={<SettingsSidebar page={page} />}><SettingsPage page={page} /></AppLayout>, root);
