@@ -17,6 +17,12 @@ button:disabled { cursor: default; opacity: .55; }
 #sessions:empty { display: none; }
 .sidebar-link, #sessions a { display: block; text-align: left; }
 .sidebar-link, #sessions a { color: inherit; text-decoration: none; border: 1px solid transparent; border-radius: .6rem; padding: .5rem .75rem; background: transparent; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#sessions a { display: flex; align-items: center; gap: .5rem; }
+.session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.session-activity { flex: none; width: .55rem; height: .55rem; border-radius: 50%; background: #2f765e; }
+@media (prefers-reduced-motion: no-preference) {
+  .session-activity { animation: run-pulse 1.3s ease-in-out infinite alternate; }
+}
 .sidebar-link.sidebar-settings { display: inline-grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; font-size: 1.4rem; line-height: 1; }
 .sidebar-link:hover, #sessions a:hover { border-color: #d1ded6; }
 .sidebar-link[aria-current], #sessions a[aria-current] { background: #d6e8df; font-weight: 600; }
@@ -114,4 +120,26 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
 @keyframes feedback-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   [data-state="loading"]::before { animation: none; }
+}
+
+.message.assistant { width: 100%; padding: .35rem 0; background: transparent; border: 0; }
+.tool-activity, .run-status, .run-error { color: #49665e; font-size: .85rem; }
+.tool-activity:not(:last-child), .run-status:not(:last-child) { margin-bottom: .65rem; }
+.message-markdown + .run-status { margin-top: .65rem; }
+.tool-activity summary, .run-error summary { cursor: pointer; }
+.tool-activity summary span + span { margin-inline-start: .6rem; }
+.tool-current { overflow-wrap: anywhere; }
+.tool-activity ul { margin: .4rem 0 0 .35rem; padding: 0 0 0 .8rem; list-style: none; border-inline-start: 1px solid #d1ded6; }
+.tool-activity li { margin-block: .4rem; }
+.tool-name { margin-inline-end: .6rem; font-weight: 600; }
+.tool-activity pre { margin: .25rem 0; padding: .5rem .65rem; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #eef4f0; border-radius: .4rem; }
+.run-status { display: flex; align-items: center; gap: .5rem; }
+.run-indicator { width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: currentColor; }
+.run-running .run-indicator, .run-stopping .run-indicator { animation: run-pulse 1.3s ease-in-out infinite alternate; }
+.run-failed, .activity-error { color: #a33837; }
+.run-stopped, .run-cancelled, .run-interrupted { color: #795321; }
+.run-error > div { margin: .35rem 0; white-space: pre-wrap; }
+@keyframes run-pulse { to { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) {
+  .run-running .run-indicator, .run-stopping .run-indicator { animation: none; }
 }

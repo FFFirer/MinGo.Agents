@@ -28,7 +28,14 @@ export async function loadSessionLinks() {
   const links = items.map(item => {
     const link = document.createElement("a");
     link.href = sessionPath(item.id);
-    link.textContent = item.title;
+    const title = document.createElement("span");
+    title.className = "session-title";
+    title.textContent = item.title;
+    const indicator = document.createElement("span");
+    indicator.className = "session-activity";
+    indicator.hidden = true;
+    indicator.setAttribute("aria-hidden", "true");
+    link.append(title, indicator);
     link.dataset.id = item.id;
     link.dataset.title = item.title;
     return link;

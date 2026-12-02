@@ -18,9 +18,10 @@ let workspaces = { enabled: false, items: [] };
 let selectedWorkspaceId = "";
 let selectedPresetId = "";
 let navigation = 0;
+let displayedId;
 
 function view(id) {
-  if (!views.has(id)) views.set(id, { session: null, draft: "" });
+  if (!views.has(id)) views.set(id, { session: null, draft: "", attempts: [] });
   return views.get(id);
 }
 
@@ -30,7 +31,14 @@ function syncSidebar() {
     if (id === activeId) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
     const title = link.dataset.title;
-    if (id && title) link.textContent = views.get(id)?.turn ? title + " · 生成中" : title;
+    if (!id) continue;
+    const status = views.get(id)?.turn?.status;
+    const indicator = link.querySelector(".session-activity");
+    const label = status === "stopping" ? "正在停止" : "正在生成";
+    indicator.hidden = status !== "running" && status !== "stopping";
+    indicator.title = indicator.hidden ? "" : label;
+    if (indicator.hidden) link.removeAttribute("aria-label");
+    else link.setAttribute("aria-label", title + "，" + label);
   }
 }
 
@@ -83,7 +91,7 @@ function syncControls() {
   el("session-actions").hidden = !existing;
   el("session-actions-trigger").disabled = busy || !state.session;
   if (el("session-actions-trigger").disabled) setSessionActionsOpen(false);
-  el("stop").hidden = !state.turn || state.turn.committed;
+  el("stop").hidden = !state.turn || state.turn.status !== "running";
   el("stop").disabled = state.turn?.controller.signal.aborted ?? false;
   setFeedback(el("status"), state.feedback?.text ?? "", state.feedback?.level);
   syncSidebar();
@@ -98,31 +106,78 @@ function show(state) {
   el("provider").textContent = state.session?.modelId ?? "";
   el("prompt").value = state.draft;
   const runs = state.session?.runs ?? [];
-  const byMessage = new Map(runs.map(run => [run.assistantMessageIndex, run]));
-  const analyze = new URLSearchParams({ session: state.session?.id ?? "" });
   el("run-links").replaceChildren(...runs.filter(run => run.assistantMessageIndex == null).map(run => {
     const link = document.createElement("a");
-    analyze.set("run", run.id);
-    link.href = "/usage?" + analyze;
+    const query = new URLSearchParams({ session: state.session.id, run: run.id });
+    link.href = "/usage?" + query;
     link.textContent = "Inspect · " + new Date(run.startedAt).toLocaleString("zh-CN");
     return link;
   }));
-  const messages = [...(state.session?.messages ?? [])];
-  if (state.turn) {
-    messages.push({ role: "user", text: state.turn.prompt },
-      { role: "assistant", text: state.turn.text, tools: state.turn.tools });
-  }
-  render(messages.map((message, index) => {
-    const run = byMessage.get(index);
-    const href = run && "/usage?" + new URLSearchParams({ session: state.session.id, run: run.id });
-    return h("div", { key: index }, h(AgentMessage, {
-      role: message.role, text: message.text,
-      tools: run?.status === "completed" ? run.tools.map(tool => tool.call.name + " · " + tool.result) : message.tools ?? []
-    }), href && h("a", { href }, "Inspect"));
+  const transcript = el("transcript");
+  const follow = displayedId !== activeId ||
+    transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
+  displayedId = activeId;
+  const messages = transcriptMessages(state);
+  render(messages.map(message => {
+    const href = message.role === "assistant" && message.runId && state.session?.id
+      ? "/usage?" + new URLSearchParams({ session: state.session.id, run: message.runId }) : null;
+    return h("div", { key: message.key }, h(AgentMessage, { tools: [], ...message }),
+      href && h("a", { href }, "Inspect"));
   }), el("messages"));
   el("empty").hidden = messages.length !== 0;
-  el("transcript").scrollTop = el("transcript").scrollHeight;
+  if (follow) transcript.scrollTop = transcript.scrollHeight;
   syncControls();
+}
+
+function transcriptMessages(state) {
+  const history = state.session?.messages ?? [];
+  const runs = state.session?.runs ?? [];
+  const completed = new Map();
+  const attempts = new Map();
+  const localById = new Map(state.attempts.map(turn => [turn.runId, turn]));
+  let position = 0;
+
+  function addAttempt(at, turn) {
+    if (!attempts.has(at)) attempts.set(at, []);
+    attempts.get(at).push(turn);
+  }
+
+  for (const run of runs) {
+    if (run.status === "completed" && Number.isInteger(run.assistantMessageIndex)) {
+      completed.set(run.assistantMessageIndex, run);
+      position = run.assistantMessageIndex + 1;
+    } else if (run.id !== state.turn?.runId) {
+      const local = localById.get(run.id);
+      addAttempt(local?.position ?? position, {
+        prompt: run.input, text: run.output || local?.text,
+        tools: run.status === "running" && local ? local.tools : run.tools,
+        status: local?.status ?? run.status,
+        error: local?.error, key: local?.key ?? run.id, runId: run.id
+      });
+    }
+  }
+
+  for (const turn of state.attempts) {
+    if (!runs.some(run => run.id === turn.runId)) addAttempt(turn.position, turn);
+  }
+
+  const messages = [];
+  function appendAttempt(turn) {
+    messages.push({ role: "user", text: turn.prompt, key: turn.key + "-prompt" },
+      { ...turn, role: "assistant" });
+  }
+
+  for (let index = 0; index <= history.length; index++) {
+    for (const turn of attempts.get(index) ?? []) appendAttempt(turn);
+    if (index === history.length) break;
+    const run = completed.get(index);
+    messages.push({ ...history[index], key: run?.id ?? history[index].key ?? "message-" + index,
+      runId: run?.id, tools: run?.tools ?? history[index].tools ?? [] });
+  }
+  if (state.turn && !runs.some(run => run.id === state.turn.runId && run.status === "completed")) {
+    appendAttempt(state.turn);
+  }
+  return messages;
 }
 
 async function refreshSessions() {
@@ -236,8 +291,11 @@ el("delete").onclick = () => {
 
 el("prompt").oninput = () => { view(activeId).draft = el("prompt").value; };
 el("stop").onclick = () => {
-  view(activeId).turn?.controller.abort();
-  syncControls();
+  const state = view(activeId);
+  if (state.turn?.status !== "running") return;
+  state.turn.status = "stopping";
+  state.turn.controller.abort();
+  show(state);
 };
 el("prompt").addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -246,28 +304,42 @@ el("prompt").addEventListener("keydown", event => {
   }
 });
 
-async function generate(id, state, prompt) {
-  const turn = { prompt, text: "", tools: [], controller: new AbortController(), committed: false };
+async function generate(id, state, submittedDraft) {
+  const prompt = submittedDraft.trim();
+  const turn = {
+    prompt, text: "", tools: [], controller: new AbortController(),
+    status: "running", position: state.session.messages.length
+  };
+  turn.key = "attempt-" + turn.position + "-" + state.attempts.length;
   state.turn = turn;
-  state.feedback = { text: "正在生成…", level: "loading" };
+  state.feedback = null;
   show(state);
   let response;
   let refreshHistory = false;
+  let restoreDraft = false;
   try {
     response = await request("/sessions/" + id + "/turns", "POST", { text: prompt, taskId: el("task-id").value.trim() || null }, turn.controller.signal);
     await readTurn(response, update => {
       if (state.turn !== turn) return;
       if (update.type === "delta") turn.text += update.text;
-      if (update.type === "tool") turn.tools.push(update.text);
+      if (update.runId) turn.runId = update.runId;
+      if (update.execution) {
+        const index = turn.tools.findIndex(tool => tool.call.id === update.execution.call.id);
+        if (index === -1) turn.tools.push(update.execution);
+        else turn.tools[index] = update.execution;
+      }
       if (activeId === id) show(state);
     });
-    turn.committed = true;
-    state.draft = "";
+    turn.status = "completed";
     state.feedback = null;
     refreshHistory = true;
   } catch (error) {
     const stopped = turn.controller.signal.aborted;
-    state.feedback = { text: stopped ? "已停止生成。" : error.message, level: stopped ? undefined : "error" };
+    restoreDraft = !stopped && !response;
+    turn.status = stopped ? "stopped" : "failed";
+    turn.error = stopped ? null : error.message;
+    turn.tools = turn.tools.map(tool => tool.status === "running" ? { ...tool, status: "unknown" } : tool);
+    show(state);
     refreshHistory = Boolean(response) || stopped || error instanceof TypeError;
   }
 
@@ -276,17 +348,19 @@ async function generate(id, state, prompt) {
     try {
       state.session = await json("/sessions/" + id);
       if (state.session.messages.length > previousCount) {
-        state.draft = "";
+        restoreDraft = false;
         state.feedback = null;
       }
     } catch {
-      if (turn.committed) {
+      if (turn.status === "completed") {
         state.session.messages.push({ role: "user", text: prompt },
           { role: "assistant", text: turn.text, tools: turn.tools });
       }
       state.feedback = { text: "暂时无法确认最新历史，请刷新会话。", level: "error" };
     }
   }
+  if (restoreDraft && !state.draft) state.draft = submittedDraft;
+  if (turn.status !== "completed") state.attempts.push(turn);
   state.turn = null;
   show(state);
   void refreshSessions().catch(() => {});
@@ -297,8 +371,10 @@ el("composer").onsubmit = async event => {
   if (el("send").disabled) return;
   let id = activeId;
   let state = view(id);
-  const prompt = state.draft.trim();
+  const submittedDraft = state.draft;
+  const prompt = submittedDraft.trim();
   if (!prompt) return;
+  state.draft = "";
   if (!id) {
     const draft = state;
     const sequence = navigation;
@@ -314,8 +390,6 @@ el("composer").onsubmit = async event => {
       id = session.id;
       state = view(id);
       state.session = session;
-      state.draft = draft.draft;
-      draft.draft = "";
       draft.feedback = null;
       if (activeId === null && sequence === navigation) {
         activeId = id;
@@ -323,6 +397,7 @@ el("composer").onsubmit = async event => {
       }
       void refreshSessions().catch(() => {});
     } catch (error) {
+      if (!draft.draft) draft.draft = submittedDraft;
       draft.feedback = { text: error.message, level: "error" };
       return;
     } finally {
@@ -330,7 +405,7 @@ el("composer").onsubmit = async event => {
       show(draft);
     }
   }
-  await generate(id, state, prompt);
+  await generate(id, state, submittedDraft);
 };
 
 export function startChat(id) {
