@@ -39,9 +39,13 @@ export function ChatPage() {
   return <main class="chat-page">
       <header>
         <div><h1 id="title">新会话</h1><small id="provider" /></div>
-        <div class="actions">
-          <button id="rename" type="button" hidden>重命名</button>
-          <button id="delete" type="button" hidden>删除</button>
+        <div id="session-actions" class="session-actions" hidden>
+          <button id="session-actions-trigger" type="button" aria-label="更多操作" title="更多操作"
+            aria-expanded="false" aria-controls="session-actions-panel">⋯</button>
+          <div id="session-actions-panel" class="session-actions-panel" hidden>
+            <button id="rename" type="button">重命名</button>
+            <button id="delete" type="button">删除</button>
+          </div>
         </div>
       </header>
       <section id="transcript" aria-label="对话内容" tabIndex={0}>

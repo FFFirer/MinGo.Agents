@@ -24,7 +24,13 @@ button:disabled { cursor: default; opacity: .55; }
 .chat-page header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; border-bottom: 1px solid #dce7e0; padding: 1rem 1.5rem; }
 h1 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 small, .feedback { color: #49665e; }
-.actions, .composer-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.composer-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.session-actions { position: relative; flex: none; }
+#session-actions-trigger { min-width: 2.75rem; min-height: 2.75rem; }
+.session-actions-panel { position: absolute; z-index: 2; inset-inline-end: 0; top: calc(100% + .4rem); min-width: 8rem; display: grid; padding: .35rem; background: white; border: 1px solid #d1ded6; border-radius: .75rem; box-shadow: 0 .5rem 1.5rem #182b2820; }
+.session-actions-panel button { text-align: start; white-space: nowrap; border-color: transparent; }
+.session-actions-panel button:hover { background: #eaf4ee; }
+.session-actions-panel #delete { color: #a32c2c; }
 #transcript { overflow: auto; padding: 1.5rem; }
 #empty { text-align: center; padding: clamp(2rem,15vh,9rem) 0; }
 #messages, footer { width: min(100%, 53rem); margin: 0 auto; }

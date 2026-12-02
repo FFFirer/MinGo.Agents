@@ -40,10 +40,9 @@ function syncControls() {
   }), el("models"));
   el("prompt").readOnly = busy;
   el("send").disabled = busy || (existing ? !state.session : !selectedModelId);
-  for (const id of ["rename", "delete"]) {
-    el(id).hidden = !existing;
-    el(id).disabled = busy || !state.session;
-  }
+  el("session-actions").hidden = !existing;
+  el("session-actions-trigger").disabled = busy || !state.session;
+  if (el("session-actions-trigger").disabled) setSessionActionsOpen(false);
   el("stop").hidden = !state.turn || state.turn.committed;
   el("stop").disabled = state.turn?.controller.signal.aborted ?? false;
   setFeedback(el("status"), state.feedback?.text ?? "", state.feedback?.level);
@@ -77,6 +76,7 @@ async function refreshSessions() {
 }
 
 async function navigate(id, push = false) {
+  setSessionActionsOpen(false);
   const sequence = ++navigation;
   activeId = id;
   if (push) history.pushState(null, "", id ? sessionPath(id) : "/");
@@ -138,13 +138,36 @@ async function mutate(label, action) {
   }
 }
 
+function setSessionActionsOpen(open, restoreFocus = false) {
+  el("session-actions-panel").hidden = !open;
+  const trigger = el("session-actions-trigger");
+  trigger.setAttribute("aria-expanded", String(open));
+  if (restoreFocus) trigger.focus();
+}
+
+el("session-actions-trigger").onclick = () => {
+  setSessionActionsOpen(el("session-actions-panel").hidden);
+};
+for (const type of ["pointerdown", "focusin"]) {
+  document.addEventListener(type, event => {
+    if (!el("session-actions").contains(event.target)) setSessionActionsOpen(false);
+  });
+}
+el("session-actions").onkeydown = event => {
+  if (event.key !== "Escape" || el("session-actions-panel").hidden) return;
+  event.preventDefault();
+  setSessionActionsOpen(false, true);
+};
+
 el("rename").onclick = () => {
+  setSessionActionsOpen(false, true);
   const title = window.prompt("会话名称", view(activeId).session.title);
   if (title !== null) void mutate("正在重命名会话…", async (id, state) => {
     state.session = await json("/sessions/" + id, "PATCH", { title });
   });
 };
 el("delete").onclick = () => {
+  setSessionActionsOpen(false, true);
   if (!window.confirm(`删除会话「${view(activeId).session.title}」？`)) return;
   void mutate("正在删除会话…", async id => {
     await request("/sessions/" + id, "DELETE");
