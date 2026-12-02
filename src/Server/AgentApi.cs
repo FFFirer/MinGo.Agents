@@ -23,6 +23,8 @@ internal static class AgentApi
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             return await next(context);
         });
+        settings.MapGet("/tools", (AgentRuntime agent) => agent.ListTools());
+
         settings.MapGet("/providers", (ProviderSettings store) =>
             store.Current.Select(p => ProviderView(p, store)));
         settings.MapGet("/providers/{id}", (string id, ProviderSettings store) =>

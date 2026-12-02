@@ -3,13 +3,19 @@ using System.Runtime.CompilerServices;
 namespace MinGo.Agents.Core;
 
 public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider> providers,
-    IEnumerable<AgentModel> models, TurnAdmission? admission = null)
+    IEnumerable<AgentModel> models, TurnAdmission? admission = null, IEnumerable<AgentTool>? tools = null)
 {
+    private readonly Dictionary<string, AgentTool> toolRegistry = (tools ?? [AgentTool.UtcTime])
+        .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
+
     private volatile AgentModelCatalog catalog = new(providers, models);
     public void SetModelCatalog(AgentModelCatalog next) => catalog = next;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> active = new();
 
     public AgentModel[] Models => catalog.Models.Values.ToArray();
+
+    public AgentToolDefinition[] ListTools() => toolRegistry.Values.Select(tool => tool.Definition)
+        .OrderBy(tool => tool.Name, StringComparer.Ordinal).ToArray();
 
     public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
     public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => store.GetAsync(id, ct);
@@ -53,9 +59,14 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         Enter(id);
         string? admittedProvider = null;
+        AgentSession? session = null;
+        AgentRun? run = null;
+        var executions = new List<ToolExecution>();
+        var response = new System.Text.StringBuilder();
+        var saved = false;
         try
         {
-            var session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
+            session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
             var current = catalog;
             if (!current.Models.TryGetValue(session.ModelId, out var model))
                 throw new InvalidOperationException("The session model is no longer configured.");
@@ -65,47 +76,125 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
             admittedProvider = model.Provider;
             var history = session.Messages.ToList();
             history.Add(new AgentMessage("user", prompt.Trim()));
-            var response = new System.Text.StringBuilder();
+            var definitions = toolRegistry.Values.Select(tool => tool.Definition).ToArray();
+            run = new AgentRun(Guid.NewGuid(), model.Id, prompt.Trim(), DateTimeOffset.UtcNow, "running", []);
+            await SaveRunAsync(session, run, ct);
+            yield return new AgentEvent("run_start") { RunId = run.Id };
             var context = history.ToList();
             for (var round = 0; ; round++)
             {
                 if (round == 4)
                     throw new InvalidOperationException("Tool round limit reached.");
 
-                ToolCall? call = null;
+                var calls = new List<ToolCall>();
                 var step = new System.Text.StringBuilder();
-                await foreach (var update in provider.GenerateAsync(id, model.Name, context.ToArray(), ct).WithCancellation(ct))
+                await foreach (var update in provider.GenerateAsync(id, model.Name, context.ToArray(), definitions, ct).WithCancellation(ct))
                 {
                     if (update.Text is { Length: > 0 } delta)
                     {
                         step.Append(delta);
                         response.Append(delta);
-                        yield return new AgentEvent("delta", delta);
+                        yield return new AgentEvent("delta", delta) { RunId = run.Id };
                     }
-                    if (update.Tool is not null) call = update.Tool;
+                    if (update.Tool is not null) calls.Add(update.Tool);
                 }
-                if (call is null) break;
+                if (calls.Count == 0) break;
+                if (calls.Any(call => string.IsNullOrWhiteSpace(call.Id)) ||
+                    calls.Select(call => call.Id).Distinct(StringComparer.Ordinal).Count() != calls.Count)
+                    throw new InvalidOperationException("Provider returned invalid tool call IDs.");
 
-                var result = call.Name == "utc_time"
-                    ? DateTimeOffset.UtcNow.ToString("O")
-                    : "Unknown tool.";
-                context.Add(new AgentMessage("assistant", step.ToString(), call));
-                context.Add(new AgentMessage("tool", result, call));
-                yield return new AgentEvent("tool", call.Name + " · " + result);
+                var first = executions.Count;
+                executions.AddRange(calls.Select(call => new ToolExecution(round, call, "pending")));
+                await SaveRunAsync(session, run with { Tools = executions.ToArray() }, ct);
+                context.Add(new AgentMessage("assistant", step.ToString(), calls[0]) { Calls = calls.ToArray() });
+                for (var index = first; index < executions.Count; index++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var execution = executions[index] with { Status = "running" };
+                    executions[index] = execution;
+                    await SaveRunAsync(session, run with { Tools = executions.ToArray() }, ct);
+                    yield return new AgentEvent("tool_start") { RunId = run.Id, Execution = execution };
+                    execution = await ExecuteAsync(execution, ct);
+                    executions[index] = execution;
+                    await SaveRunAsync(session, run with { Tools = executions.ToArray() }, ct);
+                    context.Add(new AgentMessage("tool", execution.Result!, execution.Call)
+                    {
+                        ToolError = execution.Status == "failed"
+                    });
+                    yield return new AgentEvent("tool", execution.Call.Name + " · " + execution.Result)
+                    {
+                        RunId = run.Id, Execution = execution
+                    };
+                }
             }
 
             if (response.Length == 0)
                 throw new InvalidOperationException("The model returned no text.");
             history.Add(new AgentMessage("assistant", response.ToString()));
-            await store.SaveAsync(session with { Messages = history.ToArray(), UpdatedAt = DateTimeOffset.UtcNow }, ct);
+            await SaveRunAsync(session with { Messages = history.ToArray() }, run with
+            {
+                Status = "completed", Tools = executions.ToArray(), Output = response.ToString(),
+                AssistantMessageIndex = history.Count - 1,
+                EndedAt = DateTimeOffset.UtcNow
+            }, ct);
+            saved = true;
             admission?.Exit(admittedProvider);
             admittedProvider = null;
-            yield return new AgentEvent("done");
+            yield return new AgentEvent("done") { RunId = run.Id };
         }
         finally
         {
-            if (admittedProvider is not null) admission?.Exit(admittedProvider);
-            active.TryRemove(id, out _);
+            try
+            {
+                if (!saved && run is not null && session is not null)
+                {
+                    var tools = executions.Select(execution => execution.Status switch
+                    {
+                        "running" => execution with { Status = "unknown" },
+                        "pending" => execution with { Status = "skipped" },
+                        _ => execution
+                    }).ToArray();
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await SaveRunAsync(session, run with
+                    {
+                        Status = ct.IsCancellationRequested ? "cancelled" : "interrupted",
+                        Tools = tools, Output = response.ToString(), EndedAt = DateTimeOffset.UtcNow
+                    }, cleanup.Token);
+                }
+            }
+            finally
+            {
+                if (admittedProvider is not null) admission?.Exit(admittedProvider);
+                active.TryRemove(id, out _);
+            }
+        }
+    }
+
+    private Task SaveRunAsync(AgentSession session, AgentRun run, CancellationToken ct) =>
+        store.SaveAsync(session with { Runs = [.. session.Runs, run], UpdatedAt = DateTimeOffset.UtcNow }, ct);
+
+    private async ValueTask<ToolExecution> ExecuteAsync(ToolExecution execution, CancellationToken ct)
+    {
+        if (!toolRegistry.TryGetValue(execution.Call.Name, out var tool))
+            return execution with { Status = "failed", Result = "Unknown tool." };
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(execution.Call.Arguments);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return execution with { Status = "failed", Result = "Tool arguments must be a JSON object." };
+            ct.ThrowIfCancellationRequested();
+            var output = await tool.Execute(document.RootElement, ct);
+            return execution with { Status = "completed", Result = output };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (System.Text.Json.JsonException)
+        {
+            return execution with { Status = "failed", Result = "Invalid tool arguments." };
+        }
+        catch (Exception)
+        {
+            return execution with { Status = "failed", Result = "Tool execution failed." };
         }
     }
 

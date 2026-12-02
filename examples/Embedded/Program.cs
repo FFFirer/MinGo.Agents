@@ -1,13 +1,31 @@
+using System.Text.Json;
 using MinGo.Agents.Core;
 
+var model = Environment.GetEnvironmentVariable("MINGO_MODEL_ID");
+if (!Uri.TryCreate(Environment.GetEnvironmentVariable("MINGO_MODEL_ENDPOINT"), UriKind.Absolute, out var endpoint) ||
+    endpoint.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(model) || args.Length == 0)
+{
+    Console.Error.WriteLine("Set MINGO_MODEL_ENDPOINT and MINGO_MODEL_ID, then pass one or more prompts.");
+    return;
+}
+
+using var http = new HttpClient();
+var enableTools = Environment.GetEnvironmentVariable("MINGO_ENABLE_TOOLS") == "1";
+var provider = new OpenAiCompatibleProvider("compatible", http, endpoint,
+    Environment.GetEnvironmentVariable("MINGO_MODEL_API_KEY")) { EnableTools = enableTools };
 var store = new FileSessionStore(Path.Combine(AppContext.BaseDirectory, "sessions"));
-var agent = new AgentRuntime(store, [new DemoProvider()], [new AgentModel("demo", "demo", "Demo")]);
-var session = await agent.CreateAsync("demo", "Embedded sample");
+var hostTool = new AgentTool(
+    new("host_name", "Get the display name of the embedding application.",
+        JsonSerializer.SerializeToElement(new { type = "object", properties = new Dictionary<string, object>() })),
+    (_, _) => ValueTask.FromResult("MinGo Embedded"));
+var agent = new AgentRuntime(store, [provider], [new AgentModel(model, provider.Id, model)],
+    tools: [AgentTool.UtcTime, hostTool]);
+var session = await agent.CreateAsync(model, "Embedded sample");
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 
-foreach (var prompt in args.Length == 0 ? new[] { "Hello from the host process", "/time" } : args)
+foreach (var prompt in args)
 {
     Console.WriteLine($"> {prompt}");
     try

@@ -43,9 +43,9 @@ internal sealed class ProviderSettings
 
     public (IModelProvider[] Providers, AgentModel[] Models) Build(ProviderSetting[] settings)
     {
-        var providers = new List<IModelProvider> { new DemoProvider() };
-        var models = new List<AgentModel> { new("demo", "demo", "本地演示") };
-        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "demo" };
+        var providers = new List<IModelProvider>();
+        var models = new List<AgentModel>();
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var setting in settings)
         {
             if (setting?.Id is not { Length: > 0 and <= 64 } id ||

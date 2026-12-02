@@ -19,26 +19,27 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
     {
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
-    private static readonly object Parameters = new { type = "object", properties = new Dictionary<string, object>() };
-    private const string ToolName = "utc_time";
-    private const string ToolDescription = "Get the current UTC time.";
     public string Id => id;
 
     public IAsyncEnumerable<ModelUpdate> GenerateAsync(string model, IReadOnlyList<AgentMessage> history,
         CancellationToken cancellationToken) => GenerateAsync(Guid.NewGuid(), model, history, cancellationToken);
 
+    public IAsyncEnumerable<ModelUpdate> GenerateAsync(Guid sessionId, string model,
+        IReadOnlyList<AgentMessage> history, CancellationToken cancellationToken) =>
+        GenerateAsync(sessionId, model, history, [AgentTool.UtcTime.Definition], cancellationToken);
+
     public async IAsyncEnumerable<ModelUpdate> GenerateAsync(Guid sessionId, string model,
-        IReadOnlyList<AgentMessage> history, [EnumeratorCancellation] CancellationToken cancellationToken)
+        IReadOnlyList<AgentMessage> history, IReadOnlyList<AgentToolDefinition> definitions, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var key = getApiKey();
         var route = models[model];
         var available = (route.Protocols ?? [new ModelProtocol(route.Protocol)]).Where(p => p.Streaming && (p.InputModalities is not { Length: > 0 } || p.InputModalities.Contains("text")));
         var preferred = available.OrderByDescending(p => p.Id == route.Protocol).ToArray();
         // An explicit lack of tool support makes that route unsuitable for tool-enabled turns.
-        var selected = (enableTools ? preferred.FirstOrDefault(p => p.Tools != false) : null)
+        var selected = (enableTools && definitions.Count > 0 ? preferred.FirstOrDefault(p => p.Tools != false) : null)
             ?? preferred.FirstOrDefault()
             ?? throw new InvalidOperationException("No protocol can stream text for this model.");
-        var tools = enableTools && selected.Tools != false;
+        var tools = enableTools && selected.Tools != false && definitions.Count > 0;
         var protocol = selected.Id;
         var uri = endpoint(protocol, model);
         var session = sendSession ? $"ses_{sessionId:N}" : null;
@@ -51,7 +52,7 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
                 OutputTokenParameter = chatTokenParameter,
                 SessionHeader = session
             };
-            await foreach (var update in chat.GenerateAsync(model, history, cancellationToken))
+            await foreach (var update in chat.GenerateAsync(sessionId, model, history, definitions, cancellationToken))
                 yield return update;
             yield break;
         }
@@ -65,35 +66,31 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
         {
             "responses" => new
             {
-                model, stream = true, store = false, parallel_tool_calls = tools ? false : (bool?)null,
+                model, stream = true, store = false,
                 max_output_tokens = maxOutputTokens,
                 input = history.SelectMany(ResponsesInput),
-                tools = tools ? new[] { new { type = "function", name = ToolName, description = ToolDescription,
-                    parameters = new { type = "object", properties = new Dictionary<string, object>(),
-                        additionalProperties = false }, strict = true } } : null
+                tools = tools ? definitions.Select(tool => new { type = "function", name = tool.Name,
+                    description = tool.Description, parameters = tool.Parameters }) : null
             },
             "messages" => new
             {
                 model, stream = true, max_tokens = maxOutputTokens ?? 4096,
-                messages = history.Select(m => new { role = m.Role == "tool" ? "user" : m.Role, content = AnthropicContent(m) }),
-                tools = tools ? new[] { new { name = ToolName, description = ToolDescription, input_schema = Parameters } } : null
+                messages = GroupMessages(history, AnthropicContent).Select(m => new { role = m.Role, content = m.Content }),
+                tools = tools ? definitions.Select(tool => new { name = tool.Name, description = tool.Description, input_schema = tool.Parameters }) : null
             },
             _ => new
             {
                 generationConfig = maxOutputTokens is { } limit ? new { maxOutputTokens = limit } : null,
-                contents = history.Select(m => new { role = m.Role == "assistant" ? "model" : "user", parts = GoogleParts(m) }),
-                tools = tools ? new[] { new { functionDeclarations = new[] { new { name = ToolName,
-                    description = ToolDescription, parameters = Parameters } } } } : null
+                contents = GroupMessages(history, GoogleParts).Select(m => new { role = m.Role == "assistant" ? "model" : "user", parts = m.Content }),
+                tools = tools ? new[] { new { functionDeclarations = definitions } } : null
             }
         }, options: Json);
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cancellationToken));
-        ToolCall? call = null;
-        string? anthropicId = null;
-        string? anthropicName = null;
-        var anthropicArgs = new StringBuilder();
+        var calls = new List<ToolCall>();
+        var pending = new SortedDictionary<int, (string Id, string Name, JsonElement Input, StringBuilder Arguments)>();
         var complete = false;
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
@@ -118,7 +115,7 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
                     if (part.TryGetProperty("thought", out var thought) && thought.GetBoolean()) continue;
                     if (part.TryGetProperty("text", out var delta)) yield return new ModelUpdate(delta.GetString());
                     if (part.TryGetProperty("functionCall", out var function))
-                        call = SingleCall(call, new ToolCall(Guid.NewGuid().ToString("N"),
+                        calls.Add(new ToolCall(Guid.NewGuid().ToString("N"),
                             function.GetProperty("name").GetString()!,
                             function.TryGetProperty("args", out var args) ? args.GetRawText() : "{}")
                         {
@@ -136,35 +133,35 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
                 case "response.output_item.done":
                     var output = item.GetProperty("item");
                     if (output.GetProperty("type").GetString() == "function_call")
-                        call = SingleCall(call, new ToolCall(output.GetProperty("call_id").GetString()!,
+                        calls.Add(new ToolCall(output.GetProperty("call_id").GetString()!,
                             output.GetProperty("name").GetString()!, output.GetProperty("arguments").GetString()!));
                     break;
                 case "content_block_start":
                     var block = item.GetProperty("content_block");
                     if (block.GetProperty("type").GetString() == "tool_use")
                     {
-                        if (anthropicId is not null)
-                            throw new InvalidOperationException("Provider returned parallel tool calls.");
-                        anthropicId = block.GetProperty("id").GetString();
-                        anthropicName = block.GetProperty("name").GetString();
+                        pending.Add(item.GetProperty("index").GetInt32(),
+                            (block.GetProperty("id").GetString()!, block.GetProperty("name").GetString()!,
+                            block.GetProperty("input").Clone(), new StringBuilder()));
                     }
                     break;
                 case "content_block_delta":
                     var change = item.GetProperty("delta");
                     if (change.TryGetProperty("text", out var text)) yield return new ModelUpdate(text.GetString());
-                    if (change.TryGetProperty("partial_json", out var json)) anthropicArgs.Append(json.GetString());
+                    if (change.TryGetProperty("partial_json", out var json))
+                        pending[item.GetProperty("index").GetInt32()].Arguments.Append(json.GetString());
                     break;
                 case "message_delta":
                     complete = item.GetProperty("delta").GetProperty("stop_reason").GetString() is "end_turn" or "tool_use" or "stop_sequence";
                     break;
                 case "message_stop":
                     if (!complete) throw new InvalidOperationException("Provider did not finish its response.");
-                    if (anthropicId is not null)
-                        call = new ToolCall(anthropicId, anthropicName!, anthropicArgs.Length == 0 ? "{}" : anthropicArgs.ToString());
-                    if (call is not null) yield return new ModelUpdate(Tool: call);
+                    foreach (var part in pending.Values)
+                        yield return new ModelUpdate(Tool: new ToolCall(part.Id, part.Name,
+                            part.Arguments.Length == 0 ? part.Input.GetRawText() : part.Arguments.ToString()));
                     yield break;
                 case "response.completed":
-                    if (call is not null) yield return new ModelUpdate(Tool: call);
+                    foreach (var call in calls) yield return new ModelUpdate(Tool: call);
                     yield break;
                 case "error":
                 case "response.failed":
@@ -175,11 +172,38 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
 
         if (protocol != "generate-content" || !complete)
             throw new InvalidOperationException("Provider did not finish its response.");
-        if (call is not null) yield return new ModelUpdate(Tool: call);
+        foreach (var call in calls) yield return new ModelUpdate(Tool: call);
     }
 
-    private static ToolCall SingleCall(ToolCall? current, ToolCall next) => current is null
-        ? next : throw new InvalidOperationException("Provider returned parallel tool calls.");
+    private static IEnumerable<(string Role, object[] Content)> GroupMessages(
+        IReadOnlyList<AgentMessage> history, Func<AgentMessage, IEnumerable<object>> content)
+    {
+        for (var index = 0; index < history.Count; index++)
+        {
+            var message = history[index];
+            if (message.Role != "tool")
+            {
+                yield return (message.Role, content(message).ToArray());
+                continue;
+            }
+
+            var results = new List<object>(content(message));
+            while (index + 1 < history.Count && history[index + 1].Role == "tool")
+                results.AddRange(content(history[++index]));
+            yield return ("user", results.ToArray());
+        }
+    }
+
+    private static JsonElement Arguments(ToolCall call)
+    {
+        try
+        {
+            var value = JsonSerializer.Deserialize<JsonElement>(call.Arguments);
+            if (value.ValueKind == JsonValueKind.Object) return value;
+        }
+        catch (JsonException) { }
+        return JsonSerializer.SerializeToElement(new { });
+    }
 
     private static IEnumerable<object> ResponsesInput(AgentMessage message)
     {
@@ -190,30 +214,39 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
         }
         if (message.Text.Length > 0)
             yield return new { role = message.Role, content = message.Text };
-        if (message.Call is { } call)
+        foreach (var call in message.ToolCalls)
             yield return new { type = "function_call", call_id = call.Id, name = call.Name, arguments = call.Arguments };
     }
 
-    private static object[] AnthropicContent(AgentMessage message)
+    private static IEnumerable<object> AnthropicContent(AgentMessage message)
     {
         if (message.Role == "tool")
-            return [new { type = "tool_result", tool_use_id = message.Call!.Id, content = message.Text }];
-        if (message.Call is not { } call)
-            return [new { type = "text", text = message.Text }];
-        var tool = new { type = "tool_use", id = call.Id, name = call.Name, input = JsonSerializer.Deserialize<JsonElement>(call.Arguments) };
-        return message.Text.Length == 0 ? [tool] : [new { type = "text", text = message.Text }, tool];
+        {
+            yield return new { type = "tool_result", tool_use_id = message.Call!.Id, content = message.Text,
+                is_error = message.ToolError };
+            yield break;
+        }
+
+        if (message.Text.Length > 0) yield return new { type = "text", text = message.Text };
+        foreach (var call in message.ToolCalls)
+            yield return new { type = "tool_use", id = call.Id, name = call.Name, input = Arguments(call) };
     }
 
-    private static object[] GoogleParts(AgentMessage message)
+    private static IEnumerable<object> GoogleParts(AgentMessage message)
     {
         if (message.Role == "tool")
-            return [new { functionResponse = new { name = message.Call!.Name, response = new { result = message.Text } } }];
-        if (message.Call is not { } call)
-            return [new { text = message.Text }];
-        var functionCall = new { name = call.Name, args = JsonSerializer.Deserialize<JsonElement>(call.Arguments) };
-        object tool = call.ThoughtSignature is { } signature
-            ? new { functionCall, thoughtSignature = signature }
-            : new { functionCall };
-        return message.Text.Length == 0 ? [tool] : [new { text = message.Text }, tool];
+        {
+            yield return new { functionResponse = new { name = message.Call!.Name, response = new { result = message.Text } } };
+            yield break;
+        }
+
+        if (message.Text.Length > 0) yield return new { text = message.Text };
+        foreach (var call in message.ToolCalls)
+        {
+            var functionCall = new { name = call.Name, args = Arguments(call) };
+            yield return call.ThoughtSignature is { } signature
+                ? new { functionCall, thoughtSignature = signature }
+                : (object)new { functionCall };
+        }
     }
 }

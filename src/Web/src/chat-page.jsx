@@ -52,12 +52,12 @@ export function ChatPage() {
         <div id="empty">
           <span class="mark">M</span>
           <h2>今天想聊什么？</h2>
-          <button id="example" type="button">试试 /time</button>
         </div>
         <div id="messages" />
       </section>
       <footer>
         <div id="status" class="feedback"><span role="status" /><span role="alert" /></div>
+        <p id="model-setup" hidden><span id="model-setup-message" /> <a href={providersPath}>前往模型设置</a></p>
         <form id="composer">
           <textarea name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required />
           <div class="composer-actions">
