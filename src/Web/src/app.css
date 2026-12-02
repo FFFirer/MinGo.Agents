@@ -28,8 +28,8 @@ small, .feedback { color: #49665e; }
 #transcript { overflow: auto; padding: 1.5rem; }
 #empty { text-align: center; padding: clamp(2rem,15vh,9rem) 0; }
 #messages, footer { width: min(100%, 53rem); margin: 0 auto; }
-.message { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; padding: .9rem 1rem; margin-bottom: 1rem; background: white; border: 1px solid #e1ebe5; border-radius: .8rem; }
-.message.user { background: #eaf4ee; margin-left: min(12vw,5rem); }
+.message { width: fit-content; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; padding: .9rem 1rem; margin-bottom: 1rem; background: white; border: 1px solid #e1ebe5; border-radius: .8rem; }
+.message.user { max-width: calc(100% - min(12vw, 5rem)); margin-inline-start: auto; background: #eaf4ee; }
 .message strong { display: block; margin-bottom: .35rem; font-size: .85rem; color: #365c50; }
 .tool { color: #49665e; font-size: .85rem; margin: .5rem 0; }
 footer { padding: 0 1rem 1rem; }
