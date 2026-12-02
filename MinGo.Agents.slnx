@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/examples/" />
+  <Folder Name="/examples/Embedded/">
+    <Project Path="examples/Embedded/MinGo.Agents.Embedded.csproj" />
+  </Folder>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Core/">
+    <Project Path="src/Core/MinGo.Agents.Core.csproj" />
+  </Folder>
+  <Folder Name="/src/Server/">
+    <Project Path="src/Server/MinGo.Agents.Server.csproj" />
+  </Folder>
+</Solution>

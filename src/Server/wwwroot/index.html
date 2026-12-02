@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MinGo Agent</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <aside>
+    <a class="brand" href="/" aria-label="MinGo Agent 首页"><span class="mark">M</span> MinGo Agent</a>
+    <button id="new" type="button">＋ 新会话</button>
+    <nav aria-label="会话列表" id="sessions"></nav>
+  </aside>
+  <main>
+    <header>
+      <div><h1 id="title">新会话</h1><small id="provider"></small></div>
+      <div class="actions">
+        <button id="rename" type="button" hidden>重命名</button>
+        <button id="delete" type="button" hidden>删除</button>
+      </div>
+    </header>
+    <section id="transcript" aria-label="对话内容" tabindex="0">
+      <div id="empty">
+        <span class="mark">M</span>
+        <h2>今天想聊什么？</h2>
+        <button id="example" type="button">试试 /time</button>
+      </div>
+      <div id="messages"></div>
+    </section>
+    <footer>
+      <p id="status" role="status"></p>
+      <form id="composer">
+        <textarea name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxlength="32000" rows="3" required></textarea>
+        <div class="composer-actions">
+          <select id="models" aria-label="模型"></select>
+          <button id="stop" type="button" hidden>停止</button>
+          <button id="send" type="submit">发送 ↑</button>
+        </div>
+      </form>
+    </footer>
+  </main>
+</body>
+</html>
