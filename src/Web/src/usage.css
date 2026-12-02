@@ -1,0 +1,17 @@
+.usage-page { padding: clamp(1rem, 4vw, 3rem); min-width: 0; overflow: auto; }
+.usage-controls { display: flex; align-items: end; flex-wrap: wrap; gap: .65rem; margin: 1rem 0; }
+.usage-controls label { display: grid; gap: .35rem; }
+.usage-controls input, .usage-controls select, #task-id { max-width: 100%; padding: .4rem; }
+.usage-controls button[aria-pressed=true] { font-weight: 700; outline: 2px solid currentColor; }
+.usage-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .7rem; }
+.usage-stats > div { border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: .6rem; padding: .8rem; }
+.usage-stats span, .usage-stats strong { display: block; }
+.usage-stats strong { font-size: 1.15rem; margin-top: .25rem; }
+.usage-table { overflow: auto; }
+.usage-table table { width: 100%; border-collapse: collapse; }
+.usage-table :is(th, td) { text-align: left; border-bottom: 1px solid color-mix(in srgb, currentColor 17%, transparent); padding: .55rem; }
+.usage-bar { display: inline-flex; align-items: center; gap: .5rem; }
+.usage-inspect { position: fixed; inset: 0 0 0 auto; z-index: 10; width: min(34rem, 100%); overflow: auto; padding: 1.2rem; background: Canvas; color: CanvasText; box-shadow: 0 0 2rem #0004; }
+.usage-inspect header { display: flex; justify-content: space-between; align-items: center; }
+.usage-inspect details { margin: .6rem 0; padding: .5rem; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: .45rem; }
+.usage-inspect pre { white-space: pre-wrap; overflow-wrap: anywhere; }

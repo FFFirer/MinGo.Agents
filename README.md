@@ -97,3 +97,32 @@ dotnet run --project examples/Embedded -- "第一轮" "/time"
 在同一个聊天页面切换会话时，已开始的生成会继续运行。停止按钮只取消当前会话的生成。
 
 Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮。可通过 `Agent:Concurrency:MaxActiveTurns`、`Agent:Concurrency:DefaultMaxActiveTurnsPerProvider` 和 `Agent:Concurrency:Providers:<providerId>:MaxActiveTurns` 配置，重启后生效。容量用尽时立即返回 HTTP 429，响应中的 `code` 为 `global_capacity` 或 `provider_capacity`。
+
+## 用量分析
+
+从会话侧栏打开 **用量分析**，按时间、模型、提供商和任务筛选，并在 Token、费用、任务和工具视图切换。发送消息前可填写任务标识，同一标识可在其他会话复用。未填写的轮次归入「未归属」。从聊天或用量明细打开 **Inspect**，可查看用户输入、模型调用、工具参数和结果，以及模型回填的关联。
+
+用量来自提供商的流式响应。流被中断或者兼容端点没有报告用量时，保留调用记录，并在统计中计入「用量不全」。已知费用按币种展示。价目通过宿主配置加载，费率单位为每百万 Token。例如：
+
+```json
+{
+  "Agent": {
+    "UsageRates": [
+      {
+        "Provider": "my-provider",
+        "Model": "my-model",
+        "Currency": "USD",
+        "Version": "example-v1",
+        "EffectiveFrom": "2026-01-01T00:00:00Z",
+        "Input": 1.0,
+        "Output": 3.0,
+        "CacheRead": 0.1
+      }
+    ]
+  }
+}
+```
+
+使用配置中的提供商实例 ID 和上游模型名。修改价目并重启后，后续调用按生效时间匹配价目，已保存的估算沿用原版本。缓存计价数据缺失的调用显示「未计价」。嵌入宿主可向运行时传入价格计算委托，并通过带任务标识的 `RunAsync` 重载关联任务。
+
+`MinGo.Agents` 是宿主可订阅的 ActivitySource 和 Meter 名称。链路包含 `invoke_agent`、`chat` 和 `execute_tool`，指标包含模型时长、Token 和工具执行时长及次数。导出由宿主配置。本地分析直接读取持久化记录。

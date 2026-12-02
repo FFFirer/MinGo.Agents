@@ -8,6 +8,7 @@ export function ChatSidebar({ sessionId }) {
     <SidebarHome>MinGo Agent</SidebarHome>
     <nav class="primary-nav" aria-label="会话导航">
       <a class="sidebar-link" id="new" href="/" aria-current={!sessionId ? "page" : undefined}><Icon name="plus" />新会话</a>
+      <a class="sidebar-link" href="/usage">用量分析</a>
     </nav>
     <nav aria-label="会话列表" id="sessions" />
     <div class="sidebar-footer">
@@ -55,10 +56,13 @@ export function ChatPage() {
           <button id="example" type="button">试试 /time</button>
         </div>
         <div id="messages" />
+        <div id="run-links" aria-label="未完成运行的检查入口" />
       </section>
       <footer>
         <div id="status" class="feedback"><span role="status" /><span role="alert" /></div>
         <form id="composer">
+          <input id="task-id" aria-label="任务标识" placeholder="任务标识（可选）" list="task-options" maxLength={120} />
+          <datalist id="task-options" />
           <textarea name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required />
           <div class="composer-actions">
             <div id="models" />

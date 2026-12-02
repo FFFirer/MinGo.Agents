@@ -4,12 +4,16 @@ import { ChatPage, ChatSidebar } from "./chat-page.jsx";
 import { SettingsPage, SettingsSidebar } from "./settings-page.jsx";
 import { resolvePage, providersPath } from "./routes.js";
 import "./app.css";
+import { UsagePage } from "./usage-page.jsx";
 import "./settings.css";
 
 const root = document.getElementById("app");
 const page = resolvePage(location.pathname);
 
-if (page.kind === "redirect") {
+if (location.pathname === "/usage") {
+  document.title = "用量分析 · MinGo Agent";
+  render(<AppLayout sidebar={<ChatSidebar />}><UsagePage /></AppLayout>, root);
+} else if (page.kind === "redirect") {
   location.replace(providersPath);
 } else if (page.kind === "chat") {
   render(<AppLayout sidebar={<ChatSidebar sessionId={page.id} />}><ChatPage /></AppLayout>, root);

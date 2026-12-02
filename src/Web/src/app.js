@@ -57,6 +57,16 @@ function show(state) {
   el("title").textContent = state.session?.title ?? (activeId ? "会话" : "新会话");
   el("provider").textContent = state.session?.modelId ?? "";
   el("prompt").value = state.draft;
+  const runs = state.session?.runs ?? [];
+  const byMessage = new Map(runs.map(run => [run.assistantMessageIndex, run]));
+  const analyze = new URLSearchParams({ session: state.session?.id ?? "" });
+  el("run-links").replaceChildren(...runs.filter(run => run.assistantMessageIndex == null).map(run => {
+    const link = document.createElement("a");
+    analyze.set("run", run.id);
+    link.href = "/usage?" + analyze;
+    link.textContent = "Inspect · " + new Date(run.startedAt).toLocaleString("zh-CN");
+    return link;
+  }));
   const messages = [...(state.session?.messages ?? [])];
   if (state.turn) {
     messages.push({ role: "user", text: state.turn.prompt },
@@ -204,7 +214,7 @@ async function generate(id, state, prompt) {
   let response;
   let refreshHistory = false;
   try {
-    response = await request("/sessions/" + id + "/turns", "POST", { text: prompt }, turn.controller.signal);
+    response = await request("/sessions/" + id + "/turns", "POST", { text: prompt, taskId: el("task-id").value.trim() || null }, turn.controller.signal);
     await readTurn(response, update => {
       if (state.turn !== turn) return;
       if (update.type === "delta") turn.text += update.text;
@@ -282,6 +292,11 @@ el("composer").onsubmit = async event => {
 };
 
 export function startChat(id) {
+  json("/tasks").then(tasks => el("task-options").replaceChildren(...tasks.map(task => {
+    const option = document.createElement("option");
+    option.value = task;
+    return option;
+  }))).catch(() => {});
   window.addEventListener("popstate", () => {
     void navigate(resolvePage(location.pathname).id ?? null);
   });

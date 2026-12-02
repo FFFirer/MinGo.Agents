@@ -154,11 +154,16 @@ internal static class AgentApi
             return;
         }
 
+        if (request.TaskId?.Trim().Length > 120 || request.TaskId?.Trim() == "~unassigned")
+        {
+            await Results.BadRequest(new { message = "请输入有效任务标识，最多 120 字。" }).ExecuteAsync(context);
+            return;
+        }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(disconnected);
         deadline.CancelAfter(TimeSpan.FromMinutes(3));
         try
         {
-            await foreach (var update in agent.RunAsync(id, request.Text, deadline.Token))
+            await foreach (var update in agent.RunAsync(id, request.Text, request.TaskId?.Trim(), deadline.Token))
                 await WriteAsync(context, update, deadline.Token);
         }
         catch (OperationCanceledException) when (disconnected.IsCancellationRequested) { }
@@ -202,5 +207,5 @@ internal static class AgentApi
     internal sealed record Credential(string? ApiKey);
     internal sealed record CreateSession(string? ModelId, string? Title);
     internal sealed record RenameSession(string? Title);
-    internal sealed record SendTurn(string? Text);
+    internal sealed record SendTurn(string? Text, string? TaskId = null);
 }

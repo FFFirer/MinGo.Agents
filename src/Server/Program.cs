@@ -28,7 +28,13 @@ builder.Services.AddSingleton(sp =>
         limits.GetValue("DefaultMaxActiveTurnsPerProvider", 4),
         limits.GetSection("Providers").GetChildren().ToDictionary(
             section => section.Key, section => section.GetValue<int>("MaxActiveTurns")));
-    return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission);
+    var rates = builder.Configuration.GetSection("Agent:UsageRates").Get<UsageRate[]>() ?? [];
+    if (rates.Any(rate => rate.Input < 0 || rate.Output < 0 || rate.CacheRead < 0 || rate.CacheWrite < 0 ||
+        string.IsNullOrWhiteSpace(rate.Currency) || string.IsNullOrWhiteSpace(rate.Version)) ||
+        rates.GroupBy(rate => (rate.Provider, rate.Model, rate.EffectiveFrom)).Any(group => group.Count() > 1))
+        throw new InvalidOperationException("Invalid or conflicting Agent:UsageRates.");
+    return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission,
+        price: call => UsageRate.Estimate(rates, call));
 });
 
 var app = builder.Build();
@@ -42,8 +48,10 @@ if (!app.Environment.WebRootFileProvider.GetFileInfo("index.html").Exists && Dir
 }
 app.UseStaticFiles();
 app.MapAgentApi();
+app.MapUsageApi();
 app.MapGet("/settings", () => Results.Redirect("/settings/providers"));
 app.MapGet("/settings.html", () => Results.Redirect("/settings/providers"));
+app.MapFallbackToFile("/usage", "index.html");
 app.MapFallbackToFile("/", "index.html");
 app.MapFallbackToFile("/sessions/{id:guid}", "index.html");
 app.MapFallbackToFile("/settings/providers", "index.html");
