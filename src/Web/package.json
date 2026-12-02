@@ -9,6 +9,7 @@
     "preview": "vite preview --configLoader native"
   },
   "dependencies": {
+    "markdown-it": "^15.0.3",
     "preact": "^10.27.0"
   },
   "devDependencies": {
