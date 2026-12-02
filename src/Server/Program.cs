@@ -19,6 +19,7 @@ if (OperatingSystem.IsWindows())
 }
 builder.Services.AddSingleton<ProviderCredentials>();
 builder.Services.AddSingleton<ProviderSettings>();
+builder.Services.AddSingleton<ToolSettings>();
 builder.Services.AddSingleton(sp =>
 {
     var settings = sp.GetRequiredService<ProviderSettings>();
@@ -34,6 +35,7 @@ builder.Services.AddSingleton(sp =>
         rates.GroupBy(rate => (rate.Provider, rate.Model, rate.EffectiveFrom)).Any(group => group.Count() > 1))
         throw new InvalidOperationException("Invalid or conflicting Agent:UsageRates.");
     return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission,
+        sp.GetRequiredService<ToolSettings>().Build(), workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
         price: call => UsageRate.Estimate(rates, call));
 });
 
@@ -54,8 +56,10 @@ app.MapGet("/settings.html", () => Results.Redirect("/settings/providers"));
 app.MapFallbackToFile("/usage", "index.html");
 app.MapFallbackToFile("/", "index.html");
 app.MapFallbackToFile("/sessions/{id:guid}", "index.html");
-app.MapFallbackToFile("/settings/tools", "index.html");
 app.MapFallbackToFile("/settings/providers", "index.html");
+app.MapFallbackToFile("/settings/tools", "index.html");
+app.MapFallbackToFile("/settings/workspaces", "index.html");
+app.MapFallbackToFile("/settings/harnesses", "index.html");
 app.MapFallbackToFile("/settings/providers/new", "index.html");
 app.MapFallbackToFile("/settings/providers/{id}/edit", "index.html");
 app.Run();

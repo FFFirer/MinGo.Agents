@@ -77,6 +77,29 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 
 将端点和模型 ID 替换为实际值。需要认证时，通过 MINGO_MODEL_API_KEY 提供密钥。宿主引用 Core，构造 `AgentRuntime` 并传入会话存储、提供商和模型目录。调用 `CreateAsync` 新建会话，或用 `GetAsync` 和已有 ID 找回会话。枚举 `RunAsync` 接收事件，传入取消令牌可停止生成。嵌入调用者负责管理提供商 `HttpClient` 的生命周期。
 
+## Harness 预设
+
+新建会话可选择通用、Research 或 Coding。会话保存预设 ID，恢复后继续使用该预设。现有会话及省略 `presetId` 的请求使用通用行为。
+
+| 预设 | 工具注册名 | 工具轮数 |
+| --- | --- | --- |
+| Research | `web_search`、`web_fetch` | 8 |
+| Coding | `workspace_list`、`workspace_search`、`workspace_read`、`workspace_edit`、`workspace_check` | 12 |
+
+在 **设置 → 工具清单** 可查看所有内置工具及可用状态。选择 Research 或 Coding 工具即可编辑所属组的配置。保存后，新一轮会话使用更新后的配置，进行中的轮次继续使用启动时的工具。设置通过 Data Protection 加密保存在服务数据目录中，API 仅返回密钥是否已设置。
+
+也可用启动服务器的环境变量提供初始配置。通过界面保存后，已保存的配置优先。
+
+| 环境变量 | 启用的能力 |
+| --- | --- |
+| `Agent__Tools__Research__BraveApiKey` | 使用 Brave Search 返回来源标题、URL 和摘要。将密钥保留在环境变量中。 |
+| `Agent__Tools__Research__AllowedHosts__0` | 允许读取指定 HTTPS 主机的文本或 HTML。按需添加 `__1` 等条目，填写精确主机名。重定向返回失败。 |
+| `Agent__Tools__Coding__WorkspaceRoot` | 列出、搜索和读取指定目录中的文件。相对路径以服务内容根目录为基准。 |
+
+在 **设置 → 工作区** 启用 Workspace Feature，可添加多个目录。新增工作区默认可用于会话。新建 Coding 会话时可选择一个工作区，绑定随会话保存。文件编辑权限由 harness 的工具白名单决定。内置 Coding 预设允许调用 `workspace_edit`，编辑仍要求提供读取结果中的版本哈希。Agent 可通过 `workspace_check` 选择 .NET 或 npm 的构建或测试，并传入工作区内的目标路径。检查进程继承服务权限，可执行项目自己的构建逻辑。停用工作区或关闭 Feature 后，新一轮将无法调用相应工具。
+
+服务器也可通过依赖注入注册扩展工具。嵌入宿主可通过 `AgentRuntime` 的 `tools` 和 `presets` 参数提供工具和预设，通过 `CreateAsync(modelId, title, presetId, ct)` 创建会话。预设按注册名限制工具，工具结果继续写入结构化运行记录。
+
 ## HTTP API
 
 | 请求 | 用途 |
@@ -87,7 +110,8 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 | `PUT /api/settings/providers/{id}/credential` | 保存或移除提供商密钥 |
 | `GET /api/models` | 列出可选模型 |
 | `GET /api/sessions` | 按更新时间返回会话摘要 |
-| `POST /api/sessions` | 根据 `{ modelId, title? }` 创建会话 |
+| `GET /api/presets` | 查看预设和未注册的工具 |
+| `POST /api/sessions` | 根据 `{ modelId, title?, presetId? }` 创建会话 |
 | `GET /api/sessions/{id}` | 读取会话及已提交消息 |
 | `PATCH /api/sessions/{id}` | 根据 `{ title }` 重命名 |
 | `DELETE /api/sessions/{id}` | 删除会话 |

@@ -23,7 +23,88 @@ internal static class AgentApi
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             return await next(context);
         });
-        settings.MapGet("/tools", (AgentRuntime agent) => agent.ListTools());
+        settings.MapGet("/tools", (AgentRuntime agent, ToolSettings store) =>
+        {
+            var registered = agent.ListTools().Concat(store.WorkspaceInventory())
+                .DistinctBy(tool => tool.Name).ToDictionary(tool => tool.Name, StringComparer.Ordinal);
+            var workspaceEnabled = store.Workspaces().Enabled;
+            var names = registered.Keys.Concat(agent.ListPresets().SelectMany(preset => preset.ToolNames));
+            return names.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(name =>
+            {
+                var definition = registered.GetValueOrDefault(name);
+                return new { name, description = definition?.Description, parameters = definition?.Parameters,
+                    configured = definition is not null, featureDisabled = !workspaceEnabled && name.StartsWith("workspace_", StringComparison.Ordinal) };
+            });
+        });
+        settings.MapGet("/workspaces", (ToolSettings store) => store.Workspaces());
+        settings.MapPost("/workspaces", (AddWorkspace request, ToolSettings store) =>
+        {
+            try
+            {
+                var item = store.AddWorkspace(request.Path, request.Enable);
+                return Results.Ok(new { selectedId = item.Id, workspaces = WorkspaceChoices(store) });
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException
+                or IOException or UnauthorizedAccessException)
+            {
+                return Results.BadRequest(new { message = "无法添加此目录。请确认工作区已启用且目录可访问。" });
+            }
+        });
+        settings.MapGet("/workspaces/validate-directory", (string? path) =>
+        {
+            try { return Results.Ok(new { path = ToolSettings.NormalizeDirectory(path) }); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+                or InvalidOperationException or NotSupportedException)
+            {
+                return Results.BadRequest(new { message = "目录不存在、无法访问或包含链接。请输入 Host 上的有效目录。" });
+            }
+        });
+        settings.MapGet("/workspaces/directories", (string? path) =>
+        {
+            try
+            {
+                if (path == "")
+                    return Results.Ok(new { path = "", parent = (string?)null,
+                        ancestors = Array.Empty<object>(),
+                        items = DriveInfo.GetDrives().Where(drive => drive.IsReady)
+                            .Select(drive => new { name = drive.Name, path = drive.RootDirectory.FullName }).ToArray() });
+                var directory = new DirectoryInfo(ToolSettings.NormalizeDirectory(path ?? ToolSettings.UserDirectory));
+                var ancestors = new Stack<object>();
+                for (var current = directory; current is not null; current = current.Parent)
+                {
+                    ancestors.Push(new { name = current.Name, path = current.FullName });
+                }
+                var items = directory.EnumerateDirectories("*", new EnumerationOptions
+                    {
+                        IgnoreInaccessible = true,
+                        AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint
+                    }).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(item => new { name = item.Name, path = item.FullName }).ToArray();
+                return Results.Ok(new { path = directory.FullName, parent = directory.Parent?.FullName ?? "", ancestors, items });
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                return Results.BadRequest(new { message = "无法打开此目录。" });
+            }
+        });
+        settings.MapPut("/workspaces", (ToolSettings.WorkspaceEdit edit, ToolSettings store) =>
+        {
+            try { store.SaveWorkspaces(edit); return Results.Ok(store.Workspaces()); }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                return Results.BadRequest(new { message = "请检查工作区目录和名称。更换目录时请新增工作区。" });
+            }
+        });
+        api.MapGet("/workspaces", (ToolSettings store) => WorkspaceChoices(store));
+        settings.MapGet("/tools/configuration", (ToolSettings store) => store.View());
+        settings.MapPut("/tools/configuration", (ToolSettings.ResearchEdit options, ToolSettings store, AgentRuntime agent) =>
+        {
+            try { return Results.Ok(store.Save(options, agent)); }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                return Results.BadRequest(new { message = "请检查工作区路径、允许的主机名和检查程序参数。" });
+            }
+        });
 
         settings.MapGet("/providers", (ProviderSettings store) =>
             store.Current.Select(p => ProviderView(p, store)));
@@ -69,17 +150,33 @@ internal static class AgentApi
             catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
         });
         api.MapGet("/models", (AgentRuntime agent) => agent.Models);
+        api.MapGet("/presets", (AgentRuntime agent, ToolSettings store) =>
+        {
+            var registered = agent.ListTools().Concat(store.WorkspaceInventory())
+                .Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
+            return agent.ListPresets().Select(preset => new
+            {
+                preset.Id, preset.Name, preset.Instructions, preset.ToolNames, preset.MaxToolRounds,
+                missingTools = preset.ToolNames.Where(name => !registered.Contains(name)).ToArray()
+            });
+        });
         api.MapGet("/sessions", async (AgentRuntime agent, CancellationToken ct) =>
             (await agent.ListAsync(ct)).Select(s => new { s.Id, s.Title, s.ModelId, s.UpdatedAt }));
         api.MapGet("/sessions/{id:guid}", async (Guid id, AgentRuntime agent, CancellationToken ct) =>
             await agent.GetAsync(id, ct) is { } session ? Results.Ok(session) : Results.NotFound());
 
-        api.MapPost("/sessions", async (CreateSession request, AgentRuntime agent, CancellationToken ct) =>
+        api.MapPost("/sessions", async (CreateSession request, AgentRuntime agent, ToolSettings store, CancellationToken ct) =>
         {
             if (!agent.Models.Any(model => model.Id == request.ModelId) || request.Title?.Length > 120)
                 return Results.BadRequest(new { message = "请选择可用模型，会话名称最多 120 字。" });
 
-            var session = await agent.CreateAsync(request.ModelId!, request.Title, ct);
+            if (request.PresetId is not null && !agent.ListPresets().Any(preset => preset.Id == request.PresetId))
+                return Results.BadRequest(new { message = "请选择可用的预设。" });
+
+            var workspaces = store.Workspaces();
+            if (request.WorkspaceId is { } id && (!workspaces.Enabled || !workspaces.Items.Any(item => item.Id == id && item.Active)))
+                return Results.BadRequest(new { message = "请选择可用的工作区。" });
+            var session = await agent.CreateAsync(request.ModelId!, request.Title, request.PresetId, request.WorkspaceId, ct);
             return Results.Created($"/api/sessions/{session.Id}", session);
         });
 
@@ -207,7 +304,15 @@ internal static class AgentApi
 
     internal sealed record ProviderEdit(ProviderSetting? Provider, string? ApiKey, bool ClearCredential);
     internal sealed record Credential(string? ApiKey);
-    internal sealed record CreateSession(string? ModelId, string? Title);
+    internal sealed record CreateSession(string? ModelId, string? Title, string? PresetId, Guid? WorkspaceId);
+    internal sealed record AddWorkspace(string? Path, bool Enable);
+
+    private static object WorkspaceChoices(ToolSettings store)
+    {
+        var view = store.Workspaces();
+        return new { view.Enabled, items = view.Items.Where(item => view.Enabled && item.Active)
+            .Select(item => new { item.Id, item.Name, item.Root }).ToArray() };
+    }
     internal sealed record RenameSession(string? Title);
     internal sealed record SendTurn(string? Text, string? TaskId = null);
 }

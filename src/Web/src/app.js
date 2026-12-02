@@ -1,5 +1,6 @@
 import { h, render } from "preact";
-import { ModelPicker } from "./model-picker.jsx";
+import { ComposerPicker, ModelPicker } from "./model-picker.jsx";
+import { WorkspacePicker } from "./workspace-picker.jsx";
 import { AgentMessage } from "./agent-message.jsx";
 import { el, json, request } from "./api.js";
 import { loadSessionLinks } from "./chat-page.jsx";
@@ -12,6 +13,10 @@ let activeId = null;
 let models = [];
 let modelsLoaded = false;
 let selectedModelId = "";
+let presets = [];
+let workspaces = { enabled: false, items: [] };
+let selectedWorkspaceId = "";
+let selectedPresetId = "";
 let navigation = 0;
 
 function view(id) {
@@ -39,6 +44,33 @@ function syncControls() {
     disabled: busy || existing,
     onSelect: id => { selectedModelId = id; syncControls(); }
   }), el("models"));
+  const presetId = existing ? state.session?.presetId ?? "" : selectedPresetId;
+  const preset = presets.find(item => item.id === presetId);
+  render(h(ComposerPicker, {
+    items: [{ id: "", name: "通用" }, ...presets],
+    selectedId: presetId,
+    disabled: busy || existing,
+    kind: "harness",
+    label: "Harness",
+    describedBy: "harness-status",
+    onSelect: id => { selectedPresetId = id; syncControls(); }
+  }), el("harness-preset"));
+  const workspaceSelect = el("workspace-select");
+  const workspaceId = existing ? state.session?.workspaceId ?? "" : selectedWorkspaceId;
+  const workspace = workspaces.items.find(item => item.id === workspaceId);
+  workspaceSelect.hidden = presetId !== "coding";
+  render(workspaceSelect.hidden ? null : h(WorkspacePicker, {
+    workspaces, selectedId: workspaceId, disabled: existing || busy,
+    onSelect: id => { selectedWorkspaceId = id; syncControls(); },
+    onAdded: result => {
+      workspaces = result.workspaces;
+      selectedWorkspaceId = result.selectedId;
+      syncControls();
+    }
+  }), workspaceSelect);
+  el("harness-status").textContent = presetId === "coding"
+    ? (workspaceId && !workspace ? "工作区不可用" : "")
+    : preset?.missingTools.length ? "部分预设工具未配置" : "";
   el("prompt").readOnly = busy;
   const modelMissing = modelsLoaded && (existing
     ? Boolean(state.session && !models.some(model => model.id === state.session.modelId))
@@ -270,7 +302,9 @@ el("composer").onsubmit = async event => {
     show(draft);
     try {
       const session = await json("/sessions", "POST", {
-        modelId: selectedModelId, title: Array.from(prompt).slice(0, 48).join("")
+        modelId: selectedModelId, presetId: selectedPresetId || null,
+        workspaceId: selectedPresetId === "coding" && workspaces.enabled ? selectedWorkspaceId || null : null,
+        title: Array.from(prompt).slice(0, 48).join("")
       });
       id = session.id;
       state = view(id);
@@ -305,6 +339,18 @@ export function startChat(id) {
   });
   void navigate(id ?? null);
   void refreshSessions().catch(() => {});
+  void json("/presets").then(items => {
+    presets = items;
+    syncControls();
+  }).catch(() => {
+    el("harness-status").textContent = "无法加载会话预设";
+  });
+  void json("/workspaces").then(items => {
+    workspaces = items;
+    syncControls();
+  }).catch(() => {
+    if (selectedPresetId === "coding") el("harness-status").textContent = "无法加载工作区";
+  });
   void json("/models").then(items => {
     models = items;
     modelsLoaded = true;
