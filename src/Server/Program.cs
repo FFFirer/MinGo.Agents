@@ -19,6 +19,7 @@ if (OperatingSystem.IsWindows())
 }
 builder.Services.AddSingleton<ProviderCredentials>();
 builder.Services.AddSingleton<ProviderSettings>();
+builder.Services.AddSingleton<ToolSettings>();
 builder.Services.AddSingleton(sp =>
 {
     var settings = sp.GetRequiredService<ProviderSettings>();
@@ -28,7 +29,8 @@ builder.Services.AddSingleton(sp =>
         limits.GetValue("DefaultMaxActiveTurnsPerProvider", 4),
         limits.GetSection("Providers").GetChildren().ToDictionary(
             section => section.Key, section => section.GetValue<int>("MaxActiveTurns")));
-    return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission);
+    return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission,
+        sp.GetRequiredService<ToolSettings>().Build(), workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace);
 });
 
 var app = builder.Build();
@@ -47,6 +49,9 @@ app.MapGet("/settings.html", () => Results.Redirect("/settings/providers"));
 app.MapFallbackToFile("/", "index.html");
 app.MapFallbackToFile("/sessions/{id:guid}", "index.html");
 app.MapFallbackToFile("/settings/providers", "index.html");
+app.MapFallbackToFile("/settings/tools", "index.html");
+app.MapFallbackToFile("/settings/workspaces", "index.html");
+app.MapFallbackToFile("/settings/harnesses", "index.html");
 app.MapFallbackToFile("/settings/providers/new", "index.html");
 app.MapFallbackToFile("/settings/providers/{id}/edit", "index.html");
 app.Run();

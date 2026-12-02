@@ -3,12 +3,16 @@ using System.Runtime.CompilerServices;
 namespace MinGo.Agents.Core;
 
 public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider> providers,
-    IEnumerable<AgentModel> models, TurnAdmission? admission = null, IEnumerable<AgentTool>? tools = null)
+    IEnumerable<AgentModel> models, TurnAdmission? admission = null, IEnumerable<AgentTool>? tools = null,
+    IEnumerable<HarnessPreset>? presets = null, Func<Guid, IReadOnlyList<AgentTool>>? workspaceTools = null)
 {
-    private readonly Dictionary<string, AgentTool> toolRegistry = (tools ?? [AgentTool.UtcTime])
+    private volatile Dictionary<string, AgentTool> toolRegistry = (tools ?? [AgentTool.UtcTime])
         .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
 
     private volatile AgentModelCatalog catalog = new(providers, models);
+    private readonly Dictionary<string, HarnessPreset> presetRegistry = (presets ?? HarnessPreset.BuiltIn)
+        .ToDictionary(preset => preset.Id, preset => preset with { ToolNames = preset.ToolNames.ToArray() },
+            StringComparer.Ordinal);
     public void SetModelCatalog(AgentModelCatalog next) => catalog = next;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> active = new();
 
@@ -17,16 +21,30 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
     public AgentToolDefinition[] ListTools() => toolRegistry.Values.Select(tool => tool.Definition)
         .OrderBy(tool => tool.Name, StringComparer.Ordinal).ToArray();
 
+    public void SetTools(IEnumerable<AgentTool> tools) =>
+        toolRegistry = tools.ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
+
+    public HarnessPreset[] ListPresets() => presetRegistry.Values
+        .Select(preset => preset with { ToolNames = preset.ToolNames.ToArray() }).ToArray();
+
     public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
     public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => store.GetAsync(id, ct);
 
-    public async Task<AgentSession> CreateAsync(string modelId, string? title = null, CancellationToken ct = default)
+    public Task<AgentSession> CreateAsync(string modelId, string? title = null, CancellationToken ct = default) =>
+        CreateAsync(modelId, title, null, ct);
+
+    public Task<AgentSession> CreateAsync(string modelId, string? title, string? presetId, CancellationToken ct) =>
+        CreateAsync(modelId, title, presetId, null, ct);
+
+    public async Task<AgentSession> CreateAsync(string modelId, string? title, string? presetId, Guid? workspaceId, CancellationToken ct)
     {
         if (!catalog.Models.ContainsKey(modelId))
             throw new ArgumentException("Unknown model.");
+        if (presetId is not null && !presetRegistry.ContainsKey(presetId))
+            throw new ArgumentException("Unknown harness preset.", nameof(presetId));
 
         var session = new AgentSession(Guid.NewGuid(), string.IsNullOrWhiteSpace(title) ? "新会话" : title.Trim(),
-            modelId, DateTimeOffset.UtcNow, []);
+            modelId, DateTimeOffset.UtcNow, []) { PresetId = presetId, WorkspaceId = workspaceId };
         await store.SaveAsync(session, ct);
         return session;
     }
@@ -76,19 +94,33 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
             admittedProvider = model.Provider;
             var history = session.Messages.ToList();
             history.Add(new AgentMessage("user", prompt.Trim()));
-            var definitions = toolRegistry.Values.Select(tool => tool.Definition).ToArray();
+            var preset = session.PresetId is { } presetId
+                ? presetRegistry.GetValueOrDefault(presetId)
+                    ?? throw new InvalidOperationException("The session harness preset is no longer configured.")
+                : null;
+            var registered = toolRegistry;
+            if (preset is not null && session.WorkspaceId is { } workspace && workspaceTools is not null)
+                registered = registered.Values.Concat(workspaceTools(workspace))
+                    .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
+            var allowedTools = preset is null ? registered : registered
+                .Where(entry => preset.ToolNames.Contains(entry.Key, StringComparer.Ordinal))
+                .ToDictionary(StringComparer.Ordinal);
+            var definitions = allowedTools.Values.Select(tool => tool.Definition).ToArray();
             run = new AgentRun(Guid.NewGuid(), model.Id, prompt.Trim(), DateTimeOffset.UtcNow, "running", []);
             await SaveRunAsync(session, run, ct);
             yield return new AgentEvent("run_start") { RunId = run.Id };
             var context = history.ToList();
+            if (preset is not null)
+                context.Insert(0, new AgentMessage("system", preset.Instructions));
+            var maxToolRounds = preset?.MaxToolRounds ?? 3;
             for (var round = 0; ; round++)
             {
-                if (round == 4)
-                    throw new InvalidOperationException("Tool round limit reached.");
-
                 var calls = new List<ToolCall>();
                 var step = new System.Text.StringBuilder();
-                await foreach (var update in provider.GenerateAsync(id, model.Name, context.ToArray(), definitions, ct).WithCancellation(ct))
+                var roundTools = preset is not null && round >= maxToolRounds ? [] : definitions;
+                if (preset is null && round > maxToolRounds)
+                    throw new InvalidOperationException("Tool round limit reached.");
+                await foreach (var update in provider.GenerateAsync(id, model.Name, context.ToArray(), roundTools, ct).WithCancellation(ct))
                 {
                     if (update.Text is { Length: > 0 } delta)
                     {
@@ -99,6 +131,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
                     if (update.Tool is not null) calls.Add(update.Tool);
                 }
                 if (calls.Count == 0) break;
+                if (preset is not null && round >= maxToolRounds)
+                    throw new InvalidOperationException("Tool round limit reached.");
                 if (calls.Any(call => string.IsNullOrWhiteSpace(call.Id)) ||
                     calls.Select(call => call.Id).Distinct(StringComparer.Ordinal).Count() != calls.Count)
                     throw new InvalidOperationException("Provider returned invalid tool call IDs.");
@@ -114,7 +148,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
                     executions[index] = execution;
                     await SaveRunAsync(session, run with { Tools = executions.ToArray() }, ct);
                     yield return new AgentEvent("tool_start") { RunId = run.Id, Execution = execution };
-                    execution = await ExecuteAsync(execution, ct);
+                    execution = await ExecuteAsync(execution, allowedTools, ct);
                     executions[index] = execution;
                     await SaveRunAsync(session, run with { Tools = executions.ToArray() }, ct);
                     context.Add(new AgentMessage("tool", execution.Result!, execution.Call)
@@ -173,10 +207,11 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
     private Task SaveRunAsync(AgentSession session, AgentRun run, CancellationToken ct) =>
         store.SaveAsync(session with { Runs = [.. session.Runs, run], UpdatedAt = DateTimeOffset.UtcNow }, ct);
 
-    private async ValueTask<ToolExecution> ExecuteAsync(ToolExecution execution, CancellationToken ct)
+    private static async ValueTask<ToolExecution> ExecuteAsync(ToolExecution execution,
+        IReadOnlyDictionary<string, AgentTool> allowedTools, CancellationToken ct)
     {
-        if (!toolRegistry.TryGetValue(execution.Call.Name, out var tool))
-            return execution with { Status = "failed", Result = "Unknown tool." };
+        if (!allowedTools.TryGetValue(execution.Call.Name, out var tool))
+            return execution with { Status = "failed", Result = "Tool is unavailable in this session." };
 
         try
         {

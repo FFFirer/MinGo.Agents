@@ -27,6 +27,21 @@
 .provider-list li { padding: .8rem 1rem; background: white; border: 1px solid #dce7e0; border-radius: .65rem; }
 .provider-list li div { overflow-wrap: anywhere; }
 .provider-list small { display: block; margin-top: .2rem; }
+.workspace-toolbar { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.workspace-form .provider-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.workspace-form textarea { width: 100%; min-height: 5rem; padding: .5rem; border: 1px solid #d1ded6; border-radius: .45rem; font: inherit; }
+.workspace-directory { grid-column: 1 / -1; min-width: 0; }
+.workspace-path-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem; margin: .25rem 0; }
+.workspace-directory > section { padding: .85rem; border: 1px solid #dce7e0; border-radius: .65rem; }
+.workspace-directory code { overflow-wrap: anywhere; }
+.workspace-directory .tool-list { max-height: 14rem; overflow: auto; }
+.host-directory-picker .tool-list { max-height: 14rem; overflow: auto; }
+.host-directory-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem; align-items: center; }
+.host-directory-row input { width: 100%; min-width: 0; }
+.workspace-dialog-footer { display: flex; justify-content: flex-end; gap: .5rem; }
+.host-directory-picker .tool-list button:focus-visible { outline-offset: -2px; }
+.directory-breadcrumbs { display: flex; flex-wrap: wrap; gap: .25rem; }
+.directory-breadcrumbs button { max-width: 100%; overflow-wrap: anywhere; }
 .missing-page { padding: 2rem; }
 
 .model-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .65rem; }
@@ -69,3 +84,13 @@ button.danger:hover:enabled { border-color: #9e2921; background: #fff1ee; }
   .tool-browser { grid-template-columns: minmax(0, 1fr); }
   .tool-list { max-height: 30dvh; }
 }
+.tool-config { display: grid; gap: .75rem; border: 0; padding: 0; margin: 0; }
+.tool-config label { display: block; }
+.tool-config input:not([type="checkbox"]), .tool-config textarea {
+  display: block;
+  width: 100%;
+  margin-top: .25rem;
+  padding: .5rem;
+  font: inherit;
+}
+.tool-config button { justify-self: start; }

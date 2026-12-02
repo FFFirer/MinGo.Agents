@@ -61,10 +61,15 @@ export function ChatPage() {
         <form id="composer">
           <textarea name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required />
           <div class="composer-actions">
-            <div id="models" />
+            <div class="composer-selectors">
+              <div id="models" />
+              <div id="harness-preset" />
+              <div id="workspace-select" hidden />
+            </div>
             <button id="stop" type="button" hidden>停止</button>
             <button id="send" type="submit">发送<Icon name="send" /></button>
           </div>
+          <div id="harness-status" role="status" />
         </form>
       </footer>
     </main>;

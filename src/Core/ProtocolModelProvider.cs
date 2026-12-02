@@ -62,26 +62,31 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
         if (session is not null) request.Headers.Add("x-opencode-session", session);
         if (protocol == "messages") request.Headers.Add("anthropic-version", "2023-06-01");
 
+        var instructions = history.FirstOrDefault(message => message.Role == "system")?.Text;
+        var conversation = history.Where(message => message.Role != "system");
         request.Content = JsonContent.Create<object>(protocol switch
         {
             "responses" => new
             {
                 model, stream = true, store = false,
                 max_output_tokens = maxOutputTokens,
-                input = history.SelectMany(ResponsesInput),
+                instructions,
+                input = conversation.SelectMany(ResponsesInput),
                 tools = tools ? definitions.Select(tool => new { type = "function", name = tool.Name,
                     description = tool.Description, parameters = tool.Parameters }) : null
             },
             "messages" => new
             {
                 model, stream = true, max_tokens = maxOutputTokens ?? 4096,
-                messages = GroupMessages(history, AnthropicContent).Select(m => new { role = m.Role, content = m.Content }),
+                system = instructions,
+                messages = GroupMessages(conversation.ToArray(), AnthropicContent).Select(m => new { role = m.Role, content = m.Content }),
                 tools = tools ? definitions.Select(tool => new { name = tool.Name, description = tool.Description, input_schema = tool.Parameters }) : null
             },
             _ => new
             {
                 generationConfig = maxOutputTokens is { } limit ? new { maxOutputTokens = limit } : null,
-                contents = GroupMessages(history, GoogleParts).Select(m => new { role = m.Role == "assistant" ? "model" : "user", parts = m.Content }),
+                systemInstruction = instructions is null ? null : new { parts = new[] { new { text = instructions } } },
+                contents = GroupMessages(conversation.ToArray(), GoogleParts).Select(m => new { role = m.Role == "assistant" ? "model" : "user", parts = m.Content }),
                 tools = tools ? new[] { new { functionDeclarations = definitions } } : null
             }
         }, options: Json);
