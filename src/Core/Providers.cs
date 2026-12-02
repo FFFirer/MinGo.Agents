@@ -36,26 +36,39 @@ public sealed class OpenAiCompatibleProvider(string id, HttpClient http, Uri end
 {
     public string Id => id;
 
+    public Func<string?>? GetApiKey { private get; init; }
+    public bool EnableTools { private get; init; } = true;
+    public int? MaxOutputTokens { private get; init; }
+    public string? SessionHeader { private get; init; }
+    public string OutputTokenParameter { private get; init; } = "max_tokens";
+
     public async IAsyncEnumerable<ModelUpdate> GenerateAsync(string model, IReadOnlyList<AgentMessage> history,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        var key = GetApiKey is { } getKey ? getKey() : apiKey;
         if (!string.IsNullOrWhiteSpace(apiKey))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
-        request.Content = JsonContent.Create(new
+        if (SessionHeader is not null) request.Headers.Add("x-opencode-session", SessionHeader);
+        var body = new Dictionary<string, object>
         {
-            model,
-            stream = true,
-            parallel_tool_calls = false,
-            messages = history.Select(ToWireMessage),
-            tools = new[] { new
+            ["model"] = model,
+            ["stream"] = true,
+            ["messages"] = history.Select(ToWireMessage)
+        };
+        if (MaxOutputTokens is { } limit) body[OutputTokenParameter] = limit;
+        if (EnableTools)
+        {
+            body["parallel_tool_calls"] = false;
+            body["tools"] = new[] { new
             {
                 type = "function",
                 function = new { name = "utc_time", description = "Get the current UTC time.",
                     parameters = new { type = "object", properties = new Dictionary<string, object>() } }
-            } }
-        });
+            } };
+        }
+        request.Content = JsonContent.Create(body);
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();

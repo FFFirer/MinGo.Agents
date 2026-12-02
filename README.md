@@ -12,30 +12,60 @@
 | --- | --- |
 | [Core](src/Core) | 会话生命周期、Agent 循环、并发控制、模型协议适配、文件存储 |
 | [Server](src/Server) | 配置装配、HTTP API、SSE 和静态文件 |
-| [Web UI](src/Server/wwwroot) | 会话切换、模型选择、流式对话、停止、重命名和删除 |
+| [Web UI](src/Web) | 会话切换、模型选择、流式对话、停止、重命名和删除 |
 | [Embedded](examples/Embedded) | 无 Web Host 的进程内示例 |
 
 ## 独立运行
 
 ```powershell
-dotnet build
+npm --prefix src/Web ci
+npm --prefix src/Web run build
 dotnet run --project src/Server
 ```
 
 访问 [MinGo Agent](http://127.0.0.1:5080)。发送任意消息可体验多轮上下文，输入 `/time` 会触发工具调用。服务默认监听回环地址，面向本机单用户，会话目录默认为服务内容根目录下的 `data/sessions`。通过 `Agent__SessionDirectory` 可以覆盖目录。每个目录由一个运行时实例独占写入。
 
+## 前端开发
+
+前端位于 `src/Web`，使用 Vite 和 Preact，需要 Node.js 20.19+ 或 22.12+。启动 API 后，在另一终端运行 `npm --prefix src/Web run dev`，打开 Vite 打印的地址。Vite 会将 `/api` 请求代理到本地的 ASP.NET Core 服务（默认 `http://127.0.0.1:5080`，可通过 `MINGO_API_ORIGIN` 覆盖）。生产构建后执行 `dotnet publish src/Server` 会将 `src/Web/dist` 打包到服务的静态目录。
+
+| 页面 | 路径 |
+| --- | --- |
+| 新会话 | `/` |
+| 已有会话 | `/sessions/{id}` |
+| 模型提供商列表 | `/settings/providers` |
+| 新增提供商 | `/settings/providers/new` |
+| 编辑提供商 | `/settings/providers/{id}/edit` |
+
+## UI 消息提醒规范
+
+按操作结果和用户需要采取的行动选择级别。同一次操作在同一个区域更新反馈，例如在模型清单旁依次显示刷新中和刷新结果。
+
+| 级别 | 使用场景 | 展示与结束条件 |
+| --- | --- | --- |
+| 信息 `info` | 中性状态变化，例如用户主动停止生成 | 在相关区域显示，下一次操作开始时清除 |
+| 成功 `success` | 操作已得到确认，且需要明确反馈，例如连接测试通过、模型清单刷新完成 | 在触发操作附近显示，下一次操作开始时清除。结果已通过界面变化明确体现时，可省略额外提醒 |
+| 警告 `warning` | 操作可以继续，但结果有缺失或限制，例如只识别了部分模型 | 在受影响区域持续显示，说明具体限制及可采取的行动，条件解除后清除 |
+| 错误 `error` | 操作失败或后续流程被阻塞，例如请求失败、生成中断 | 在操作区域或受影响的消息旁显示，说明失败事项和可行的恢复动作。保留输入和已返回的内容，直到重试、问题解决或离开当前区域 |
+
+### 实现约定
+
+- **状态与级别**。在现有 `src/Web/src/feedback.js` 统一管理反馈文案、视觉级别和无障碍属性。`loading` 表示进行中，用于刷新和生成等异步操作。开始新操作时替换旧反馈，结束时切换到相应级别或清空。异步响应只能更新其所属操作和区域，避免切换会话或提供商后显示过期结果。
+- **展示位置**。字段校验显示在字段旁，并用 `aria-describedby` 关联文案。表单提交、模型刷新和对话生成分别在各自区域展示。只有影响整个页面的故障才使用页面顶部横幅。每个区域保留一个当前操作反馈位置，减少重复播报。
+- **播报与焦点**。信息、成功和警告使用预先挂载的 `role="status"` 区域。需要立即处理的错误用 `role="alert"` 播报一次。对正在更新的内容区域设置 `aria-busy`，结束后清除。常规反馈保持当前焦点，提交校验失败时将焦点定位到首个无效字段。颜色搭配清晰文案，必要时辅以图标。
+- **确认与恢复**。删除会话、移除提供商、放弃未保存修改属于操作前确认，沿用现有确认流程，明确对象和后果。操作失败时提供适用的下一步，例如重试或检查连接配置。界面文案使用可读的错误信息，避免直接展示堆栈、密钥或上游响应原文。
+
 ## 接入真实模型
 
-模型目录由宿主显式配置。兼容适配器需要支持 OpenAI Chat Completions 的 SSE 和 function calling。使用实际有访问权限的模型 ID，将配置添加到 `src/Server/appsettings.Development.json`（以 Development 环境运行）或通过对应的环境变量设置。[Chat Completions 协议](https://platform.openai.com/docs/api-reference/chat/create)
+在 **设置** 左侧添加或切换提供商，右侧管理该实例的认证、最大输出令牌数、工具调用开关和可用模型。同一类型可添加多个实例，每个实例使用不同的提供商 ID。支持 OpenAI、DeepSeek、OpenCode Zen、OpenCode Go 和自定义 OpenAI 兼容服务。
 
-```powershell
-$env:Agent__Providers__openai__Endpoint = "https://api.openai.com/v1/chat/completions"
-$env:Agent__Providers__openai__ApiKeyEnvironmentVariable = "OPENAI_API_KEY"
-$env:Agent__Providers__openai__Models__0 = "<你的模型 ID>"
-dotnet run --project src/Server
-```
+打开提供商详情会显示已保存的模型并自动刷新清单。新发现的模型默认未启用，通过接口发现的模型可勾选启用或禁用，手动添加的模型还可移除。保存后，已启用模型会出现在新会话列表。上游声明协议时，按声明顺序保存协议及能力。上游未声明时，由提供商适配器根据约定补齐。OpenAI 的标准模型清单属于后一种情况。OpenCode Go 使用独立的订阅端点，Zen 使用 Console 按量计费端点。OpenCode 免费对话模型仅供官方客户端使用。[OpenAI 模型清单](https://developers.openai.com/api/reference/resources/models/methods/list) · [DeepSeek 模型清单](https://api-docs.deepseek.com/api/list-models/) · [OpenCode 模型清单](https://opencode.ai/docs/console/api/models/)
 
-`OPENAI_API_KEY` 由宿主环境提供。可以增加 `Models__1` 等条目，或在 `Providers` 下登记其他兼容服务。模型目录 API 仅返回 ID、提供商名称和模型名称。内置提供商 ID 为 `demo`。
+新模型默认使用协议列表中的第一项。已有的默认协议在同步后仍受支持时会保留，也可在设置中调整。当前会话以文本流为输入输出路径。默认协议不能流式处理文本时，运行时会在已声明的协议中选择可用协议。启用工具时，运行时会避开明确不支持工具的协议。如果所有可用协议均不支持工具，当前轮只生成文本。
+
+点击 **保存提供商和模型** 后，在对应提供商中输入 API 密钥并点击 **保存密钥**。也可以替换或移除密钥。服务使用 ASP.NET Core Data Protection 对凭据加密，密文位于 `data/credentials`，目录配置位于 `data/providers.json`。Windows 使用当前服务账号的 DPAPI 保护 `data/credential-keyring` 中的密钥环。同一服务账号需要保留密钥环才能在重启后继续解密。兼容提供商需要填写完整的 Chat Completions 地址，带密钥的远程地址需要 HTTPS。
+
+保存后的目录立即更新新会话的模型选择。历史会话继续绑定原模型，移除该模型后仍可查看会话。首次启动时会导入宿主的 `Agent:Providers` 模型配置。此前通过环境变量配置的 API 密钥需要在设置中重新录入。
 
 ## 嵌入运行
 
@@ -50,6 +80,10 @@ dotnet run --project examples/Embedded -- "第一轮" "/time"
 
 | 请求 | 用途 |
 | --- | --- |
+| `GET /api/settings/providers` | 查看提供商、模型和密钥配置状态 |
+| `GET /api/settings/providers/{id}/models` | 从上游获取指定提供商的模型和协议元数据 |
+| `PUT /api/settings/providers` | 保存提供商和模型目录 |
+| `PUT /api/settings/providers/{id}/credential` | 保存或移除提供商密钥 |
 | `GET /api/models` | 列出可选模型 |
 | `GET /api/sessions` | 按更新时间返回会话摘要 |
 | `POST /api/sessions` | 根据 `{ modelId, title? }` 创建会话 |
@@ -59,3 +93,7 @@ dotnet run --project examples/Embedded -- "第一轮" "/time"
 | `POST /api/sessions/{id}/turns` | 根据 `{ text }` 生成并返回 SSE |
 
 事件的 JSON 字段为 `type` 和 `text`。类型包括 `delta`（文本片段）、`tool`（工具结果通知）、`done`（持久化完成）和 `error`（流开始后失败）。同一会话只接受一个正在执行的生成或修改操作，冲突时返回 HTTP 409。浏览器停止或断开连接时，服务取消尚在运行的生成。成功的用户消息和助手回复一起写入会话文件。失败时丢弃未提交的本轮消息，工具事件仅在当前响应流中展示。
+
+在同一个聊天页面切换会话时，已开始的生成会继续运行。停止按钮只取消当前会话的生成。
+
+Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮。可通过 `Agent:Concurrency:MaxActiveTurns`、`Agent:Concurrency:DefaultMaxActiveTurnsPerProvider` 和 `Agent:Concurrency:Providers:<providerId>:MaxActiveTurns` 配置，重启后生效。容量用尽时立即返回 HTTP 429，响应中的 `code` 为 `global_capacity` 或 `provider_capacity`。

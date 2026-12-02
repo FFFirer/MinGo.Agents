@@ -9,6 +9,63 @@ internal static class AgentApi
     public static void MapAgentApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
+        var settings = api.MapGroup("/settings");
+        settings.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            var host = http.Request.Host.Host;
+            var origin = http.Request.Headers.Origin.ToString();
+            var expectedOrigin = $"{http.Request.Scheme}://{http.Request.Host}";
+            if (http.Connection.RemoteIpAddress is not { } ip || !System.Net.IPAddress.IsLoopback(ip) ||
+                !(host == "localhost" || System.Net.IPAddress.TryParse(host, out var address) && System.Net.IPAddress.IsLoopback(address)) ||
+                http.Request.Headers["Sec-Fetch-Site"] == "cross-site" ||
+                origin.Length != 0 && !string.Equals(origin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return await next(context);
+        });
+        settings.MapGet("/providers", (ProviderSettings store) =>
+            store.Current.Select(p => ProviderView(p, store)));
+        settings.MapGet("/providers/{id}", (string id, ProviderSettings store) =>
+            store.Current.FirstOrDefault(p => p.Id == id) is { } provider
+                ? Results.Ok(ProviderView(provider, store)) : Results.NotFound(new { message = "提供商不存在。" }));
+        settings.MapPost("/providers", (ProviderEdit edit, ProviderSettings store, AgentRuntime agent, CancellationToken ct) =>
+            SaveProviderAsync(edit, create: true, store, agent, ct));
+        settings.MapPut("/providers/{id}", (string id, ProviderEdit edit, ProviderSettings store, AgentRuntime agent, CancellationToken ct) =>
+            edit.Provider?.Id == id ? SaveProviderAsync(edit, create: false, store, agent, ct) : Task.FromResult<IResult>(Results.BadRequest()));
+        settings.MapDelete("/providers/{id}", async (string id, ProviderSettings store, AgentRuntime agent, CancellationToken ct) =>
+            await store.RemoveAsync(id, agent, ct) ? Results.NoContent() : Results.NotFound());
+        settings.MapPost("/providers/test", (ProviderEdit edit, ProviderSettings store, CancellationToken ct) =>
+            ProbeProviderAsync(edit, store, false, ct));
+        settings.MapPost("/providers/discover", (ProviderEdit edit, ProviderSettings store, CancellationToken ct) =>
+            ProbeProviderAsync(edit, store, true, ct));
+        settings.MapGet("/providers/{id}/models", async (string id, ProviderSettings store, CancellationToken ct) =>
+        {
+            var provider = store.Current.FirstOrDefault(p => p.Id == id);
+            if (provider is null) return Results.NotFound();
+            try { return Results.Ok(await store.DiscoverAsync(provider, ct)); }
+            catch (HttpRequestException ex)
+            {
+                return Results.Problem(statusCode: 502, detail: ex.StatusCode is { } status
+                    ? $"提供商拒绝列出模型（HTTP {(int)status}）。" : "无法连接提供商的模型清单接口。");
+            }
+            catch (JsonException) { return Results.Problem(statusCode: 502, detail: "提供商返回了无法识别的模型清单。"); }
+        });
+        settings.MapPut("/providers", async (ProviderSetting[] providers, ProviderSettings store, AgentRuntime agent, CancellationToken ct) =>
+        {
+            try { await store.SaveAsync(providers, agent, ct); return Results.NoContent(); }
+            catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+        });
+        settings.MapPut("/providers/{id}/credential", async (string id, Credential request, ProviderSettings store, CancellationToken ct) =>
+        {
+            if (request.ApiKey is { } key && (string.IsNullOrWhiteSpace(key) || key.Length > 4096 || key.Any(char.IsControl)))
+                return Results.BadRequest(new { message = "API 密钥格式无效。" });
+            try
+            {
+                return await store.SetCredentialAsync(id, request.ApiKey?.Trim(), ct)
+                    ? Results.NoContent() : Results.NotFound();
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+        });
         api.MapGet("/models", (AgentRuntime agent) => agent.Models);
         api.MapGet("/sessions", async (AgentRuntime agent, CancellationToken ct) =>
             (await agent.ListAsync(ct)).Select(s => new { s.Id, s.Title, s.ModelId, s.UpdatedAt }));
@@ -46,6 +103,48 @@ internal static class AgentApi
         api.MapPost("/sessions/{id:guid}/turns", StreamAsync);
     }
 
+    private static object ProviderView(ProviderSetting provider, ProviderSettings store) => new
+    {
+        provider.Id, provider.Kind, provider.Endpoint, provider.Models, provider.EnableTools,
+        Address = ProviderDirectory.Address(provider), HasCredential = store.HasCredential(provider)
+    };
+
+    private static async Task<IResult> SaveProviderAsync(ProviderEdit edit, bool create, ProviderSettings store,
+        AgentRuntime agent, CancellationToken ct)
+    {
+        if (edit.Provider is not { } provider) return Results.BadRequest();
+        try
+        {
+            var saved = await store.SaveOneAsync(provider, create, edit.ApiKey, edit.ClearCredential, agent, ct);
+            return saved is null ? Results.NotFound() : Results.Ok(ProviderView(saved, store));
+        }
+        catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+    }
+
+    private static async Task<IResult> ProbeProviderAsync(ProviderEdit edit, ProviderSettings store, bool includeModels,
+        CancellationToken ct)
+    {
+        if (edit.Provider is not { } provider) return Results.BadRequest();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            var models = await store.ProbeAsync(provider, edit.ApiKey, edit.ClearCredential, deadline.Token);
+            return includeModels ? Results.Ok(models) : Results.Ok(new { modelCount = models.Length });
+        }
+        catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+        catch (HttpRequestException ex)
+        {
+            return Results.Problem(statusCode: 502, detail: ex.StatusCode is { } status
+                ? $"提供商返回 HTTP {(int)status}，请检查地址和密钥。" : "无法连接提供商，请检查地址和网络。");
+        }
+        catch (JsonException) { return Results.Problem(statusCode: 502, detail: "提供商返回了无法识别的模型清单。"); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Results.Problem(statusCode: 504, detail: "连接测试超时。");
+        }
+    }
+
     private static async Task StreamAsync(Guid id, SendTurn request, AgentRuntime agent,
         HttpContext context, ILogger<AgentRuntime> logger, CancellationToken disconnected)
     {
@@ -64,6 +163,14 @@ internal static class AgentApi
         }
         catch (OperationCanceledException) when (disconnected.IsCancellationRequested) { }
         catch (SessionBusyException) when (!context.Response.HasStarted) { await Busy().ExecuteAsync(context); }
+        catch (TurnCapacityException exception) when (!context.Response.HasStarted)
+        {
+            logger.LogInformation("Turn rejected for session {SessionId} ({CapacityCode})", id, exception.Code);
+            var message = exception.Code == "provider_capacity"
+                ? "此模型提供商正在处理较多请求，请稍后重试。"
+                : "服务正在处理较多请求，请稍后重试。";
+            await Results.Json(new { code = exception.Code, message }, statusCode: 429).ExecuteAsync(context);
+        }
         catch (KeyNotFoundException) when (!context.Response.HasStarted) { await Results.NotFound().ExecuteAsync(context); }
         catch (Exception exception)
         {
@@ -91,6 +198,8 @@ internal static class AgentApi
 
     private static IResult Busy() => Results.Conflict(new { message = "此会话正在处理另一项操作。" });
 
+    internal sealed record ProviderEdit(ProviderSetting? Provider, string? ApiKey, bool ClearCredential);
+    internal sealed record Credential(string? ApiKey);
     internal sealed record CreateSession(string? ModelId, string? Title);
     internal sealed record RenameSession(string? Title);
     internal sealed record SendTurn(string? Text);

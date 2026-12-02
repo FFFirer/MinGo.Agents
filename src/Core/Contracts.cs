@@ -12,7 +12,14 @@ public interface IModelProvider
 
     IAsyncEnumerable<ModelUpdate> GenerateAsync(string model,
         IReadOnlyList<AgentMessage> history, CancellationToken cancellationToken);
+
+    IAsyncEnumerable<ModelUpdate> GenerateAsync(Guid sessionId, string model,
+        IReadOnlyList<AgentMessage> history, CancellationToken cancellationToken) =>
+        GenerateAsync(model, history, cancellationToken);
 }
 
 public sealed record ModelUpdate(string? Text = null, ToolCall? Tool = null);
-public sealed record ToolCall(string Id, string Name, string Arguments);
+public sealed record ToolCall(string Id, string Name, string Arguments)
+{
+    public string? ThoughtSignature { get; init; }
+}

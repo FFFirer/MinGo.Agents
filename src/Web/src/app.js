@@ -1,0 +1,276 @@
+import { h, render } from "preact";
+import { ModelPicker } from "./model-picker.jsx";
+import { AgentMessage } from "./agent-message.jsx";
+import { el, json, request } from "./api.js";
+import { loadSessionLinks } from "./chat-page.jsx";
+import { resolvePage, sessionPath } from "./routes.js";
+import { setFeedback } from "./feedback.js";
+import { readTurn } from "./turn-stream.js";
+
+const views = new Map();
+let activeId = null;
+let models = [];
+let selectedModelId = "";
+let navigation = 0;
+
+function view(id) {
+  if (!views.has(id)) views.set(id, { session: null, draft: "" });
+  return views.get(id);
+}
+
+function syncSidebar() {
+  for (const link of [el("new"), ...el("sessions").querySelectorAll("a")]) {
+    const id = link.dataset.id ?? null;
+    if (id === activeId) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+    const title = link.dataset.title;
+    if (id && title) link.textContent = views.get(id)?.turn ? title + " · 生成中" : title;
+  }
+}
+
+function syncControls() {
+  const state = view(activeId);
+  const busy = Boolean(state.loading || state.action || state.turn);
+  const existing = activeId !== null;
+  render(h(ModelPicker, {
+    models,
+    selectedId: state.session?.modelId ?? selectedModelId,
+    disabled: busy || existing,
+    onSelect: id => { selectedModelId = id; syncControls(); }
+  }), el("models"));
+  el("prompt").readOnly = busy;
+  el("send").disabled = busy || (existing ? !state.session : !selectedModelId);
+  for (const id of ["rename", "delete"]) {
+    el(id).hidden = !existing;
+    el(id).disabled = busy || !state.session;
+  }
+  el("stop").hidden = !state.turn || state.turn.committed;
+  el("stop").disabled = state.turn?.controller.signal.aborted ?? false;
+  setFeedback(el("status"), state.feedback?.text ?? "", state.feedback?.level);
+  syncSidebar();
+}
+
+function show(state) {
+  if (state !== view(activeId)) {
+    syncSidebar();
+    return;
+  }
+  el("title").textContent = state.session?.title ?? (activeId ? "会话" : "新会话");
+  el("provider").textContent = state.session?.modelId ?? "";
+  el("prompt").value = state.draft;
+  const messages = [...(state.session?.messages ?? [])];
+  if (state.turn) {
+    messages.push({ role: "user", text: state.turn.prompt },
+      { role: "assistant", text: state.turn.text, tools: state.turn.tools });
+  }
+  render(messages.map((message, index) =>
+    h(AgentMessage, { key: index, role: message.role, text: message.text, tools: message.tools ?? [] })),
+  el("messages"));
+  el("empty").hidden = messages.length !== 0;
+  el("transcript").scrollTop = el("transcript").scrollHeight;
+  syncControls();
+}
+
+async function refreshSessions() {
+  await loadSessionLinks();
+  syncSidebar();
+}
+
+async function navigate(id, push = false) {
+  const sequence = ++navigation;
+  activeId = id;
+  if (push) history.pushState(null, "", id ? sessionPath(id) : "/");
+  const state = view(id);
+  if (!id || state.session || state.action || state.turn) {
+    show(state);
+    return;
+  }
+  state.loading = sequence;
+  state.feedback = { text: "正在加载会话…", level: "loading" };
+  show(state);
+  try {
+    const session = await json("/sessions/" + id);
+    if (sequence !== navigation) return;
+    state.session = session;
+    state.feedback = null;
+  } catch (error) {
+    if (sequence === navigation) state.feedback = { text: error.message, level: "error" };
+  } finally {
+    if (state.loading === sequence) state.loading = false;
+    if (sequence === navigation) show(state);
+  }
+}
+
+function ordinaryClick(event) {
+  return event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+}
+
+el("new").onclick = event => {
+  if (!ordinaryClick(event)) return;
+  event.preventDefault();
+  if (activeId !== null) void navigate(null, true);
+  el("prompt").focus();
+};
+el("sessions").onclick = event => {
+  const link = event.target.closest("a[data-id]");
+  if (!link || !ordinaryClick(event)) return;
+  event.preventDefault();
+  if (activeId !== link.dataset.id || !view(activeId).session)
+    void navigate(link.dataset.id, activeId !== link.dataset.id);
+};
+
+async function mutate(label, action) {
+  const id = activeId;
+  const state = view(id);
+  if (!state.session || state.action || state.turn) return;
+  state.action = true;
+  state.feedback = { text: label, level: "loading" };
+  show(state);
+  try {
+    await action(id, state);
+    state.feedback = null;
+    await refreshSessions();
+  } catch (error) {
+    state.feedback = { text: error.message, level: "error" };
+  } finally {
+    state.action = false;
+    show(state);
+  }
+}
+
+el("rename").onclick = () => {
+  const title = window.prompt("会话名称", view(activeId).session.title);
+  if (title !== null) void mutate("正在重命名会话…", async (id, state) => {
+    state.session = await json("/sessions/" + id, "PATCH", { title });
+  });
+};
+el("delete").onclick = () => {
+  if (!window.confirm(`删除会话「${view(activeId).session.title}」？`)) return;
+  void mutate("正在删除会话…", async id => {
+    await request("/sessions/" + id, "DELETE");
+    views.delete(id);
+    if (activeId === id) {
+      history.replaceState(null, "", "/");
+      await navigate(null);
+    }
+  });
+};
+
+el("prompt").oninput = () => { view(activeId).draft = el("prompt").value; };
+el("example").onclick = () => {
+  if (el("prompt").readOnly) return;
+  view(activeId).draft = el("prompt").value = "/time";
+  el("prompt").focus();
+};
+el("stop").onclick = () => {
+  view(activeId).turn?.controller.abort();
+  syncControls();
+};
+el("prompt").addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!el("send").disabled) el("composer").requestSubmit();
+  }
+});
+
+async function generate(id, state, prompt) {
+  const turn = { prompt, text: "", tools: [], controller: new AbortController(), committed: false };
+  state.turn = turn;
+  state.feedback = { text: "正在生成…", level: "loading" };
+  show(state);
+  let response;
+  let refreshHistory = false;
+  try {
+    response = await request("/sessions/" + id + "/turns", "POST", { text: prompt }, turn.controller.signal);
+    await readTurn(response, update => {
+      if (state.turn !== turn) return;
+      if (update.type === "delta") turn.text += update.text;
+      if (update.type === "tool") turn.tools.push(update.text);
+      if (activeId === id) show(state);
+    });
+    turn.committed = true;
+    state.draft = "";
+    state.feedback = null;
+    refreshHistory = true;
+  } catch (error) {
+    const stopped = turn.controller.signal.aborted;
+    state.feedback = { text: stopped ? "已停止生成。" : error.message, level: stopped ? undefined : "error" };
+    refreshHistory = Boolean(response) || stopped || error instanceof TypeError;
+  }
+
+  if (refreshHistory) {
+    const previousCount = state.session.messages.length;
+    try {
+      state.session = await json("/sessions/" + id);
+      if (state.session.messages.length > previousCount) {
+        state.draft = "";
+        state.feedback = null;
+      }
+    } catch {
+      if (turn.committed) {
+        state.session.messages.push({ role: "user", text: prompt },
+          { role: "assistant", text: turn.text, tools: turn.tools });
+      }
+      state.feedback = { text: "暂时无法确认最新历史，请刷新会话。", level: "error" };
+    }
+  }
+  state.turn = null;
+  show(state);
+  void refreshSessions().catch(() => {});
+}
+
+el("composer").onsubmit = async event => {
+  event.preventDefault();
+  if (el("send").disabled) return;
+  let id = activeId;
+  let state = view(id);
+  const prompt = state.draft.trim();
+  if (!prompt) return;
+  if (!id) {
+    const draft = state;
+    const sequence = navigation;
+    draft.action = true;
+    draft.feedback = { text: "正在创建会话…", level: "loading" };
+    show(draft);
+    try {
+      const session = await json("/sessions", "POST", {
+        modelId: selectedModelId, title: Array.from(prompt).slice(0, 48).join("")
+      });
+      id = session.id;
+      state = view(id);
+      state.session = session;
+      state.draft = draft.draft;
+      draft.draft = "";
+      draft.feedback = null;
+      if (activeId === null && sequence === navigation) {
+        activeId = id;
+        history.pushState(null, "", sessionPath(id));
+      }
+      void refreshSessions().catch(() => {});
+    } catch (error) {
+      draft.feedback = { text: error.message, level: "error" };
+      return;
+    } finally {
+      draft.action = false;
+      show(draft);
+    }
+  }
+  await generate(id, state, prompt);
+};
+
+export function startChat(id) {
+  window.addEventListener("popstate", () => {
+    void navigate(resolvePage(location.pathname).id ?? null);
+  });
+  void navigate(id ?? null);
+  void refreshSessions().catch(() => {});
+  void json("/models").then(items => {
+    models = items;
+    selectedModelId = models[0]?.id ?? "";
+    syncControls();
+  }).catch(error => {
+    const state = view(activeId);
+    if (!state.feedback) state.feedback = { text: error.message, level: "error" };
+    syncControls();
+  });
+}

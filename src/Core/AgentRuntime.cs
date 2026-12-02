@@ -3,20 +3,20 @@ using System.Runtime.CompilerServices;
 namespace MinGo.Agents.Core;
 
 public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider> providers,
-    IEnumerable<AgentModel> models)
+    IEnumerable<AgentModel> models, TurnAdmission? admission = null)
 {
-    private readonly Dictionary<string, IModelProvider> providersById = providers.ToDictionary(p => p.Id);
-    private readonly Dictionary<string, AgentModel> modelsById = models.ToDictionary(m => m.Id);
+    private volatile AgentModelCatalog catalog = new(providers, models);
+    public void SetModelCatalog(AgentModelCatalog next) => catalog = next;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> active = new();
 
-    public AgentModel[] Models => modelsById.Values.ToArray();
+    public AgentModel[] Models => catalog.Models.Values.ToArray();
 
     public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
     public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => store.GetAsync(id, ct);
 
     public async Task<AgentSession> CreateAsync(string modelId, string? title = null, CancellationToken ct = default)
     {
-        if (!modelsById.ContainsKey(modelId))
+        if (!catalog.Models.ContainsKey(modelId))
             throw new ArgumentException("Unknown model.");
 
         var session = new AgentSession(Guid.NewGuid(), string.IsNullOrWhiteSpace(title) ? "新会话" : title.Trim(),
@@ -52,12 +52,17 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         Enter(id);
+        string? admittedProvider = null;
         try
         {
             var session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
-            if (!modelsById.TryGetValue(session.ModelId, out var model))
+            var current = catalog;
+            if (!current.Models.TryGetValue(session.ModelId, out var model))
                 throw new InvalidOperationException("The session model is no longer configured.");
-            var provider = providersById[model.Provider];
+            var provider = current.Providers[model.Provider];
+            ct.ThrowIfCancellationRequested();
+            admission?.Enter(model.Provider);
+            admittedProvider = model.Provider;
             var history = session.Messages.ToList();
             history.Add(new AgentMessage("user", prompt.Trim()));
             var response = new System.Text.StringBuilder();
@@ -69,7 +74,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
 
                 ToolCall? call = null;
                 var step = new System.Text.StringBuilder();
-                await foreach (var update in provider.GenerateAsync(model.Name, context.ToArray(), ct).WithCancellation(ct))
+                await foreach (var update in provider.GenerateAsync(id, model.Name, context.ToArray(), ct).WithCancellation(ct))
                 {
                     if (update.Text is { Length: > 0 } delta)
                     {
@@ -93,9 +98,15 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
                 throw new InvalidOperationException("The model returned no text.");
             history.Add(new AgentMessage("assistant", response.ToString()));
             await store.SaveAsync(session with { Messages = history.ToArray(), UpdatedAt = DateTimeOffset.UtcNow }, ct);
+            admission?.Exit(admittedProvider);
+            admittedProvider = null;
             yield return new AgentEvent("done");
         }
-        finally { active.TryRemove(id, out _); }
+        finally
+        {
+            if (admittedProvider is not null) admission?.Exit(admittedProvider);
+            active.TryRemove(id, out _);
+        }
     }
 
     private void Enter(Guid id)

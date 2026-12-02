@@ -1,0 +1,67 @@
+import { Icon } from "./icon.jsx";
+import { el, json } from "./api.js";
+import { SidebarHome } from "./layout.jsx";
+import { providersPath, sessionPath } from "./routes.js";
+
+export function ChatSidebar({ sessionId }) {
+  return <>
+    <SidebarHome>MinGo Agent</SidebarHome>
+    <nav class="primary-nav" aria-label="会话导航">
+      <a class="sidebar-link" id="new" href="/" aria-current={!sessionId ? "page" : undefined}><Icon name="plus" />新会话</a>
+    </nav>
+    <nav aria-label="会话列表" id="sessions" />
+    <div class="sidebar-footer">
+      <a class="sidebar-link sidebar-settings" href={providersPath} aria-label="模型设置" title="模型设置">
+        <Icon name="settings" />
+      </a>
+    </div>
+  </>;
+}
+
+let linkRequest = 0;
+
+export async function loadSessionLinks() {
+  const sequence = ++linkRequest;
+  const items = await json("/sessions");
+  if (sequence !== linkRequest) return;
+  const links = items.map(item => {
+    const link = document.createElement("a");
+    link.href = sessionPath(item.id);
+    link.textContent = item.title;
+    link.dataset.id = item.id;
+    link.dataset.title = item.title;
+    return link;
+  });
+  el("sessions").replaceChildren(...links);
+}
+
+export function ChatPage() {
+  return <main class="chat-page">
+      <header>
+        <div><h1 id="title">新会话</h1><small id="provider" /></div>
+        <div class="actions">
+          <button id="rename" type="button" hidden>重命名</button>
+          <button id="delete" type="button" hidden>删除</button>
+        </div>
+      </header>
+      <section id="transcript" aria-label="对话内容" tabIndex={0}>
+        <div id="empty">
+          <span class="mark">M</span>
+          <h2>今天想聊什么？</h2>
+          <button id="example" type="button">试试 /time</button>
+        </div>
+        <div id="messages" />
+      </section>
+      <footer>
+        <div id="status" class="feedback"><span role="status" /><span role="alert" /></div>
+        <form id="composer">
+          <textarea name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required />
+          <div class="composer-actions">
+            <div id="models" />
+            <button id="stop" type="button" hidden>停止</button>
+            <button id="send" type="submit">发送<Icon name="send" /></button>
+          </div>
+        </form>
+      </footer>
+    </main>;
+}

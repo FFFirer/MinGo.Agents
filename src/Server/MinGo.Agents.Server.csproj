@@ -10,4 +10,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
+  <Target Name="IncludeFrontend" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <_FrontendAsset Include="../Web/dist/**/*" />
+      <ResolvedFileToPublish Include="@(_FrontendAsset)">
+        <RelativePath>wwwroot/%(_FrontendAsset.RecursiveDir)%(_FrontendAsset.Filename)%(_FrontendAsset.Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
 </Project>
