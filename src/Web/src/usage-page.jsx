@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { json } from "./api.js";
+import { sessionPath, usagePath } from "./routes.js";
 import "./usage.css";
 
 const number = new Intl.NumberFormat("zh-CN");
@@ -61,27 +62,41 @@ function Inspect({ target, close }) {
   </aside>;
 }
 
+function TokenTrend({ rows }) {
+  if (!rows.length) return <p>当前时间范围内没有模型请求。</p>;
+  const max = rows.reduce((peak, { usage }) => Math.max(peak, usage.input + usage.output), 1);
+  return <figure class="usage-trend">
+    <figcaption><span class="trend-input">输入 Token</span><span class="trend-output">输出 Token</span></figcaption>
+    <div class="trend-scroll">
+      <ol class="trend-bars" aria-label="按时间分组的 Token 用量">
+        {rows.map(({ key, usage }) => <li key={key}>
+          <div class="trend-track" tabIndex={0} role="img" aria-label={`${key}，输入 ${n(usage.input)}，输出 ${n(usage.output)}`}>
+            <div class="trend-input" style={{ height: `${100 * usage.input / max}%` }} />
+            <div class="trend-output" style={{ height: `${100 * usage.output / max}%` }} />
+            <span class="trend-value">{n(usage.input)} / {n(usage.output)}</span>
+          </div>
+          <small>{key}</small>
+        </li>)}
+      </ol>
+    </div>
+  </figure>;
+}
+
 export function UsagePage() {
   const initial = new URLSearchParams(location.search);
   const [filters, setFilters] = useState(() => ({
     from: initial.get("from") ?? dateInput(new Date(Date.now() - 7 * 86400000)),
     to: initial.get("to") ?? dateInput(new Date(Math.ceil(Date.now() / 60000) * 60000)),
-    model: initial.get("model") ?? "", task: initial.get("task") ?? "", provider: initial.get("provider") ?? "",
+    model: initial.get("model") ?? "", sessionId: initial.get("sessionId") ?? "", provider: initial.get("provider") ?? "",
     bucket: initial.get("bucket") ?? "day"
   }));
-  const [tab, setTab] = useState(initial.get("view") ?? "tokens");
+  const initialTab = initial.get("view");
+  const [tab, setTab] = useState(initialTab === "tasks" ? "sessions" : initialTab ?? "tokens");
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState(null);
-  const [tasks, setTasks] = useState([]);
   const [error, setError] = useState("");
   const [target, setTarget] = useState(() => initial.has("run") && initial.has("session")
     ? { session: initial.get("session"), run: initial.get("run") } : null);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    json("/tasks", "GET", undefined, abort.signal).then(setTasks).catch(() => {});
-    return () => abort.abort();
-  }, []);
 
   useEffect(() => {
     const query = new URLSearchParams(filters);
@@ -90,7 +105,7 @@ export function UsagePage() {
       query.set("session", target.session);
       query.set("run", target.run);
     }
-    history.replaceState(null, "", "/usage?" + query);
+    history.replaceState(null, "", usagePath + "?" + query);
   }, [filters, tab, target]);
 
   useEffect(() => {
@@ -107,7 +122,8 @@ export function UsagePage() {
       ...filters, from: start.toISOString(), to: end.toISOString(), offset,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
     });
-    json("/usage?" + query, "GET", undefined, abort.signal).then(setData)
+    if (!filters.sessionId) query.delete("sessionId");
+    json("/usage?" + query, "GET", undefined, abort.signal).then(result => { if (!abort.signal.aborted) setData(result); })
       .catch(error => { if (!abort.signal.aborted) setError(error.message); });
     return () => abort.abort();
   }, [filters, offset]);
@@ -122,12 +138,13 @@ export function UsagePage() {
     session: row.sessionId, run: row.runId, round, tool
   })}>Inspect</button>;
   const summary = data?.summary;
-  const groups = tab === "tasks"
-    ? data?.tasks.map(row => ({ ...row, key: row.id, label: row.id || "未归属", select: { task: row.id || "~unassigned" } }))
+  const groups = tab === "sessions"
+    ? data?.sessions.map(row => ({ ...row, key: row.id, label: row.title || row.id, select: { sessionId: row.id } }))
     : data?.models.map(row => ({ ...row, key: row.provider + "/" + row.model,
       label: row.model + " · " + row.provider, select: { model: row.model, provider: row.provider } }));
   const count = tab === "tools" ? data?.toolCount : data?.callCount;
-  const maxTokens = Math.max(1, ...(data?.trend.map(row => row.usage.input + row.usage.output) ?? []));
+  const sessionTitles = new Map(data?.sessions.map(row => [row.id, row.title]));
+  const sessionLink = id => <a href={sessionPath(id)}>{sessionTitles.get(id) || id}</a>;
 
   return <main class="usage-page">
     <h1>用量分析</h1>
@@ -138,19 +155,17 @@ export function UsagePage() {
     <div class="usage-controls">
       <label>开始<input type="datetime-local" value={filters.from} onInput={event => filter({ from: event.currentTarget.value })} /></label>
       <label>结束<input type="datetime-local" value={filters.to} onInput={event => filter({ to: event.currentTarget.value })} /></label>
-      <label>分桶<select value={filters.bucket} onChange={event => filter({ bucket: event.currentTarget.value })}>
+      <label>时间粒度<select value={filters.bucket} onChange={event => filter({ bucket: event.currentTarget.value })}>
         <option value="hour">小时</option><option value="day">日</option><option value="week">周</option>
       </select></label>
       <label>模型<input value={filters.model} onChange={event => filter({ model: event.currentTarget.value })} /></label>
       <label>提供商<input value={filters.provider} onChange={event => filter({ provider: event.currentTarget.value })} /></label>
-      <label>任务<select value={filters.task} onChange={event => filter({ task: event.currentTarget.value })}>
-        <option value="">全部</option><option value="~unassigned">未归属</option>
-        {[...new Set([...tasks, filters.task].filter(task => task && task !== "~unassigned"))].map(task =>
-          <option key={task} value={task}>{task}</option>)}
-      </select></label>
+      {filters.sessionId && <button onClick={() => filter({ sessionId: "" })}>
+        清除会话筛选（{sessionTitles.get(filters.sessionId) || filters.sessionId}）
+      </button>}
     </div>
     <nav class="usage-controls" aria-label="分析视图">
-      {[["tokens", "Token"], ["cost", "费用"], ["tasks", "任务"], ["tools", "工具"]].map(([id, label]) =>
+      {[["tokens", "Token"], ["cost", "费用"], ["sessions", "会话汇总"], ["tools", "工具"]].map(([id, label]) =>
         <button key={id} aria-pressed={tab === id} onClick={() => { setTab(id); setOffset(0); }}>{label}</button>)}
     </nav>
     {error ? <p role="alert">{error}</p> : !data ? <p role="status">加载中…</p> : <>
@@ -171,25 +186,31 @@ export function UsagePage() {
             n(row.p50Ms) + " / " + n(row.p95Ms)]
         }))} />
       </> : <>
-        <h2>时间趋势</h2>
-        <Table headers={["时间", "输入", "输出", "估算费用", "请求"]} rows={data.trend.map(row => ({
-          id: row.key, cells: [row.key, <span class="usage-bar"><meter min="0" max={maxTokens} value={row.usage.input}
-            aria-label="输入 Token" />{n(row.usage.input)}</span>, n(row.usage.output), cost(row.usage.cost), n(row.usage.requests)]
-        }))} />
-        <h2>{tab === "tasks" ? "按任务" : "按模型"}</h2>
-        <Table headers={[tab === "tasks" ? "任务" : "模型", "输入", "输出", "估算费用", "轮次", "请求", "结果"]}
+        <h2>Token 时间趋势</h2>
+        <TokenTrend rows={data.trend} />
+        <details>
+          <summary>查看趋势数据</summary>
+          <Table headers={["时间", "输入", "输出", "估算费用", "请求"]} rows={data.trend.map(row => ({
+            id: row.key, cells: [row.key, n(row.usage.input), n(row.usage.output), cost(row.usage.cost), n(row.usage.requests)]
+          }))} />
+        </details>
+        <h2>{tab === "sessions" ? "按会话" : "按模型"}</h2>
+        <Table headers={[tab === "sessions" ? "会话" : "模型", "输入", "输出", "估算费用", "轮次", "请求", "结果"]}
           rows={groups.sort((a, b) => b.usage.input + b.usage.output - a.usage.input - a.usage.output).map(row => ({
-            id: row.key, cells: [<button onClick={() => filter(row.select)}>{row.label}</button>, n(row.usage.input),
+            id: row.key, cells: [<span class="usage-group">
+              {tab === "sessions" && sessionLink(row.id)}
+              <button onClick={() => filter(row.select)}>{tab === "sessions" ? "筛选" : row.label}</button>
+            </span>, n(row.usage.input),
               n(row.usage.output), cost(row.usage.cost), n(row.usage.runs), n(row.usage.requests), outcomes(row.usage.outcomes)]
           }))} />
       </>}
       <h2>{tab === "tools" ? "工具明细" : "模型请求明细"}</h2>
-      {tab === "tools" ? <Table headers={["开始", "工具", "任务", "结果", "详情"]} rows={data.executions.map(row => ({
+      {tab === "tools" ? <Table headers={["开始", "工具", "会话", "结果", "详情"]} rows={data.executions.map(row => ({
         id: row.runId + "/" + row.round + "/" + row.id, cells: [time(row.startedAt), row.name,
-          row.taskId || "未归属", outcomes({ [row.status]: 1 }), inspect(row, row.round, row.id)]
-      }))} /> : <Table headers={["开始", "模型", "任务", "输入 / 输出", "估算费用", "结果", "详情"]} rows={data.calls.map(row => ({
+          sessionLink(row.sessionId), outcomes({ [row.status]: 1 }), inspect(row, row.round, row.id)]
+      }))} /> : <Table headers={["开始", "模型", "会话", "输入 / 输出", "估算费用", "结果", "详情"]} rows={data.calls.map(row => ({
         id: row.call.id, cells: [time(row.call.startedAt), row.call.responseModel ?? row.call.requestedModel,
-          row.taskId || "未归属", n(row.call.usage?.input) + " / " + n(row.call.usage?.output),
+          sessionLink(row.sessionId), n(row.call.usage?.input) + " / " + n(row.call.usage?.output),
           row.call.cost ? cost({ [row.call.cost.currency]: row.call.cost.amount }) : "未计价",
           outcomes({ [row.call.status]: 1 }), inspect(row, row.call.round)]
       }))} />}

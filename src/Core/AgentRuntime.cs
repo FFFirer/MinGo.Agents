@@ -15,7 +15,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
         .ToDictionary(preset => preset.Id, preset => preset with { ToolNames = preset.ToolNames.ToArray() },
             StringComparer.Ordinal);
     public void SetModelCatalog(AgentModelCatalog next) => catalog = next;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> active = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> active = new();
 
     public AgentModel[] Models => catalog.Models.Values.ToArray();
 
@@ -27,6 +27,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
 
     public HarnessPreset[] ListPresets() => presetRegistry.Values
         .Select(preset => preset with { ToolNames = preset.ToolNames.ToArray() }).ToArray();
+
+    public bool IsRunning(Guid id) => active.TryGetValue(id, out var running) && running;
 
     public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
     public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => store.GetAsync(id, ct);
@@ -79,7 +81,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
-        Enter(id);
+        Enter(id, running: true);
         string? admittedProvider = null;
         AgentSession? session = null;
         AgentRun? run = null;
@@ -291,9 +293,9 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
         }
     }
 
-    private void Enter(Guid id)
+    private void Enter(Guid id, bool running = false)
     {
-        if (!active.TryAdd(id, 0)) throw new SessionBusyException();
+        if (!active.TryAdd(id, running)) throw new SessionBusyException();
     }
 }
 

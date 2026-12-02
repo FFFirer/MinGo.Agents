@@ -8,7 +8,6 @@ export function ChatSidebar({ sessionId }) {
     <SidebarHome>MinGo Agent</SidebarHome>
     <nav class="primary-nav" aria-label="会话导航">
       <a class="sidebar-link" id="new" href="/" aria-current={!sessionId ? "page" : undefined}><Icon name="plus" />新会话</a>
-      <a class="sidebar-link" href="/usage">用量分析</a>
     </nav>
     <nav aria-label="会话列表" id="sessions" />
     <div class="sidebar-footer">
@@ -25,6 +24,13 @@ export async function loadSessionLinks() {
   const sequence = ++linkRequest;
   const items = await json("/sessions");
   if (sequence !== linkRequest) return;
+  const container = el("sessions");
+  const existing = [...container.children];
+  if (items.length === existing.length && items.every((item, index) =>
+    existing[index].dataset.id === item.id && existing[index].dataset.title === item.title)) {
+    items.forEach((item, index) => { existing[index].dataset.running = String(item.isRunning); });
+    return;
+  }
   const links = items.map(item => {
     const link = document.createElement("a");
     link.href = sessionPath(item.id);
@@ -38,9 +44,10 @@ export async function loadSessionLinks() {
     link.append(title, indicator);
     link.dataset.id = item.id;
     link.dataset.title = item.title;
+    link.dataset.running = String(item.isRunning);
     return link;
   });
-  el("sessions").replaceChildren(...links);
+  container.replaceChildren(...links);
 }
 
 export function ChatPage() {
@@ -62,14 +69,11 @@ export function ChatPage() {
           <h2>今天想聊什么？</h2>
         </div>
         <div id="messages" />
-        <div id="run-links" aria-label="未完成运行的检查入口" />
       </section>
       <footer>
         <div id="status" class="feedback"><span role="status" /><span role="alert" /></div>
         <p id="model-setup" hidden><span id="model-setup-message" /> <a href={providersPath}>前往模型设置</a></p>
         <form id="composer">
-          <input id="task-id" aria-label="任务标识" placeholder="任务标识（可选）" list="task-options" maxLength={120} />
-          <datalist id="task-options" />
           <textarea name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required />
           <div class="composer-actions">
             <div class="composer-selectors">

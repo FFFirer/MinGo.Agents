@@ -83,7 +83,7 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 
 | 预设 | 工具注册名 | 工具轮数 |
 | --- | --- | --- |
-| Research | `web_search`、`web_fetch` | 8 |
+| Research | `web_search`、`web_fetch`、`workspace_list`、`workspace_search`、`workspace_read` | 8 |
 | Coding | `workspace_list`、`workspace_search`、`workspace_read`、`workspace_edit`、`workspace_check` | 12 |
 
 在 **设置 → 工具清单** 可查看所有内置工具及可用状态。选择 Research 或 Coding 工具即可编辑所属组的配置。保存后，新一轮会话使用更新后的配置，进行中的轮次继续使用启动时的工具。设置通过 Data Protection 加密保存在服务数据目录中，API 仅返回密钥是否已设置。
@@ -96,7 +96,7 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 | `Agent__Tools__Research__AllowedHosts__0` | 允许读取指定 HTTPS 主机的文本或 HTML。按需添加 `__1` 等条目，填写精确主机名。重定向返回失败。 |
 | `Agent__Tools__Coding__WorkspaceRoot` | 列出、搜索和读取指定目录中的文件。相对路径以服务内容根目录为基准。 |
 
-在 **设置 → 工作区** 启用 Workspace Feature，可添加多个目录。新增工作区默认可用于会话。新建 Coding 会话时可选择一个工作区，绑定随会话保存。文件编辑权限由 harness 的工具白名单决定。内置 Coding 预设允许调用 `workspace_edit`，编辑仍要求提供读取结果中的版本哈希。Agent 可通过 `workspace_check` 选择 .NET 或 npm 的构建或测试，并传入工作区内的目标路径。检查进程继承服务权限，可执行项目自己的构建逻辑。停用工作区或关闭 Feature 后，新一轮将无法调用相应工具。
+在 **设置 → 工作区** 启用 Workspace Feature，可添加多个目录。新增工作区默认可用于会话。新建 Research 或 Coding 会话时可选择一个工作区，绑定随会话保存。Research 只允许列出目录、搜索内容和读取文件。内置 Coding 预设允许调用 `workspace_edit`，编辑仍要求提供读取结果中的版本哈希。Agent 可通过 `workspace_check` 选择 .NET 或 npm 的构建或测试，并传入工作区内的目标路径。检查进程继承服务权限，可执行项目自己的构建逻辑。停用工作区或关闭 Feature 后，新一轮将无法调用相应工具。
 
 服务器也可通过依赖注入注册扩展工具。嵌入宿主可通过 `AgentRuntime` 的 `tools` 和 `presets` 参数提供工具和预设，通过 `CreateAsync(modelId, title, presetId, ct)` 创建会话。预设按注册名限制工具，工具结果继续写入结构化运行记录。
 
@@ -134,7 +134,7 @@ Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮�
 
 ## 用量分析
 
-从会话侧栏打开 **用量分析**，按时间、模型、提供商和任务筛选，并在 Token、费用、任务和工具视图切换。发送消息前可填写任务标识，同一标识可在其他会话复用。未填写的轮次归入「未归属」。从聊天或用量明细打开 **Inspect**，可查看用户输入、模型调用、工具参数和结果，以及模型回填的关联。
+从 **设置 → 用量分析** 查看 Token 时间趋势和会话汇总，并按时间、模型、提供商或会话筛选。从用量明细打开 **Inspect**，可查看用户输入、模型调用、工具参数和结果，以及模型回填的关联。
 
 用量来自提供商的流式响应。流被中断或者兼容端点没有报告用量时，保留调用记录，并在统计中计入「用量不全」。已知费用按币种展示。价目通过宿主配置加载，费率单位为每百万 Token。例如：
 

@@ -2,8 +2,8 @@ using MinGo.Agents.Core;
 
 internal static class UsageApi
 {
-    private sealed record CallRow(Guid SessionId, Guid RunId, string? TaskId, ModelCall Call);
-    private sealed record ToolRow(Guid SessionId, Guid RunId, string? TaskId, ToolExecution Tool, ModelCall? Source);
+    private sealed record CallRow(Guid SessionId, Guid RunId, ModelCall Call);
+    private sealed record ToolRow(Guid SessionId, Guid RunId, ToolExecution Tool, ModelCall? Source);
 
     public static void MapUsageApi(this WebApplication app)
     {
@@ -12,13 +12,10 @@ internal static class UsageApi
                 (await agent.GetAsync(sessionId, ct))?.Runs.FirstOrDefault(run => run.Id == runId) is { } run
                     ? Results.Ok(run) : Results.NotFound());
         app.MapGet("/api/usage", QueryAsync);
-        app.MapGet("/api/tasks", async (AgentRuntime agent, CancellationToken ct) =>
-            (await agent.ListAsync(ct)).SelectMany(session => session.Runs).Select(run => run.TaskId)
-                .Where(task => !string.IsNullOrWhiteSpace(task)).Distinct().Order().ToArray());
     }
 
     private static async Task<IResult> QueryAsync(DateTimeOffset? from, DateTimeOffset? to, string? model,
-        string? provider, string? task, string? timeZone, string? bucket, int? offset, AgentRuntime agent, CancellationToken ct)
+        string? provider, Guid? sessionId, string? timeZone, string? bucket, int? offset, AgentRuntime agent, CancellationToken ct)
     {
         var start = from ?? DateTimeOffset.UtcNow.AddDays(-7);
         var end = to ?? DateTimeOffset.UtcNow;
@@ -27,13 +24,13 @@ internal static class UsageApi
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(timeZone ?? "UTC", out var zone))
             return Results.BadRequest(new { message = "无效的时区。" });
         var sessions = await agent.ListAsync(ct);
-        var runs = sessions.SelectMany(session => session.Runs.Select(run => (session.Id, Run: run)))
-            .Where(row => string.IsNullOrEmpty(task) || (row.Run.TaskId ?? "") == task ||
-                (task == "~unassigned" && string.IsNullOrEmpty(row.Run.TaskId))).ToArray();
-        var calls = runs.SelectMany(row => row.Run.ModelCalls.Select(call => new CallRow(row.Id, row.Run.Id, row.Run.TaskId, call)))
+        var titles = sessions.ToDictionary(session => session.Id, session => session.Title);
+        var runs = sessions.Where(session => sessionId is null || session.Id == sessionId)
+            .SelectMany(session => session.Runs.Select(run => (session.Id, Run: run))).ToArray();
+        var calls = runs.SelectMany(row => row.Run.ModelCalls.Select(call => new CallRow(row.Id, row.Run.Id, call)))
             .Where(row => InRange(row.Call.StartedAt) && Matches(row.Call)).OrderByDescending(row => row.Call.StartedAt)
             .ThenBy(row => row.Call.Id).ToArray();
-        var tools = runs.SelectMany(row => row.Run.Tools.Select(tool => new ToolRow(row.Id, row.Run.Id, row.Run.TaskId,
+        var tools = runs.SelectMany(row => row.Run.Tools.Select(tool => new ToolRow(row.Id, row.Run.Id,
                 tool, row.Run.ModelCalls.FirstOrDefault(call => call.Id == tool.SourceModelCallId))))
             .Where(row => (row.Tool.StartedAt ?? row.Source?.StartedAt) is { } at && InRange(at) &&
                 (row.Source is { } source ? Matches(source) : string.IsNullOrEmpty(model) && string.IsNullOrEmpty(provider)))
@@ -46,7 +43,10 @@ internal static class UsageApi
                 .Select(group => new { key = group.Key, usage = Summarize(group) }),
             models = calls.GroupBy(row => (row.Call.Provider, Model: Model(row.Call)))
                 .Select(group => new { group.Key.Provider, group.Key.Model, usage = Summarize(group) }),
-            tasks = calls.GroupBy(row => row.TaskId ?? "").Select(group => new { id = group.Key, usage = Summarize(group) }),
+            sessions = calls.GroupBy(row => row.SessionId).Select(group => new
+            {
+                id = group.Key, title = titles[group.Key], usage = Summarize(group)
+            }),
             tools = tools.GroupBy(row => row.Tool.Call.Name).Select(group => new
             {
                 name = group.Key,
@@ -61,7 +61,7 @@ internal static class UsageApi
             calls = calls.Skip(offset ?? 0).Take(100),
             executions = tools.Skip(offset ?? 0).Take(100).Select(row => new
             {
-                row.SessionId, row.RunId, row.TaskId, row.Tool.Round, row.Tool.Status, row.Tool.StartedAt,
+                row.SessionId, row.RunId, row.Tool.Round, row.Tool.Status, row.Tool.StartedAt,
                 row.Tool.EndedAt, name = row.Tool.Call.Name, id = row.Tool.Call.Id
             })
         });

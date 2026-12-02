@@ -1,3 +1,4 @@
+export const usagePath = "/settings/usage";
 export const toolsPath = "/settings/tools";
 export const workspacesPath = "/settings/workspaces";
 export const harnessesPath = "/settings/harnesses";
@@ -18,6 +19,8 @@ export function resolvePage(pathname) {
   const session = /^\/sessions\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(path);
   if (session) return { kind: "chat", id: session[1].toLowerCase() };
   if (path === "/settings" || path === "/settings.html") return { kind: "redirect" };
+  if (path === "/usage") return { kind: "redirect", to: usagePath };
+  if (path === usagePath) return { kind: "usage" };
   if (path === toolsPath) return { kind: "tools" };
   if (path === workspacesPath) return { kind: "workspaces" };
   if (path === harnessesPath) return { kind: "harnesses" };

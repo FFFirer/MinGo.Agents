@@ -161,7 +161,7 @@ internal static class AgentApi
             });
         });
         api.MapGet("/sessions", async (AgentRuntime agent, CancellationToken ct) =>
-            (await agent.ListAsync(ct)).Select(s => new { s.Id, s.Title, s.ModelId, s.UpdatedAt }));
+            (await agent.ListAsync(ct)).Select(s => new { s.Id, s.Title, s.ModelId, s.UpdatedAt, IsRunning = agent.IsRunning(s.Id) }));
         api.MapGet("/sessions/{id:guid}", async (Guid id, AgentRuntime agent, CancellationToken ct) =>
             await agent.GetAsync(id, ct) is { } session ? Results.Ok(session) : Results.NotFound());
 

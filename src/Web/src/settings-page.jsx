@@ -1,6 +1,6 @@
 import { Icon } from "./icon.jsx";
 import { SidebarHome } from "./layout.jsx";
-import { harnessesPath, newProviderPath, providerEditPath, providersPath, toolsPath, workspacesPath } from "./routes.js";
+import { harnessesPath, newProviderPath, providerEditPath, providersPath, toolsPath, usagePath, workspacesPath } from "./routes.js";
 
 export function SettingsSidebar({ page }) {
   return <>
@@ -10,6 +10,7 @@ export function SettingsSidebar({ page }) {
       <a class="sidebar-link" href={toolsPath} aria-current={page.kind === "tools" ? "page" : undefined}>工具清单</a>
       <a class="sidebar-link" href={workspacesPath} aria-current={page.kind === "workspaces" ? "page" : undefined}>工作区</a>
       <a class="sidebar-link" href={harnessesPath} aria-current={page.kind === "harnesses" ? "page" : undefined}>Harness 清单</a>
+      <a class="sidebar-link" href={usagePath} aria-current={page.kind === "usage" ? "page" : undefined}>用量分析</a>
     </nav>
   </>;
 }

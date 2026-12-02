@@ -3,7 +3,7 @@ import { json } from "./api.js";
 import { toolsPath } from "./routes.js";
 
 const purposes = {
-  research: "检索和阅读网页证据，交付带来源的调研结论。",
+  research: "检索网页和只读工作区，交付带来源的调研结论。",
   coding: "检查工作区代码，应用修改并报告验证结果。"
 };
 

@@ -32,9 +32,9 @@ function syncSidebar() {
     else link.removeAttribute("aria-current");
     const title = link.dataset.title;
     if (!id) continue;
-    const status = views.get(id)?.turn?.status;
+    const status = views.get(id)?.turn?.status ?? (link.dataset.running === "true" ? "running" : null);
     const indicator = link.querySelector(".session-activity");
-    const label = status === "stopping" ? "正在停止" : "正在生成";
+    const label = status === "stopping" ? "正在停止" : "执行中";
     indicator.hidden = status !== "running" && status !== "stopping";
     indicator.title = indicator.hidden ? "" : label;
     if (indicator.hidden) link.removeAttribute("aria-label");
@@ -66,7 +66,7 @@ function syncControls() {
   const workspaceSelect = el("workspace-select");
   const workspaceId = existing ? state.session?.workspaceId ?? "" : selectedWorkspaceId;
   const workspace = workspaces.items.find(item => item.id === workspaceId);
-  workspaceSelect.hidden = presetId !== "coding";
+  workspaceSelect.hidden = !preset?.toolNames.includes("workspace_read");
   render(workspaceSelect.hidden ? null : h(WorkspacePicker, {
     workspaces, selectedId: workspaceId, disabled: existing || busy,
     onSelect: id => { selectedWorkspaceId = id; syncControls(); },
@@ -76,9 +76,9 @@ function syncControls() {
       syncControls();
     }
   }), workspaceSelect);
-  el("harness-status").textContent = presetId === "coding"
-    ? (workspaceId && !workspace ? "工作区不可用" : "")
-    : preset?.missingTools.length ? "部分预设工具未配置" : "";
+  el("harness-status").textContent = !workspaceSelect.hidden && workspaceId && !workspace
+    ? "工作区不可用"
+    : preset?.missingTools.some(name => !name.startsWith("workspace_")) ? "部分预设工具未配置" : "";
   el("prompt").readOnly = busy;
   const modelMissing = modelsLoaded && (existing
     ? Boolean(state.session && !models.some(model => model.id === state.session.modelId))
@@ -105,25 +105,12 @@ function show(state) {
   el("title").textContent = state.session?.title ?? (activeId ? "会话" : "新会话");
   el("provider").textContent = state.session?.modelId ?? "";
   el("prompt").value = state.draft;
-  const runs = state.session?.runs ?? [];
-  el("run-links").replaceChildren(...runs.filter(run => run.assistantMessageIndex == null).map(run => {
-    const link = document.createElement("a");
-    const query = new URLSearchParams({ session: state.session.id, run: run.id });
-    link.href = "/usage?" + query;
-    link.textContent = "Inspect · " + new Date(run.startedAt).toLocaleString("zh-CN");
-    return link;
-  }));
   const transcript = el("transcript");
   const follow = displayedId !== activeId ||
     transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
   displayedId = activeId;
   const messages = transcriptMessages(state);
-  render(messages.map(message => {
-    const href = message.role === "assistant" && message.runId && state.session?.id
-      ? "/usage?" + new URLSearchParams({ session: state.session.id, run: message.runId }) : null;
-    return h("div", { key: message.key }, h(AgentMessage, { tools: [], ...message }),
-      href && h("a", { href }, "Inspect"));
-  }), el("messages"));
+  render(messages.map(message => h(AgentMessage, { tools: [], ...message })), el("messages"));
   el("empty").hidden = messages.length !== 0;
   if (follow) transcript.scrollTop = transcript.scrollHeight;
   syncControls();
@@ -172,7 +159,7 @@ function transcriptMessages(state) {
     if (index === history.length) break;
     const run = completed.get(index);
     messages.push({ ...history[index], key: run?.id ?? history[index].key ?? "message-" + index,
-      runId: run?.id, tools: run?.tools ?? history[index].tools ?? [] });
+      tools: run?.tools ?? history[index].tools ?? [] });
   }
   if (state.turn && !runs.some(run => run.id === state.turn.runId && run.status === "completed")) {
     appendAttempt(state.turn);
@@ -318,7 +305,7 @@ async function generate(id, state, submittedDraft) {
   let refreshHistory = false;
   let restoreDraft = false;
   try {
-    response = await request("/sessions/" + id + "/turns", "POST", { text: prompt, taskId: el("task-id").value.trim() || null }, turn.controller.signal);
+    response = await request("/sessions/" + id + "/turns", "POST", { text: prompt }, turn.controller.signal);
     await readTurn(response, update => {
       if (state.turn !== turn) return;
       if (update.type === "delta") turn.text += update.text;
@@ -384,7 +371,7 @@ el("composer").onsubmit = async event => {
     try {
       const session = await json("/sessions", "POST", {
         modelId: selectedModelId, presetId: selectedPresetId || null,
-        workspaceId: selectedPresetId === "coding" && workspaces.enabled ? selectedWorkspaceId || null : null,
+        workspaceId: !el("workspace-select").hidden && workspaces.enabled ? selectedWorkspaceId || null : null,
         title: Array.from(prompt).slice(0, 48).join("")
       });
       id = session.id;
@@ -409,11 +396,9 @@ el("composer").onsubmit = async event => {
 };
 
 export function startChat(id) {
-  json("/tasks").then(tasks => el("task-options").replaceChildren(...tasks.map(task => {
-    const option = document.createElement("option");
-    option.value = task;
-    return option;
-  }))).catch(() => {});
+  window.setInterval(() => {
+    if (!document.hidden) void refreshSessions().catch(() => {});
+  }, 5000);
   window.addEventListener("popstate", () => {
     void navigate(resolvePage(location.pathname).id ?? null);
   });
@@ -429,7 +414,7 @@ export function startChat(id) {
     workspaces = items;
     syncControls();
   }).catch(() => {
-    if (selectedPresetId === "coding") el("harness-status").textContent = "无法加载工作区";
+    if (!el("workspace-select").hidden) el("harness-status").textContent = "无法加载工作区";
   });
   void json("/models").then(items => {
     models = items;

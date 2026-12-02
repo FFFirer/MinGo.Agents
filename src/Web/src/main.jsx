@@ -13,11 +13,11 @@ import "./settings.css";
 const root = document.getElementById("app");
 const page = resolvePage(location.pathname);
 
-if (location.pathname === "/usage") {
+if (page.kind === "usage") {
   document.title = "用量分析 · MinGo Agent";
-  render(<AppLayout sidebar={<ChatSidebar />}><UsagePage /></AppLayout>, root);
+  render(<AppLayout sidebar={<SettingsSidebar page={page} />}><UsagePage /></AppLayout>, root);
 } else if (page.kind === "redirect") {
-  location.replace(providersPath);
+  location.replace(page.to ? page.to + location.search + location.hash : providersPath);
 } else if (page.kind === "chat") {
   render(<AppLayout sidebar={<ChatSidebar sessionId={page.id} />}><ChatPage /></AppLayout>, root);
   const { startChat } = await import("./app.js");
