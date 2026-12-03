@@ -36,7 +36,7 @@ function ToolActivity({ tools }) {
       {failed > 0 && <span class="activity-error">{failed} 次失败</span>}
     </summary>
     <ul>
-      {tools.map(tool => <li key={tool.call.id}>
+      {tools.map(tool => <li key={(tool.sourceModelCallId ?? tool.round) + ":" + tool.call.id}>
         <span class="tool-name">{tool.call.name}</span>
         <span class={tool.status === "failed" ? "activity-error" : ""}>{toolStatuses[tool.status]}</span>
         {tool.result && <pre>{tool.result}</pre>}
@@ -45,14 +45,14 @@ function ToolActivity({ tools }) {
   </details>;
 }
 
-export function AgentMessage({ role, text, tools, status, error }) {
+export function AgentMessage({ role, text, tools, status, error, stageName }) {
   if (role === "user") return <article class="message user" aria-label="你">{text}</article>;
   return <article class="message assistant" aria-label="Agent">
     {tools.length > 0 && <ToolActivity tools={tools} />}
     {text && <MarkdownMessage text={text} />}
     {runStatuses[status] && <div class={`run-status run-${status}`} role="status">
       <span class="run-indicator" aria-hidden="true" />
-      <span>{runStatuses[status]}</span>
+      <span>{status === "running" && stageName ? "正在" + stageName + "…" : runStatuses[status]}</span>
     </div>}
     {error && <details class="run-error">
       <summary>查看错误详情</summary>

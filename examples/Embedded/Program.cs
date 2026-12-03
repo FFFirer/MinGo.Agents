@@ -1,3 +1,4 @@
+using MinGo.Agents.Harness;
 using System.Text.Json;
 using MinGo.Agents.Core;
 

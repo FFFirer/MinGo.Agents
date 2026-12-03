@@ -1,3 +1,4 @@
+using MinGo.Agents.Harness;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MinGo.Agents.Core;

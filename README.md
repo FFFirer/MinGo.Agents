@@ -2,7 +2,7 @@
 
 使用 .NET 10 的可嵌入 Agent 运行时和 ASP.NET Core 独立服务。配置并启用模型后即可开始对话。
 
-## 调研与首版范围
+## 项目架构
 
 - Pi Coding Agent 的 SDK 暴露进程内会话、模型和工具，调用方可以订阅运行事件。这里用 `AgentRuntime` 和 `IAsyncEnumerable<AgentEvent>` 提供对应的进程内入口，存储通过 `ISessionStore` 注入。[Pi Coding Agent SDK](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md)
 - OpenCode v2 把服务端能力通过面向资源的客户端和事件流暴露给交互层。这里将模型与会话作为 HTTP 资源，Web UI 使用同一套公开 API，通过 SSE 读取每轮事件。[OpenCode v2 官方仓库中的客户端说明](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/plugin/skill/opencode.md)
@@ -10,10 +10,13 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [Core](src/Core) | 会话生命周期、Agent 循环、并发控制、模型协议适配、文件存储 |
-| [Server](src/Server) | 配置装配、HTTP API、SSE 和静态文件 |
-| [Web UI](src/Web) | 会话切换、模型选择、流式对话、停止、重命名和删除 |
+| [Core](src/Core) | `AgentLoop.RunAsync` 执行一次模型与工具循环。通过 `IModelProvider` 和 `AgentTool` 接入模型与工具。每次执行创建一个 `AgentLoop`。 |
+| [Harness](src/Harness) | `AgentRuntime` 管理会话、准入、工具白名单、运行记录和阶段顺序。`ISessionStore` 可替换会话存储。 |
+| [Server](src/Server) | 装配提供商凭据、工具和工作区，提供 HTTP API、SSE、用量查询和静态文件。 |
+| [Web](src/Web) | 消费 HTTP API 和 SSE，提供聊天、Harness、工具、工作区、模型和用量界面。 |
 | [Embedded](examples/Embedded) | 无 Web Host 的进程内示例 |
+
+项目依赖为 `Server → Harness → Core`。Web 通过 HTTP 和 SSE 接入 Server，Embedded 通过 Harness 进程内运行。
 
 ## 独立运行
 
@@ -75,15 +78,16 @@ $env:MINGO_MODEL_ID = "your-model-id"
 dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 ```
 
-将端点和模型 ID 替换为实际值。需要认证时，通过 MINGO_MODEL_API_KEY 提供密钥。宿主引用 Core，构造 `AgentRuntime` 并传入会话存储、提供商和模型目录。调用 `CreateAsync` 新建会话，或用 `GetAsync` 和已有 ID 找回会话。枚举 `RunAsync` 接收事件，传入取消令牌可停止生成。嵌入调用者负责管理提供商 `HttpClient` 的生命周期。
+将端点和模型 ID 替换为实际值。需要认证时，通过 MINGO_MODEL_API_KEY 提供密钥。宿主引用 Harness，构造 `AgentRuntime` 并传入会话存储、提供商和模型目录。调用 `CreateAsync` 新建会话，或用 `GetAsync` 和已有 ID 找回会话。枚举 `RunAsync` 接收事件，传入取消令牌可停止生成。嵌入调用者负责管理提供商 `HttpClient` 的生命周期。
 
 ## Harness 预设
 
-新建会话可选择通用、Research 或 Coding。会话保存预设 ID，恢复后继续使用该预设。现有会话及省略 `presetId` 的请求使用通用行为。
+新建会话可选择通用、Research、Research Brief 或 Coding。会话保存预设 ID，恢复后继续使用该预设。没有预设 ID 的会话使用通用行为。
 
 | 预设 | 工具注册名 | 工具轮数 |
 | --- | --- | --- |
 | Research | `web_search`、`web_fetch`、`workspace_list`、`workspace_search`、`workspace_read` | 8 |
+| Research Brief | 同 Research，仅收集证据阶段可用 | 8 + 0 |
 | Coding | `workspace_list`、`workspace_search`、`workspace_read`、`workspace_edit`、`workspace_check` | 12 |
 
 在 **设置 → 工具清单** 可查看所有内置工具及可用状态。选择 Research 或 Coding 工具即可编辑所属组的配置。保存后，新一轮会话使用更新后的配置，进行中的轮次继续使用启动时的工具。设置通过 Data Protection 加密保存在服务数据目录中，API 仅返回密钥是否已设置。
@@ -99,6 +103,12 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 在 **设置 → 工作区** 启用 Workspace Feature，可添加多个目录。新增工作区默认可用于会话。新建 Research 或 Coding 会话时可选择一个工作区，绑定随会话保存。Research 只允许列出目录、搜索内容和读取文件。内置 Coding 预设允许调用 `workspace_edit`，编辑仍要求提供读取结果中的版本哈希。Agent 可通过 `workspace_check` 选择 .NET 或 npm 的构建或测试，并传入工作区内的目标路径。检查进程继承服务权限，可执行项目自己的构建逻辑。停用工作区或关闭 Feature 后，新一轮将无法调用相应工具。
 
 服务器也可通过依赖注入注册扩展工具。嵌入宿主可通过 `AgentRuntime` 的 `tools` 和 `presets` 参数提供工具和预设，通过 `CreateAsync(modelId, title, presetId, ct)` 创建会话。预设按注册名限制工具，工具结果继续写入结构化运行记录。
+
+### 阶段编排
+
+`HarnessPreset.Stages` 按声明顺序执行。每个阶段有自己的指令、工具白名单和轮数上限，所有阶段沿用会话的模型。阶段工具须属于预设白名单，阶段轮数之和须在预设上限内。此前阶段的文本作为参考材料交给后续阶段，最后一个阶段流式返回答复并写入对话历史。Research Brief 使用「收集证据 → 撰写简报」两阶段。
+
+`GET /api/presets` 返回阶段定义，SSE 通过 `stage_start` 和 `stage_done` 报告进度。运行详情保存阶段状态、时间以及模型和工具调用对应的 `stageId`。取消或中断会结束本轮并保留已记录的执行信息。
 
 ## HTTP API
 

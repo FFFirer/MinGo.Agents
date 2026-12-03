@@ -1,3 +1,4 @@
+using MinGo.Agents.Harness;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.AspNetCore.DataProtection;
 using MinGo.Agents.Core;

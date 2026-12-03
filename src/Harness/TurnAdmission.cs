@@ -1,4 +1,4 @@
-namespace MinGo.Agents.Core;
+namespace MinGo.Agents.Harness;
 
 public sealed class TurnAdmission
 {

@@ -4,6 +4,7 @@ import { toolsPath } from "./routes.js";
 
 const purposes = {
   research: "检索网页和只读工作区，交付带来源的调研结论。",
+  "research-brief": "先收集证据，再根据证据撰写带来源的简报。",
   coding: "检查工作区代码，应用修改并报告验证结果。"
 };
 
@@ -48,8 +49,16 @@ export function HarnessesPage() {
         {purposes[selected.id] && <p>{purposes[selected.id]}</p>}
         <dl>
           <dt>预设 ID</dt><dd><code>{selected.id}</code></dd>
-          <dt>每次生成的工具轮数上限</dt><dd>{selected.maxToolRounds}</dd>
+          <dt>每轮对话的工具轮数上限</dt><dd>{selected.maxToolRounds}</dd>
         </dl>
+        {selected.stages?.length > 0 && <>
+          <h3>执行顺序</h3>
+          <ol>
+            {selected.stages.map(stage => <li key={stage.id}>
+              {stage.name} · {stage.maxToolRounds > 0 ? "最多 " + stage.maxToolRounds + " 轮工具调用" : "仅生成文本"}
+            </li>)}
+          </ol>
+        </>}
         <h3>工具</h3>
         {selected.toolNames.length > 0 && <p>
           {selected.toolNames.length - selected.missingTools.length}/{selected.toolNames.length} 个工具已配置

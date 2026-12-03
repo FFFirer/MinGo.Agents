@@ -1,4 +1,6 @@
-namespace MinGo.Agents.Core;
+using MinGo.Agents.Core;
+
+namespace MinGo.Agents.Harness;
 
 public sealed class AgentModelCatalog(IEnumerable<IModelProvider> providers, IEnumerable<AgentModel> models)
 {

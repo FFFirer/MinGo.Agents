@@ -42,6 +42,7 @@ public sealed record ModelCost(decimal Amount, string Currency, string PriceVers
 
 public sealed record ModelCall(Guid Id, int Round, string Provider, string RequestedModel, DateTimeOffset StartedAt)
 {
+    public string? StageId { get; init; }
     public string? ResponseModel { get; init; }
     public string? UpstreamId { get; init; }
     public string Status { get; init; } = "running";
@@ -56,7 +57,7 @@ public sealed record ModelCall(Guid Id, int Round, string Provider, string Reque
 public static class AgentDiagnostics
 {
     public const string SourceName = "MinGo.Agents";
-    internal static readonly ActivitySource Source = new(SourceName);
+    public static ActivitySource Source { get; } = new(SourceName);
     private static readonly Meter Meter = new(SourceName);
     private static readonly Histogram<double> ModelDuration = Meter.CreateHistogram<double>("gen_ai.client.operation.duration", "s");
     private static readonly Histogram<long> Tokens = Meter.CreateHistogram<long>("gen_ai.client.token.usage", "{token}");

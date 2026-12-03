@@ -308,10 +308,13 @@ async function generate(id, state, submittedDraft) {
     response = await request("/sessions/" + id + "/turns", "POST", { text: prompt }, turn.controller.signal);
     await readTurn(response, update => {
       if (state.turn !== turn) return;
+      if (update.type === "stage_start") turn.stageName = update.text;
+      if (update.type === "stage_done") turn.stageName = null;
       if (update.type === "delta") turn.text += update.text;
       if (update.runId) turn.runId = update.runId;
       if (update.execution) {
-        const index = turn.tools.findIndex(tool => tool.call.id === update.execution.call.id);
+        const index = turn.tools.findIndex(tool =>
+          tool.sourceModelCallId === update.execution.sourceModelCallId && tool.call.id === update.execution.call.id);
         if (index === -1) turn.tools.push(update.execution);
         else turn.tools[index] = update.execution;
       }

@@ -1,3 +1,4 @@
+using MinGo.Agents.Harness;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using MinGo.Agents.Core;
@@ -157,6 +158,7 @@ internal static class AgentApi
             return agent.ListPresets().Select(preset => new
             {
                 preset.Id, preset.Name, preset.Instructions, preset.ToolNames, preset.MaxToolRounds,
+                stages = preset.Stages.Select(stage => new { stage.Id, stage.Name, stage.ToolNames, stage.MaxToolRounds }),
                 missingTools = preset.ToolNames.Where(name => !registered.Contains(name)).ToArray()
             });
         });

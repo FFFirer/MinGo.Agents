@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace MinGo.Agents.Core;
+namespace MinGo.Agents.Harness;
 
 public interface ISessionStore
 {

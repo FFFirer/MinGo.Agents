@@ -18,16 +18,8 @@ public sealed record AgentTool(AgentToolDefinition Definition,
 
 public sealed record ToolExecution(int Round, ToolCall Call, string Status, string? Result = null)
 {
+    public string? StageId { get; init; }
     public Guid? SourceModelCallId { get; init; }
     public DateTimeOffset? StartedAt { get; init; }
     public DateTimeOffset? EndedAt { get; init; }
-}
-
-public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOffset StartedAt,
-    string Status, IReadOnlyList<ToolExecution> Tools, string? Output = null, DateTimeOffset? EndedAt = null)
-{
-    public string? TaskId { get; init; }
-    public string? TraceId { get; init; }
-    public IReadOnlyList<ModelCall> ModelCalls { get; init; } = [];
-    public int? AssistantMessageIndex { get; init; }
 }

@@ -7,6 +7,9 @@
   <Folder Name="/src/Core/">
     <Project Path="src/Core/MinGo.Agents.Core.csproj" />
   </Folder>
+  <Folder Name="/src/Harness/">
+    <Project Path="src/Harness/MinGo.Agents.Harness.csproj" />
+  </Folder>
   <Folder Name="/src/Server/">
     <Project Path="src/Server/MinGo.Agents.Server.csproj" />
   </Folder>
