@@ -1,0 +1,23 @@
+name: Build Web + HTTP image
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build --tag mingo-agents:ci .
+      - name: Smoke test Web and HTTP API
+        run: |
+          docker run --detach --name mingo-agents-ci --publish 127.0.0.1:8080:8080 mingo-agents:ci
+          trap 'docker logs mingo-agents-ci; docker rm --force mingo-agents-ci' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8080/ --output /dev/null
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/api/models --output /dev/null

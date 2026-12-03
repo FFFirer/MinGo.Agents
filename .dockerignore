@@ -1,0 +1,15 @@
+**
+!src/
+!src/Core/
+!src/Core/**
+!src/Server/
+!src/Server/**
+!src/Web/
+!src/Web/**
+**/bin
+**/obj
+**/data
+**/node_modules
+**/dist
+**/.env
+**/.env.*
