@@ -9,6 +9,10 @@ export function providerEditPath(id) {
   return providersPath + "/" + encodeURIComponent(id) + "/edit";
 }
 
+export function usageRunPath(session, run) {
+  return usagePath + "/sessions/" + encodeURIComponent(session) + "/runs/" + encodeURIComponent(run);
+}
+
 export function sessionPath(id) {
   return "/sessions/" + encodeURIComponent(id);
 }
@@ -21,6 +25,8 @@ export function resolvePage(pathname) {
   if (path === "/settings" || path === "/settings.html") return { kind: "redirect" };
   if (path === "/usage") return { kind: "redirect", to: usagePath };
   if (path === usagePath) return { kind: "usage" };
+  const usageRun = /^\/settings\/usage\/sessions\/([a-z0-9-]+)\/runs\/([a-z0-9-]+)$/i.exec(path);
+  if (usageRun) return { kind: "usage", target: { session: usageRun[1], run: usageRun[2] } };
   if (path === toolsPath) return { kind: "tools" };
   if (path === workspacesPath) return { kind: "workspaces" };
   if (path === harnessesPath) return { kind: "harnesses" };

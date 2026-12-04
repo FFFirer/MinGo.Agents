@@ -30,7 +30,11 @@ dotnet run --project src/Server
 
 ## 前端开发
 
-前端位于 `src/Web`，使用 Vite 和 Preact，需要 Node.js 20.19+ 或 22.12+。启动 API 后，在另一终端运行 `npm --prefix src/Web run dev`，打开 Vite 打印的地址。Vite 会将 `/api` 请求代理到本地的 ASP.NET Core 服务（默认 `http://127.0.0.1:5080`，可通过 `MINGO_API_ORIGIN` 覆盖）。生产构建后执行 `dotnet publish src/Server` 会将 `src/Web/dist` 打包到服务的静态目录。
+前端位于 `src/Web`，使用 Vite、Svelte 5、Tailwind CSS、shadcn-svelte 和 Bits UI，以客户端渲染为主。需要 Node.js 20.19+ 或 22.12+。启动 API 后，在另一终端运行 `npm --prefix src/Web run dev`，打开 Vite 打印的地址。Vite 会将 `/api` 请求代理到本地的 ASP.NET Core 服务（默认 `http://127.0.0.1:5080`，可通过 `MINGO_API_ORIGIN` 覆盖）。生产构建后执行 `dotnet publish src/Server` 会将 `src/Web/dist` 打包到服务的静态目录。
+
+也可将 `src/Web/dist` 部署在站点根目录。静态服务器须将页面路径回退到 `index.html`，并将同源 `/api/` 反向代理到 ASP.NET Core。代理应关闭 SSE 响应缓冲。保留静态资源和 API 的 HTTP 错误状态。会话使用 `/sessions/{id}`，用量轮次使用 `/settings/usage/sessions/{sessionId}/runs/{runId}`，刷新或分享链接可直接回到该层。
+
+PWA 使用 HTTPS 或 localhost。Service Worker 缓存应用外壳和版本化构建资源。会话、设置、凭据和 SSE 均在线获取。
 
 | 页面 | 路径 |
 | --- | --- |

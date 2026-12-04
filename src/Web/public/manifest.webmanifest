@@ -1,0 +1,12 @@
+{
+  "id": "/",
+  "name": "MinGo Agent",
+  "short_name": "MinGo",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#182b28",
+  "icons": [{ "src": "/app-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

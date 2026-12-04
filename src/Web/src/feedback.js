@@ -1,7 +1,7 @@
 export function setFeedback(element, message, state = message ? "info" : "") {
   const status = element.querySelector('[role="status"]');
   const alert = element.querySelector('[role="alert"]');
-  const region = state === "error" ? alert : status;
+  const region = state === "error" || state === "warning" ? alert : status;
   const inactive = region === status ? alert : status;
   inactive.textContent = "";
   element.dataset.state = state;

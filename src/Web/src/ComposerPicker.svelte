@@ -1,0 +1,107 @@
+<script>
+  import Icon from "./Icon.svelte";
+  import { untrack } from "svelte";
+  let { items, selectedId, disabled, onSelect, kind, label, searchLabel, describedBy, onAdd } = $props();
+  let open = $state.raw(false);
+  function setOpen(value) { open = typeof value === "function" ? value(open) : value; }
+  let query = $state.raw("");
+  function setQuery(value) { query = typeof value === "function" ? value(query) : value; }
+  let root = $state(null);
+  let trigger = $state(null);
+  let search = $state(null);
+  const selected = $derived(items.find(item => item.id === selectedId));
+  const expanded = $derived(open && !disabled);
+  const terms = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
+  const groups = $derived.by(() => {
+    const groups = new Map();
+    for (const item of items) {
+      const group = item.provider ?? "";
+      const searchable = `${item.name} ${item.id} ${group} ${item.detail ?? ""}`.toLowerCase();
+      if (!terms.every(term => searchable.includes(term))) continue;
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(item);
+    }
+    return groups;
+  });
+  function close(restoreFocus = false) {
+    setOpen(false);
+    setQuery("");
+    if (restoreFocus) trigger?.focus();
+  }
+  $effect(() => {
+    void disabled;
+    return untrack(() => {
+    if (disabled) close();
+  });
+  });
+  $effect(() => {
+    void expanded;
+    void search;
+    void root;
+    return untrack(() => {
+    if (!expanded) return;
+    const initialFocus = search
+      ?? root?.querySelector('.model-picker-option[aria-pressed="true"]')
+      ?? root?.querySelector(".model-picker-option");
+    initialFocus?.focus();
+    function closeOutside(event) {
+      if (!root?.contains(event.target)) close();
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
+    };
+  });
+  });
+  function handleKey(event) {
+    if (!expanded) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close(true);
+      return;
+    }
+    if (event.key === "Enter" && event.target === search && !event.isComposing) {
+      event.preventDefault();
+      root.querySelector(".model-picker-option")?.click();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const options = [...root.querySelectorAll(".model-picker-option")];
+    if (!options.length) return;
+    event.preventDefault();
+    const index = options.indexOf(event.target);
+    if (event.key === "ArrowDown") options[Math.min(index + 1, options.length - 1)].focus();
+    else if (index > 0) options[index - 1].focus();
+    else if (index === 0) (search ?? options[0]).focus();
+    else options.at(-1).focus();
+  }
+  const selection = $derived(selected?.name ?? (selectedId ? selectedId + "（不可用）" : `选择${label}`));
+  const panelId = $derived(`${kind}-picker-panel`);
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (Keyboard events delegate from the interactive descendants.) -->
+<div class="model-picker" role="group" aria-label={label} bind:this={root} onkeydown={handleKey}>
+    <button class="model-picker-trigger" type="button" bind:this={trigger} disabled={disabled} aria-label={`${label}：${selection}`} aria-expanded={expanded} aria-controls={panelId} aria-describedby={describedBy} onclick={() => expanded ? close() : setOpen(true)}>
+      <span>{selection}</span>
+      {#if selected?.provider}<small>{selected.provider}</small>{/if}
+      <Icon name="chevron" />
+    </button>
+    <div class="model-picker-panel" id={panelId} role="group" aria-label={`${label}列表`} hidden={!expanded}>
+      {#if searchLabel}<input type="search" bind:this={search} placeholder={searchLabel} aria-label={searchLabel} value={query} oninput={event => setQuery(event.currentTarget.value)} />{/if}
+      <div class="model-picker-results">
+        {#if !groups.size}<p role="status">{items.length ? `没有匹配的${label}。` : `没有可用${label}。`}</p>{/if}
+        {#each [...groups] as [provider, entries] (provider)}<div role={provider ? "group" : undefined} aria-label={provider || undefined}>
+          {#if provider}<h3>{provider}</h3>{/if}
+          {#each entries as model (model.id)}<button class="model-picker-option" type="button" aria-pressed={model.id === selectedId} onclick={() => { onSelect(model.id); close(true); }}>
+            <span>{model.name}{#if model.detail}<small class="picker-option-detail">{model.detail}</small>{/if}</span>
+            {#if model.id === selectedId}<Icon name="check" />{/if}
+          </button>{/each}
+        </div>{/each}
+      </div>
+      {#if onAdd}<button class="picker-add" type="button" onclick={() => { close(true); onAdd(); }}>
+        <Icon name="plus" />新增工作区
+      </button>{/if}
+    </div>
+  </div>

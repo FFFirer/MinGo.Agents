@@ -1,10 +1,12 @@
-import { h, render } from "preact";
-import { ComposerPicker, ModelPicker } from "./model-picker.jsx";
-import { WorkspacePicker } from "./workspace-picker.jsx";
-import { AgentMessage } from "./agent-message.jsx";
+import { renderComponent } from "./render-component.js";
+import ComposerPicker from "./ComposerPicker.svelte";
+import ModelPicker from "./ModelPicker.svelte";
+import WorkspacePicker from "./WorkspacePicker.svelte";
+import Transcript from "./Transcript.svelte";
 import { el, json, request } from "./api.js";
-import { loadSessionLinks } from "./chat-page.jsx";
+import { loadSessionLinks } from "./session-links.js";
 import { resolvePage, sessionPath } from "./routes.js";
+import { confirmAction, notifySuccess } from "./notifications.js";
 import { setFeedback } from "./feedback.js";
 import { readTurn } from "./turn-stream.js";
 
@@ -46,15 +48,16 @@ function syncControls() {
   const state = view(activeId);
   const busy = Boolean(state.loading || state.action || state.turn);
   const existing = activeId !== null;
-  render(h(ModelPicker, {
+  if (busy || !existing) el("rename-form").hidden = true;
+  renderComponent(el("models"), ModelPicker, {
     models,
     selectedId: state.session?.modelId ?? selectedModelId,
     disabled: busy || existing,
     onSelect: id => { selectedModelId = id; syncControls(); }
-  }), el("models"));
+  });
   const presetId = existing ? state.session?.presetId ?? "" : selectedPresetId;
   const preset = presets.find(item => item.id === presetId);
-  render(h(ComposerPicker, {
+  renderComponent(el("harness-preset"), ComposerPicker, {
     items: [{ id: "", name: "通用" }, ...presets],
     selectedId: presetId,
     disabled: busy || existing,
@@ -62,12 +65,12 @@ function syncControls() {
     label: "Harness",
     describedBy: "harness-status",
     onSelect: id => { selectedPresetId = id; syncControls(); }
-  }), el("harness-preset"));
+  });
   const workspaceSelect = el("workspace-select");
   const workspaceId = existing ? state.session?.workspaceId ?? "" : selectedWorkspaceId;
   const workspace = workspaces.items.find(item => item.id === workspaceId);
   workspaceSelect.hidden = !preset?.toolNames.includes("workspace_read");
-  render(workspaceSelect.hidden ? null : h(WorkspacePicker, {
+  renderComponent(workspaceSelect, workspaceSelect.hidden ? null : WorkspacePicker, {
     workspaces, selectedId: workspaceId, disabled: existing || busy,
     onSelect: id => { selectedWorkspaceId = id; syncControls(); },
     onAdded: result => {
@@ -75,7 +78,7 @@ function syncControls() {
       selectedWorkspaceId = result.selectedId;
       syncControls();
     }
-  }), workspaceSelect);
+  });
   el("harness-status").textContent = !workspaceSelect.hidden && workspaceId && !workspace
     ? "工作区不可用"
     : preset?.missingTools.some(name => !name.startsWith("workspace_")) ? "部分预设工具未配置" : "";
@@ -108,9 +111,10 @@ function show(state) {
   const transcript = el("transcript");
   const follow = displayedId !== activeId ||
     transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
+  if (displayedId !== activeId) el("rename-form").hidden = true;
   displayedId = activeId;
   const messages = transcriptMessages(state);
-  render(messages.map(message => h(AgentMessage, { tools: [], ...message })), el("messages"));
+  renderComponent(el("messages"), Transcript, { messages });
   el("empty").hidden = messages.length !== 0;
   if (follow) transcript.scrollTop = transcript.scrollHeight;
   syncControls();
@@ -256,19 +260,41 @@ el("session-actions").onkeydown = event => {
   setSessionActionsOpen(false, true);
 };
 
+function closeRename() {
+  el("rename-form").hidden = true;
+  el("session-actions-trigger").focus();
+}
+
 el("rename").onclick = () => {
-  setSessionActionsOpen(false, true);
-  const title = window.prompt("会话名称", view(activeId).session.title);
-  if (title !== null) void mutate("正在重命名会话…", async (id, state) => {
+  setSessionActionsOpen(false);
+  const input = el("rename-title");
+  input.value = view(activeId).session.title;
+  el("rename-form").hidden = false;
+  input.focus();
+  input.select();
+};
+el("rename-cancel").onclick = closeRename;
+el("rename-form").onkeydown = event => {
+  if (event.key === "Escape") closeRename();
+};
+el("rename-form").onsubmit = event => {
+  event.preventDefault();
+  const title = el("rename-title").value;
+  closeRename();
+  void mutate("正在重命名会话…", async (id, state) => {
     state.session = await json("/sessions/" + id, "PATCH", { title });
+    notifySuccess("会话名称已更新。");
   });
 };
-el("delete").onclick = () => {
+el("delete").onclick = async () => {
   setSessionActionsOpen(false, true);
-  if (!window.confirm(`删除会话「${view(activeId).session.title}」？`)) return;
+  const idToDelete = activeId;
+  const session = view(idToDelete).session;
+  if (!session || !await confirmAction(`删除会话「${session.title}」？`, "会话及其消息将被永久删除。", "删除会话") || activeId !== idToDelete) return;
   void mutate("正在删除会话…", async id => {
     await request("/sessions/" + id, "DELETE");
     views.delete(id);
+    notifySuccess("会话已删除。");
     if (activeId === id) {
       history.replaceState(null, "", "/");
       await navigate(null);
@@ -323,6 +349,7 @@ async function generate(id, state, submittedDraft) {
     turn.status = "completed";
     state.feedback = null;
     refreshHistory = true;
+    show(state);
   } catch (error) {
     const stopped = turn.controller.signal.aborted;
     restoreDraft = !stopped && !response;

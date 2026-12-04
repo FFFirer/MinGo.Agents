@@ -1,8 +1,10 @@
-import { h, render } from "preact";
-import { Icon } from "./icon.jsx";
+import { mount } from "svelte";
+import Icon from "./Icon.svelte";
+import { renderComponent } from "./render-component.js";
+import { confirmAction } from "./notifications.js";
 import { setFeedback, showFieldValidation } from "./feedback.js";
 import { el, json, request } from "./api.js";
-import { ProviderList } from "./settings-page.jsx";
+import ProviderList from "./ProviderList.svelte";
 import { providersPath } from "./routes.js";
 
 const protocolNames = {
@@ -60,10 +62,6 @@ function setDirty(value) {
   if (indicator) indicator.hidden = !dirty;
   if (dirty) window.addEventListener("beforeunload", warnBeforeLeaving);
   else window.removeEventListener("beforeunload", warnBeforeLeaving);
-}
-
-function maySwitch() {
-  return !pending && (!dirty || window.confirm("当前提供商有未保存的修改。放弃修改并继续？"));
 }
 
 async function perform(loading, errorLabel, action) {
@@ -382,7 +380,9 @@ function renderProvider(provider) {
     if (validConnection()) startModelRefresh(true);
   });
   refreshModels.className = "model-refresh";
-  render([h(Icon, { name: "refresh" }), "刷新模型"], refreshModels);
+  refreshModels.replaceChildren();
+  mount(Icon, { target: refreshModels, props: { name: "refresh" } });
+  refreshModels.append("刷新模型");
 
   function setRefreshing(value) {
     refreshModels.disabled = value;
@@ -390,8 +390,8 @@ function renderProvider(provider) {
     else refreshModels.removeAttribute("aria-busy");
   }
 
-  const remove = button("移除提供商", () => {
-    if (!window.confirm(`移除提供商「${provider.id}」？此操作会删除其所有已保存凭据，未保存的修改也会丢弃。`)) return;
+  const remove = button("移除提供商", async () => {
+    if (!await confirmAction(`移除提供商「${provider.id}」？`, "此操作会删除所有已保存凭据，并丢弃未保存的修改。", "移除提供商")) return;
     stopRefresh();
     perform("正在移除提供商…", "移除提供商失败", async () => {
       await request("/settings/providers/" + encodeURIComponent(provider.id), "DELETE");
@@ -473,10 +473,10 @@ function renderProvider(provider) {
   return startModelRefresh;
 }
 
-function returnToProviders(event) {
+async function returnToProviders(event) {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  if (!maySwitch()) return;
+  if (pending || (dirty && !await confirmAction("放弃未保存的修改？", "返回列表会丢弃当前提供商的修改。", "放弃修改"))) return;
   setDirty(false);
   location.assign(providersPath);
 }
@@ -485,7 +485,7 @@ export async function startSettings(page) {
   if (page.kind === "provider-list") {
     perform("正在加载提供商列表…", "加载提供商列表失败", async () => {
       const providers = await json("/settings/providers");
-      render(h(ProviderList, { providers, typeNames: providerTypes }), el("provider-list"));
+      renderComponent(el("provider-list"), ProviderList, { providers, typeNames: providerTypes });
     });
     return;
   }

@@ -143,3 +143,20 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
 @media (prefers-reduced-motion: reduce) {
   .run-running .run-indicator, .run-stopping .run-indicator { animation: none; }
 }
+.confirmation-panel, .inline-directory { background: #fff; color: #182b28; border: 1px solid #d1ded6; }
+.confirmation-panel { width: min(28rem, calc(100% - 2rem)); }
+.confirmation-panel h2 { margin: 0 0 .5rem; }
+.confirmation-panel p { margin: 0; }
+.confirmation-panel .danger-action { background: #a42828; color: white; }
+.inline-directory { width: 100%; padding: .75rem; }
+.feedback[data-state="warning"], #harness-status:not(:empty) { color: #825100; }
+
+.app-content { min-width: 0; }
+.offline-banner { position: relative; z-index: 3; background: #fff2cf; color: #694200; margin: 0; padding: .5rem 1rem; }
+.app-content:has(.offline-banner) > .chat-page { height: calc(100dvh - 2.5rem); }
+.chat-page:has(.chat-rename:not([hidden])) { grid-template-rows: auto auto minmax(0,1fr) auto; }
+.chat-rename { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .5rem 1.5rem; }
+.chat-rename input { flex: 1 1 12rem; min-width: 0; padding: .5rem; }
+@media (max-width: 650px) {
+  .app-content:has(.offline-banner) > .chat-page { height: auto; }
+}

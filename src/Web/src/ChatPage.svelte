@@ -1,0 +1,48 @@
+<script>
+  import Icon from "./Icon.svelte";
+  import { providersPath } from "./routes.js";
+
+</script>
+
+<main class="chat-page">
+      <header>
+        <div><h1 id="title">新会话</h1><small id="provider"></small></div>
+        <div id="session-actions" class="session-actions" hidden>
+          <button id="session-actions-trigger" type="button" aria-label="更多操作" title="更多操作" aria-expanded="false" aria-controls="session-actions-panel">⋯</button>
+          <div id="session-actions-panel" class="session-actions-panel" hidden>
+            <button id="rename" type="button">重命名</button>
+            <button id="delete" type="button">删除</button>
+          </div>
+        </div>
+      </header>
+      <form id="rename-form" class="chat-rename" hidden>
+        <label for="rename-title">会话名称</label>
+        <input id="rename-title" required />
+        <button type="submit">保存名称</button>
+        <button id="rename-cancel" type="button">取消</button>
+      </form>
+      <section id="transcript" aria-label="对话内容" tabIndex={0}>
+        <div id="empty">
+          <span class="mark">M</span>
+          <h2>今天想聊什么？</h2>
+        </div>
+        <div id="messages"></div>
+      </section>
+      <footer>
+        <div id="status" class="feedback"><span role="status"></span><span role="alert"></span></div>
+        <p id="model-setup" hidden><span id="model-setup-message"></span> <a href={providersPath}>前往模型设置</a></p>
+        <form id="composer">
+          <textarea name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required></textarea>
+          <div class="composer-actions">
+            <div class="composer-selectors">
+              <div id="models"></div>
+              <div id="harness-preset"></div>
+              <div id="workspace-select" hidden></div>
+            </div>
+            <button id="stop" type="button" hidden>停止</button>
+            <button id="send" type="submit">发送<Icon name="send" /></button>
+          </div>
+          <div id="harness-status" role="status"></div>
+        </form>
+      </footer>
+    </main>

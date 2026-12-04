@@ -1,0 +1,55 @@
+<script>
+  import { json } from "./api.js";
+  import "./usage.css";
+  import { untrack } from "svelte";
+  let { target, close } = $props();
+  const number = new Intl.NumberFormat("zh-CN");
+  const n = value => value == null ? "—" : number.format(value);
+  const time = value => value ? new Date(value).toLocaleString("zh-CN") : "—";
+  const outcomes = values => Object.entries(values ?? {}).map(([key, value]) => ({
+  completed: "成功", failed: "失败", cancelled: "取消", skipped: "跳过", unknown: "结果未知",
+  interrupted: "中断", running: "运行中", pending: "等待"
+}[key] ?? key) + " " + n(value)).join(" · ") || "—";
+  let run = $state.raw(null);
+  function setRun(value) { run = typeof value === "function" ? value(run) : value; }
+  let error = $state.raw("");
+  function setError(value) { error = typeof value === "function" ? value(error) : value; }
+  $effect(() => {
+    void target.session;
+    void target.run;
+    return untrack(() => {
+    const abort = new AbortController();
+    setRun(null);
+    setError("");
+    json("/sessions/" + encodeURIComponent(target.session) + "/runs/" + encodeURIComponent(target.run), "GET", undefined, abort.signal)
+      .then(setRun).catch(error => { if (!abort.signal.aborted) setError(error.message); });
+    return () => abort.abort();
+  });
+  });
+</script>
+
+<aside class="usage-inspect" aria-label="单轮检查">
+    <header><h2>单轮 Inspect</h2><button onclick={close}>关闭</button></header>
+    {#if error}<p role="alert">{error}</p>{:else}{#if !run}<p role="status">加载中…</p>{:else}
+      <p>{outcomes({ [run.status]: 1 })} · {time(run.startedAt)}</p>
+      <a href={"/sessions/" + target.session}>打开会话</a>
+      <details><summary>用户输入</summary><pre>{run.input}</pre></details>
+      {#each run.modelCalls ?? [] as call (call.id)}<section>
+        <details open={target.round === call.round}>
+          <summary>第 {call.round + 1} 次模型请求 · {call.responseModel ?? call.requestedModel}</summary>
+          <p>{time(call.startedAt)} · {outcomes({ [call.status]: 1 })}</p>
+          <p>输入 {n(call.usage?.input)} · 输出 {n(call.usage?.output)} · 首个输出 {n(call.firstOutputMs)} ms</p>
+          <p>上游请求 {call.upstreamId ?? "—"} · 价目版本 {call.cost?.priceVersion ?? "—"}</p>
+          {#if call.replayedToolIds.length > 0}<p>回填工具调用 {call.replayedToolIds.join("、")}</p>{/if}
+        </details>
+        {#each run.tools.filter(tool => tool.sourceModelCallId === call.id) as tool (tool.call.id)}<details open={target.tool === tool.call.id && target.round === tool.round}>
+          <summary>{tool.call.name} · {outcomes({ [tool.status]: 1 })}</summary>
+          <p>{time(tool.startedAt)} → {time(tool.endedAt)}</p>
+          <h3>参数</h3><pre>{tool.call.arguments}</pre>
+          <h3>结果</h3><pre>{tool.result ?? "—"}</pre>
+        </details>{/each}
+      </section>{/each}
+      <details><summary>本轮输出</summary><pre>{run.output ?? "—"}</pre></details>
+      {#if run.traceId}<p>Trace ID <code>{run.traceId}</code></p>{/if}
+    {/if}{/if}
+  </aside>
