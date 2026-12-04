@@ -11,14 +11,17 @@
 | 模块 | 职责 |
 | --- | --- |
 | [Core](src/Core) | `AgentLoop.RunAsync` 执行一次模型与工具循环。通过 `IModelProvider` 和 `AgentTool` 接入模型与工具。每次执行创建一个 `AgentLoop`。 |
+| [Tools](src/Tools) | 提供工作区和网页工具实现，宿主注入目录、网络客户端及访问配置。 |
 | [Harness](src/Harness) | `AgentRuntime` 管理会话、准入、工具白名单、运行记录和阶段顺序。`ISessionStore` 可替换会话存储。 |
 | [Server](src/Server) | 装配提供商凭据、工具和工作区，提供 HTTP API、SSE、用量查询和静态文件。 |
 | [Web](src/Web) | 消费 HTTP API 和 SSE，提供聊天、Harness、工具、工作区、模型和用量界面。 |
 | [Embedded](examples/Embedded) | 无 Web Host 的进程内示例 |
 
-项目依赖为 `Server → Harness → Core`。Web 通过 HTTP 和 SSE 接入 Server，Embedded 通过 Harness 进程内运行。
+Server 引用 Harness、Providers 和 Tools。Embedded 引用 Harness 和 Providers。这三个库均引用 Core。Web 通过 HTTP 和 SSE 接入 Server。
 
 ## 独立运行
+
+模块迁移顺序、依赖方向和各阶段验收条件见[项目结构重构设计](docs/project-structure.md)。
 
 ```powershell
 npm --prefix src/Web ci

@@ -1,13 +1,16 @@
+using static MinGo.Agents.Core.AgentToolFactory;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MinGo.Agents.Core;
 
-internal static class HarnessTools
+namespace MinGo.Agents.Tools;
+
+public static class WebTools
 {
-    public static IEnumerable<AgentTool> Create(IConfiguration config, HttpClient http)
+    public static IEnumerable<AgentTool> Create(HttpClient http, string? searchKey, IReadOnlyList<string> allowedHosts)
     {
-        var searchKey = config["Research:BraveApiKey"];
+
         if (!string.IsNullOrWhiteSpace(searchKey))
             yield return Tool("web_search", "Search the public web for source URLs and excerpts.",
                 async (args, ct) =>
@@ -32,7 +35,7 @@ internal static class HarnessTools
                     return JsonSerializer.Serialize(results);
                 }, "query");
 
-        var hosts = config.GetSection("Research:AllowedHosts").Get<string[]>() ?? [];
+        var hosts = allowedHosts.ToArray();
         if (hosts.Length > 0)
             yield return Tool("web_fetch", "Read text from an HTTPS source on a configured host.",
                 async (args, ct) =>
@@ -68,20 +71,4 @@ internal static class HarnessTools
         if (count > limit) throw new InvalidDataException();
         return new string(buffer, 0, count);
     }
-
-    internal static string Arg(JsonElement args, string name, bool allowEmpty = false) =>
-        args.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
-        value.GetString() is { } text && (allowEmpty || !string.IsNullOrWhiteSpace(text))
-            ? text
-            : throw new ArgumentException();
-
-    internal static AgentTool Tool(string name, string description,
-        Func<JsonElement, CancellationToken, ValueTask<string>> execute, params string[] parameters) =>
-        new(new(name, description, JsonSerializer.SerializeToElement(new
-        {
-            type = "object",
-            properties = parameters.ToDictionary(parameter => parameter, _ => new { type = "string" }),
-            required = parameters,
-            additionalProperties = false
-        })), execute);
 }

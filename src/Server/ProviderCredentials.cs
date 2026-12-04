@@ -1,3 +1,4 @@
+using MinGo.Agents.Providers;
 using Microsoft.AspNetCore.DataProtection;
 
 internal sealed class ProviderCredentials(IDataProtectionProvider protection, IWebHostEnvironment environment)

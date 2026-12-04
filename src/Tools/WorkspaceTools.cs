@@ -3,9 +3,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using MinGo.Agents.Core;
-using static HarnessTools;
+using static MinGo.Agents.Core.AgentToolFactory;
 
-internal sealed class WorkspaceTools
+namespace MinGo.Agents.Tools;
+
+public sealed class WorkspaceTools
 {
     private const int MaxFileBytes = 128_000;
     private static readonly UTF8Encoding Utf8 = new(false, true);

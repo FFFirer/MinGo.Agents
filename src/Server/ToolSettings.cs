@@ -1,3 +1,4 @@
+using MinGo.Agents.Tools;
 using MinGo.Agents.Harness;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
@@ -179,14 +180,7 @@ internal sealed class ToolSettings(IConfiguration configuration, IWebHostEnviron
 
     private AgentTool[] Build(Options options)
     {
-        var values = new Dictionary<string, string?>
-        {
-            ["Research:BraveApiKey"] = options.BraveApiKey,
-        };
-        for (var i = 0; i < options.AllowedHosts.Length; i++)
-            values[$"Research:AllowedHosts:{i}"] = options.AllowedHosts[i];
-        AgentTool[] tools = [AgentTool.UtcTime, .. HarnessTools.Create(
-            new ConfigurationBuilder().AddInMemoryCollection(values).Build(), http),
+        AgentTool[] tools = [AgentTool.UtcTime, .. WebTools.Create(http, options.BraveApiKey, options.AllowedHosts),
             .. extensions.Where(tool => !tool.Definition.Name.StartsWith("workspace_", StringComparison.Ordinal))];
         return tools.ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal).Values.ToArray();
     }

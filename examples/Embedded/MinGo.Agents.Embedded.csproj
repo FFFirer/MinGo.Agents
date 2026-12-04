@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Harness\MinGo.Agents.Harness.csproj" />
+    <ProjectReference Include="../../src/Providers/MinGo.Agents.Providers.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -2,7 +2,18 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using MinGo.Agents.Core;
 
-internal static class ProviderDirectory
+namespace MinGo.Agents.Providers;
+
+public sealed record ModelSetting(string Id, string? Protocol, ModelProtocol[]? Protocols = null,
+    string? Name = null, string? ProtocolSource = null, bool Enabled = true, bool? Discovered = null);
+public sealed record ProviderSetting(string Id, string Kind, string? Endpoint,
+    ModelSetting[] Models, bool EnableTools = true)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string CredentialScope => Kind == "compatible" ? Endpoint ?? "" : Kind;
+}
+
+public static class ProviderDirectory
 {
     private static readonly string[] OpenCodeProtocols = ["chat", "responses", "messages", "generate-content"];
 

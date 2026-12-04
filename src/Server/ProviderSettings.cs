@@ -1,16 +1,8 @@
+using MinGo.Agents.Providers;
 using MinGo.Agents.Harness;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MinGo.Agents.Core;
-
-internal sealed record ModelSetting(string Id, string? Protocol, ModelProtocol[]? Protocols = null,
-    string? Name = null, string? ProtocolSource = null, bool Enabled = true, bool? Discovered = null);
-internal sealed record ProviderSetting(string Id, string Kind, string? Endpoint,
-    ModelSetting[] Models, bool EnableTools = true)
-{
-    [System.Text.Json.Serialization.JsonIgnore]
-    public string CredentialScope => Kind == "compatible" ? Endpoint ?? "" : Kind;
-}
 
 internal sealed class ProviderSettings
 {

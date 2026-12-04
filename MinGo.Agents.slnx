@@ -3,7 +3,10 @@
   <Folder Name="/examples/Embedded/">
     <Project Path="examples/Embedded/MinGo.Agents.Embedded.csproj" />
   </Folder>
-  <Folder Name="/src/" />
+  <Folder Name="/src/">
+    <Project Path="src/Tools/MinGo.Agents.Tools.csproj" />
+    <Project Path="src/Providers/MinGo.Agents.Providers.csproj" />
+  </Folder>
   <Folder Name="/src/Core/">
     <Project Path="src/Core/MinGo.Agents.Core.csproj" />
   </Folder>
