@@ -177,3 +177,11 @@ Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮�
 使用配置中的提供商实例 ID 和上游模型名。修改价目并重启后，后续调用按生效时间匹配价目，已保存的估算沿用原版本。缓存计价数据缺失的调用显示「未计价」。嵌入宿主可向运行时传入价格计算委托，并通过带任务标识的 `RunAsync` 重载关联任务。
 
 `MinGo.Agents` 是宿主可订阅的 ActivitySource 和 Meter 名称。链路包含 `invoke_agent`、`chat` 和 `execute_tool`，指标包含模型时长、Token 和工具执行时长及次数。导出由宿主配置。本地分析直接读取持久化记录。
+
+## 循环、计划与人工审批
+
+- 单轮循环达到工具预算后调用模型收尾，收尾请求不声明工具。模型结束时以最后一次无工具调用的输出为答复，之前的文本继续作为流式进度展示。
+- 新预设会话保存定义快照。定义支持版本、必需工具和阶段输入来源。自定义阶段省略 `InputsFromStages` 时读取所有已完成阶段，显式传入空列表时跳过阶段交接。预设可设置 `ReplayToolMessages`，将上一轮最终阶段的工具消息用于后续模型调用。旧会话在首次执行时保存当前定义。
+- Server 默认审批 `workspace_edit`。聊天页面显示待执行参数。嵌入宿主用 `requiresApproval` 提供策略，并用 `DecideAsync` 恢复运行。服务配置 `Agent:Approval:RequireWorkspaceEdit=false` 可关闭其默认策略。
+- 流中收到 `approval_required` 后，本次流结束。用 `GET /api/sessions/{id}/runs/{runId}` 获取 `approvalId` 和 `revision`，向同一路径追加 `/decision` 并提交 `POST`。JSON 请求体为 `{ "id": "<approvalId>", "revision": 1, "approved": true }`。批准或拒绝继续同一 Run，并通过 SSE 返回结果或下一项审批。
+- 等待审批可跨进程重启恢复，文件存储继续按单实例独占写入。相同决定可重复提交，冲突决定返回 409。执行中断且工具结果无法确认时，保留待核对记录，后续运行不会自动重放该工具。

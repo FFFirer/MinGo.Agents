@@ -6,6 +6,15 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     string Status, IReadOnlyList<ToolExecution> Tools, string? Output = null, DateTimeOffset? EndedAt = null)
 {
     public IReadOnlyList<HarnessStageRun> Stages { get; init; } = [];
+    public IReadOnlyList<AgentMessage> ToolMessages { get; init; } = [];
+    public string? PlanId { get; init; }
+    public int? PlanVersion { get; init; }
+    public Guid? ApprovalId { get; init; }
+    public int Revision { get; init; }
+    public ToolContinuation? Continuation { get; init; }
+    public int StageIndex { get; init; }
+    public IReadOnlyList<StageOutput> StageOutputs { get; init; } = [];
+    public IReadOnlyList<ApprovalDecision> Decisions { get; init; } = [];
     public string? TaskId { get; init; }
     public string? TraceId { get; init; }
     public IReadOnlyList<ModelCall> ModelCalls { get; init; } = [];
@@ -16,3 +25,6 @@ public sealed record HarnessStageRun(string Id, string Name, string Status, Date
 {
     public DateTimeOffset? EndedAt { get; init; }
 }
+
+public sealed record ApprovalDecision(Guid Id, int Revision, bool Approved);
+public sealed record StageOutput(string StageId, string Text);

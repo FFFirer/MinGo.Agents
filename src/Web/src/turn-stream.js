@@ -15,6 +15,7 @@ export async function readTurn(response, onEvent) {
         if (event.type === "done") return;
         if (event.type === "error") throw new Error(event.text);
         onEvent(event);
+        if (event.type === "approval_required") return;
       }
     }
   } finally {

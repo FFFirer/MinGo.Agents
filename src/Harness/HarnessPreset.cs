@@ -3,6 +3,9 @@ namespace MinGo.Agents.Harness;
 public sealed record HarnessPreset(string Id, string Name, string Instructions,
     IReadOnlyList<string> ToolNames, int MaxToolRounds)
 {
+    public bool ReplayToolMessages { get; init; }
+    public int Version { get; init; } = 1;
+    public IReadOnlyList<string> RequiredTools { get; init; } = [];
     public IReadOnlyList<HarnessStage> Stages { get; init; } = [];
 
     private static readonly IReadOnlyList<string> ResearchTools = Array.AsReadOnly(new[]
@@ -32,4 +35,7 @@ public sealed record HarnessPreset(string Id, string Name, string Instructions,
 }
 
 public sealed record HarnessStage(string Id, string Name, string Instructions,
-    IReadOnlyList<string> ToolNames, int MaxToolRounds);
+    IReadOnlyList<string> ToolNames, int MaxToolRounds)
+{
+    public IReadOnlyList<string>? InputsFromStages { get; init; }
+}

@@ -40,3 +40,6 @@ public sealed record ToolCall(string Id, string Name, string Arguments)
 {
     public string? ThoughtSignature { get; init; }
 }
+
+public sealed record ToolContinuation(int Round, int OriginalMessageCount, IReadOnlyList<AgentMessage> Context,
+    IReadOnlyList<ToolExecution> Pending);

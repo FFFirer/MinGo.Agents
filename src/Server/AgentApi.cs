@@ -158,7 +158,7 @@ internal static class AgentApi
                 .Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
             return agent.ListPresets().Select(preset => new
             {
-                preset.Id, preset.Name, preset.Instructions, preset.ToolNames, preset.MaxToolRounds,
+                preset.Id, preset.Name, preset.Version, preset.Instructions, preset.ToolNames, preset.RequiredTools, preset.MaxToolRounds,
                 stages = preset.Stages.Select(stage => new { stage.Id, stage.Name, stage.ToolNames, stage.MaxToolRounds }),
                 missingTools = preset.ToolNames.Where(name => !registered.Contains(name)).ToArray()
             });
@@ -166,7 +166,7 @@ internal static class AgentApi
         api.MapGet("/sessions", async (AgentRuntime agent, CancellationToken ct) =>
             (await agent.ListAsync(ct)).Select(s => new { s.Id, s.Title, s.ModelId, s.UpdatedAt, IsRunning = agent.IsRunning(s.Id) }));
         api.MapGet("/sessions/{id:guid}", async (Guid id, AgentRuntime agent, CancellationToken ct) =>
-            await agent.GetAsync(id, ct) is { } session ? Results.Ok(session) : Results.NotFound());
+            await agent.GetAsync(id, ct) is { } session ? Results.Ok(PublicSession(session)) : Results.NotFound());
 
         api.MapPost("/sessions", async (CreateSession request, AgentRuntime agent, ToolSettings store, CancellationToken ct) =>
         {
@@ -191,7 +191,7 @@ internal static class AgentApi
             try
             {
                 return await agent.RenameAsync(id, request.Title, ct) is { } session
-                    ? Results.Ok(session) : Results.NotFound();
+                    ? Results.Ok(PublicSession(session)) : Results.NotFound();
             }
             catch (SessionBusyException) { return Busy(); }
         });
@@ -203,7 +203,13 @@ internal static class AgentApi
         });
 
         api.MapPost("/sessions/{id:guid}/turns", StreamAsync);
+        api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/decision", StreamDecisionAsync);
     }
+
+    private static AgentSession PublicSession(AgentSession session) => session with
+    {
+        Runs = session.Runs.Select(run => run with { Continuation = null, ToolMessages = [] }).ToArray()
+    };
 
     private static object ProviderView(ProviderSetting provider, ProviderSettings store) => new
     {
@@ -261,14 +267,37 @@ internal static class AgentApi
             await Results.BadRequest(new { message = "请输入有效任务标识，最多 120 字。" }).ExecuteAsync(context);
             return;
         }
+        await StreamRunAsync(id, context, logger, disconnected,
+            ct => agent.RunAsync(id, request.Text, request.TaskId?.Trim(), ct));
+    }
+
+    private static Task StreamDecisionAsync(Guid id, Guid runId, ApprovalRequest request, AgentRuntime agent,
+        HttpContext context, ILogger<AgentRuntime> logger, CancellationToken disconnected)
+    {
+        if (request.Id == Guid.Empty || request.Revision <= 0 || request.Approved is not { } approved)
+            return Results.BadRequest(new { message = "请提供有效的审批标识、修订号和批准或拒绝决定。" })
+                .ExecuteAsync(context);
+
+        var decision = new ApprovalDecision(request.Id, request.Revision, approved);
+        return StreamRunAsync(id, context, logger, disconnected, ct => agent.DecideAsync(id, runId, decision, ct));
+    }
+
+    private static async Task StreamRunAsync(Guid id, HttpContext context,
+        ILogger<AgentRuntime> logger, CancellationToken disconnected,
+        Func<CancellationToken, IAsyncEnumerable<AgentEvent>> execute)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(disconnected);
         deadline.CancelAfter(TimeSpan.FromMinutes(3));
         try
         {
-            await foreach (var update in agent.RunAsync(id, request.Text, request.TaskId?.Trim(), deadline.Token))
+            await foreach (var update in execute(deadline.Token))
                 await WriteAsync(context, update, deadline.Token);
         }
         catch (OperationCanceledException) when (disconnected.IsCancellationRequested) { }
+        catch (ApprovalConflictException) when (!context.Response.HasStarted)
+        {
+            await Results.Conflict(new { message = "审批已经变更或待执行工具已不可用，请刷新会话。" }).ExecuteAsync(context);
+        }
         catch (SessionBusyException) when (!context.Response.HasStarted) { await Busy().ExecuteAsync(context); }
         catch (TurnCapacityException exception) when (!context.Response.HasStarted)
         {
@@ -317,5 +346,6 @@ internal static class AgentApi
             .Select(item => new { item.Id, item.Name, item.Root }).ToArray() };
     }
     internal sealed record RenameSession(string? Title);
+    internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved);
     internal sealed record SendTurn(string? Text, string? TaskId = null);
 }

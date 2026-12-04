@@ -31,6 +31,12 @@
       <footer>
         <div id="status" class="feedback"><span role="status"></span><span role="alert"></span></div>
         <p id="model-setup" hidden><span id="model-setup-message"></span> <a href={providersPath}>前往模型设置</a></p>
+        <section id="approval" aria-label="工具审批" hidden>
+          <p>请确认待执行的工具及参数。</p>
+          <pre id="approval-tool"></pre>
+          <button id="approve-tool" type="button">批准执行</button>
+          <button id="deny-tool" type="button">拒绝执行</button>
+        </section>
         <form id="composer">
           <textarea name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required></textarea>
           <div class="composer-actions">

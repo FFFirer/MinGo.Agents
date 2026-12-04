@@ -11,7 +11,7 @@ internal static class UsageApi
         app.MapGet("/api/sessions/{sessionId:guid}/runs/{runId:guid}",
             async (Guid sessionId, Guid runId, AgentRuntime agent, CancellationToken ct) =>
                 (await agent.GetAsync(sessionId, ct))?.Runs.FirstOrDefault(run => run.Id == runId) is { } run
-                    ? Results.Ok(run) : Results.NotFound());
+                    ? Results.Ok(run with { Continuation = null, ToolMessages = [] }) : Results.NotFound());
         app.MapGet("/api/usage", QueryAsync);
     }
 

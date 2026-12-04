@@ -44,6 +44,10 @@ function syncSidebar() {
   }
 }
 
+function pendingApproval(state) {
+  return state.session?.runs?.findLast(run => run.status === "waiting_for_human");
+}
+
 function syncControls() {
   const state = view(activeId);
   const busy = Boolean(state.loading || state.action || state.turn);
@@ -90,7 +94,12 @@ function syncControls() {
   el("model-setup-message").textContent = existing
     ? "此会话绑定的模型已不可用。你可以查看历史消息，或启用模型后开启新会话。"
     : "请先添加提供商并启用至少一个模型。";
-  el("send").disabled = busy || modelMissing || (existing ? !state.session : !selectedModelId);
+  const approval = pendingApproval(state);
+  const tool = approval?.tools?.find(item => item.status === "pending");
+  el("approval").hidden = !tool;
+  el("approval-tool").textContent = tool ? tool.call.name + "\n" + tool.call.arguments : "";
+  el("approve-tool").disabled = el("deny-tool").disabled = busy || modelMissing;
+  el("send").disabled = busy || Boolean(approval) || modelMissing || (existing ? !state.session : !selectedModelId);
   el("session-actions").hidden = !existing;
   el("session-actions-trigger").disabled = busy || !state.session;
   if (el("session-actions-trigger").disabled) setSessionActionsOpen(false);
@@ -331,12 +340,19 @@ async function generate(id, state, submittedDraft) {
   let refreshHistory = false;
   let restoreDraft = false;
   try {
-    response = await request("/sessions/" + id + "/turns", "POST", { text: prompt }, turn.controller.signal);
+    const base = "/sessions/" + id;
+    const path = approval ? base + "/runs/" + approval.run.id + "/decision" : base + "/turns";
+    const body = approval
+      ? { id: approval.run.approvalId, revision: approval.run.revision, approved: approval.approved }
+      : { text: prompt };
+    response = await request(path, "POST", body, turn.controller.signal);
     await readTurn(response, update => {
       if (state.turn !== turn) return;
       if (update.type === "stage_start") turn.stageName = update.text;
       if (update.type === "stage_done") turn.stageName = null;
       if (update.type === "delta") turn.text += update.text;
+      if (update.type === "final") turn.text = update.text;
+      if (update.type === "approval_required") turn.status = "waiting_for_human";
       if (update.runId) turn.runId = update.runId;
       if (update.execution) {
         const index = turn.tools.findIndex(tool =>
@@ -346,7 +362,7 @@ async function generate(id, state, submittedDraft) {
       }
       if (activeId === id) show(state);
     });
-    turn.status = "completed";
+    if (turn.status !== "waiting_for_human") turn.status = "completed";
     state.feedback = null;
     refreshHistory = true;
     show(state);
@@ -357,7 +373,7 @@ async function generate(id, state, submittedDraft) {
     turn.error = stopped ? null : error.message;
     turn.tools = turn.tools.map(tool => tool.status === "running" ? { ...tool, status: "unknown" } : tool);
     show(state);
-    refreshHistory = Boolean(response) || stopped || error instanceof TypeError;
+    refreshHistory = Boolean(approval || response) || stopped || error instanceof TypeError;
   }
 
   if (refreshHistory) {
@@ -377,7 +393,7 @@ async function generate(id, state, submittedDraft) {
     }
   }
   if (restoreDraft && !state.draft) state.draft = submittedDraft;
-  if (turn.status !== "completed") state.attempts.push(turn);
+  if (turn.status === "failed" || turn.status === "stopped") state.attempts.push(turn);
   state.turn = null;
   show(state);
   void refreshSessions().catch(() => {});

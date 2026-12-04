@@ -160,3 +160,7 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
 @media (max-width: 650px) {
   .app-content:has(.offline-banner) > .chat-page { height: auto; }
 }
+
+
+#approval { margin-bottom: .75rem; }
+#approval pre { max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
