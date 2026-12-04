@@ -10,34 +10,13 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [Core](src/Core) | 定义执行、模型和工具契约，负责模型与工具循环、用量和遥测。 |
-| [ModelAdapters](src/ModelAdapters) | 实现模型 HTTP 协议和流式响应解析，通过 Core 的 `IModelProvider` 接入。 |
-| [Harness](src/Harness) | `Execution` 管理运行生命周期、准入与检查点，`Policies` 定义预设、阶段和工具白名单，`Models` 负责目录解析，`Sessions` 管理会话快照、存储接口与 JSON 实现。 |
-| [Server](src/Server) | `Program.cs` 是依赖注入组装入口。`Http` 提供 HTTP API 和 SSE，`Providers` 管理目录和凭据，`Tools` 装配内置工具和工作区，`Usage` 管理计价。 |
+| [Core](src/Core) | `AgentLoop.RunAsync` 执行一次模型与工具循环。通过 `IModelProvider` 和 `AgentTool` 接入模型与工具。每次执行创建一个 `AgentLoop`。 |
+| [Harness](src/Harness) | `AgentRuntime` 管理会话、准入、工具白名单、运行记录和阶段顺序。`ISessionStore` 可替换会话存储。 |
+| [Server](src/Server) | 装配提供商凭据、工具和工作区，提供 HTTP API、SSE、用量查询和静态文件。 |
 | [Web](src/Web) | 消费 HTTP API 和 SSE，提供聊天、Harness、工具、工作区、模型和用量界面。 |
 | [Embedded](examples/Embedded) | 无 Web Host 的进程内示例 |
 
-Harness 和 ModelAdapters 分别依赖 Core。Server 和 Embedded 引用这三个项目并装配具体提供商。Web 通过 HTTP 和 SSE 接入 Server，Embedded 通过 Harness 进程内运行。直接使用原 Core 程序集中的 HTTP 提供商的宿主需添加 ModelAdapters 项目引用，现有 C# 命名空间保持一致。
-
-消息从 Web 或 Embedded 进入 `AgentRuntime`。Harness 加载会话历史，解析模型和预设，为每个阶段组装上下文及允许的工具。Core 调用模型、执行获准的工具并将工具结果回填给模型。Harness 持久化执行记录与成功轮次，事件流经 Server 转为 SSE，或由 Embedded 直接枚举。
-
-### MVP 实现偏差
-
-| 边界 | 当前实现 |
-| --- | --- |
-| 执行与 Harness | `HarnessPreset` 支持更换指令、白名单和线性阶段。运行顺序和阶段交接由 `AgentRuntime` 固定，阶段间传递文本。参考设计中的可执行 Harness 策略和结构化交接尚未实现。 |
-| Core 与基础设施 | 模型调用和工具经 `IModelProvider`、`AgentTool` 接入。HTTP 模型适配器由宿主装配，`AgentLoop` 仍负责工具派发、检查点回调及遥测。 |
-| 上下文与模型 | 运行时按字符预算带入最近的完整历史轮次。语义压缩、跨会话记忆和会话模型迁移尚未实现。 |
-| 持久化与交付 | 重开会话时自动修正遗留检查点并恢复已提交对话。未提交轮次保留为中断记录，工具执行结果不确定时保留未知状态。工作区文件及工具结果尚无独立产物契约。 |
-| 任务层 | 运行记录可附带 `TaskId`。当前入口仍以会话和轮次为单位，尚无独立任务调度或多 Agent 执行契约。 |
-
-当前 MVP 交付单宿主的会话闭环。独立任务调度和多 Agent 属于后续层级。对照文档的 MVP 演进图在分享页导出中没有正文，上表依据可读的架构契约、文字说明和当前代码。
-
-### 上下文与会话恢复
-
-每个阶段从已提交历史中选取最近、连续且完整的用户与助手消息对，再加入当前输入和阶段参考材料。阶段指令始终存在于该阶段的系统消息中。历史预算默认 128,000 个 UTF-16 代码单元，可通过 `Agent__Context__HistoryCharacterBudget` 或嵌入宿主的 `AgentRuntime.HistoryCharacterBudget` 设置。这个预算仅适用于历史消息，模型限制还需计入系统指令、当前输入、阶段交接和工具交互。完整对话仍保存在会话快照中。
-
-列出、打开、重命名或继续会话时，运行时恢复旧快照，自动将遗留的运行中记录标为中断，将执行结果无法确认的工具标为 `unknown`，并将尚未开始的工具标为 `skipped`。成功提交的消息继续参与对话。中断的轮次保留日志和已保存的输出，宿主可以在检查记录后重新提交输入。活跃轮次由当前运行时持有，读取它的快照不会触发恢复。会话目录依然由单个运行时实例独占写入。
+项目依赖为 `Server → Harness → Core`。Web 通过 HTTP 和 SSE 接入 Server，Embedded 通过 Harness 进程内运行。
 
 ## 独立运行
 

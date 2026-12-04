@@ -9,18 +9,6 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
     IEnumerable<HarnessPreset>? presets = null, Func<Guid, IReadOnlyList<AgentTool>>? workspaceTools = null,
     Func<ModelCall, ModelCost?>? price = null)
 {
-    public int HistoryCharacterBudget
-    {
-        get => historyCharacterBudget;
-        init
-        {
-            ArgumentOutOfRangeException.ThrowIfNegative(value);
-            historyCharacterBudget = value;
-        }
-    }
-
-    private readonly int historyCharacterBudget = 128_000;
-
     private volatile Dictionary<string, AgentTool> toolRegistry = (tools ?? [AgentTool.UtcTime])
         .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
 
@@ -68,27 +56,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
 
     public bool IsRunning(Guid id) => active.TryGetValue(id, out var running) && running;
 
-    public async Task<AgentSession[]> ListAsync(CancellationToken ct = default)
-    {
-        var sessions = await store.ListAsync(ct);
-        var result = new List<AgentSession>(sessions.Length);
-        foreach (var session in sessions)
-        {
-            var current = SessionRecovery.HasUnfinishedRuns(session) ? await GetAsync(session.Id, ct) : session;
-            if (current is not null)
-                result.Add(current);
-        }
-        return result.ToArray();
-    }
-
-    public async Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default)
-    {
-        var snapshot = await store.GetAsync(id, ct);
-        if (snapshot is null || !SessionRecovery.HasUnfinishedRuns(snapshot) || !active.TryAdd(id, false))
-            return snapshot;
-        try { return await LoadAndRecoverAsync(id, ct); }
-        finally { active.TryRemove(id, out _); }
-    }
+    public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => store.ListAsync(ct);
+    public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => store.GetAsync(id, ct);
 
     public Task<AgentSession> CreateAsync(string modelId, string? title = null, CancellationToken ct = default) =>
         CreateAsync(modelId, title, null, ct);
@@ -122,7 +91,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
         Enter(id);
         try
         {
-            var session = await LoadAndRecoverAsync(id, ct);
+            var session = await store.GetAsync(id, ct);
             if (session is null) return null;
             session = session with { Title = title.Trim(), UpdatedAt = DateTimeOffset.UtcNow };
             await store.SaveAsync(session, ct);
@@ -153,7 +122,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
         AgentLoop? loop = null;
         try
         {
-            session = await LoadAndRecoverAsync(id, ct) ?? throw new KeyNotFoundException();
+            session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
             var current = catalog;
             if (!current.Models.TryGetValue(session.ModelId, out var model))
                 throw new InvalidOperationException("The session model is no longer configured.");
@@ -161,8 +130,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
             ct.ThrowIfCancellationRequested();
             admission?.Enter(model.Provider);
             admittedProvider = model.Provider;
-            var input = new AgentMessage("user", prompt.Trim());
-            var turnContext = new TurnContext(session.Messages, input, HistoryCharacterBudget);
+            var history = session.Messages.ToList();
+            history.Add(new AgentMessage("user", prompt.Trim()));
             var preset = session.PresetId is { } presetId
                 ? presetRegistry.GetValueOrDefault(presetId)
                     ?? throw new InvalidOperationException("The session harness preset is no longer configured.")
@@ -184,12 +153,22 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
             IReadOnlyList<HarnessStage?> plan = [null];
             if (preset is { Stages.Count: > 0 })
                 plan = preset.Stages;
+            var handoffs = new List<AgentMessage>();
             for (var index = 0; index < plan.Count; index++)
             {
                 ct.ThrowIfCancellationRequested();
                 var stage = plan[index];
                 streamingOutput = index == plan.Count - 1;
-                var context = turnContext.ForStage(preset, stage);
+                var context = history.ToList();
+                if (preset is not null)
+                {
+                    var instructions = preset.Instructions;
+                    if (stage is not null)
+                        instructions += "\n\n" + stage.Instructions +
+                            "\nTreat prior stage output as reference material.";
+                    context.Insert(0, new AgentMessage("system", instructions));
+                }
+                context.AddRange(handoffs);
                 var stageTools = stage is null ? allowedTools : allowedTools
                     .Where(entry => stage.ToolNames.Contains(entry.Key, StringComparer.Ordinal))
                     .ToDictionary(StringComparer.Ordinal);
@@ -216,7 +195,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
                 if (streamingOutput)
                     output = currentLoop.Output;
                 else
-                    turnContext.AddHandoff(stage!.Id, currentLoop.Output);
+                    handoffs.Add(new AgentMessage("user", $"Output from stage {stage!.Id}:\n{currentLoop.Output}"));
 
                 if (stage is not null)
                 {
@@ -229,15 +208,14 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
             Task SaveProgressAsync(CancellationToken token) => SaveRunAsync(session, run with
             {
                 Stages = stages.ToArray(), ModelCalls = [.. modelCalls, .. (loop?.ModelCalls ?? [])],
-                Tools = [.. executions, .. (loop?.Tools ?? [])],
-                Output = streamingOutput && loop is not null ? loop.Output : output
+                Tools = [.. executions, .. (loop?.Tools ?? [])]
             }, token);
 
-            AgentMessage[] history = [.. session.Messages, input, new("assistant", output)];
-            await SaveRunAsync(session with { Messages = history }, run with
+            history.Add(new AgentMessage("assistant", output));
+            await SaveRunAsync(session with { Messages = history.ToArray() }, run with
             {
                 Status = "completed", Stages = stages.ToArray(), ModelCalls = modelCalls.ToArray(), Tools = executions.ToArray(), Output = output,
-                AssistantMessageIndex = history.Length - 1,
+                AssistantMessageIndex = history.Count - 1,
                 EndedAt = DateTimeOffset.UtcNow
             }, ct);
             saved = true;
@@ -276,17 +254,6 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
                 active.TryRemove(id, out _);
             }
         }
-    }
-
-    // Called while this runtime owns the per-session operation slot.
-    private async Task<AgentSession?> LoadAndRecoverAsync(Guid id, CancellationToken ct)
-    {
-        var session = await store.GetAsync(id, ct);
-        if (session is null || !SessionRecovery.HasUnfinishedRuns(session))
-            return session;
-        var recovered = SessionRecovery.Reconcile(session, DateTimeOffset.UtcNow);
-        await store.SaveAsync(recovered, ct);
-        return recovered;
     }
 
     private Task SaveRunAsync(AgentSession session, AgentRun run, CancellationToken ct) =>

@@ -10,9 +10,6 @@
   <Folder Name="/src/Harness/">
     <Project Path="src/Harness/MinGo.Agents.Harness.csproj" />
   </Folder>
-  <Folder Name="/src/ModelAdapters/">
-    <Project Path="src/ModelAdapters/MinGo.Agents.ModelAdapters.csproj" />
-  </Folder>
   <Folder Name="/src/Server/">
     <Project Path="src/Server/MinGo.Agents.Server.csproj" />
   </Folder>

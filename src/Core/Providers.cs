@@ -59,13 +59,13 @@ public sealed class OpenAiCompatibleProvider(string id, HttpClient http, Uri end
             if (data == "[DONE]") break;
             using var document = JsonDocument.Parse(data);
             var item = document.RootElement;
-            var usage = ProtocolUsage.Child(item, "usage");
+            var usage = ModelUsage.Child(item, "usage");
             yield return new ModelUpdate
             {
                 Usage = usage.ValueKind == JsonValueKind.Object
-                    ? ProtocolUsage.OpenAi(usage, "prompt_tokens", "completion_tokens") : null,
-                ResponseModel = ProtocolUsage.String(item, "model"),
-                UpstreamId = ProtocolUsage.String(item, "id")
+                    ? ModelUsage.OpenAi(usage, "prompt_tokens", "completion_tokens") : null,
+                ResponseModel = ModelUsage.String(item, "model"),
+                UpstreamId = ModelUsage.String(item, "id")
             };
             if (!item.TryGetProperty("choices", out var choices))
                 throw new InvalidOperationException("Unexpected model stream response.");
@@ -109,12 +109,12 @@ public sealed class OpenAiCompatibleProvider(string id, HttpClient http, Uri end
         if (message.Role == "tool")
             return new { role = "tool", content = message.Text, tool_call_id = message.Call!.Id };
 
-        if (message.GetToolCalls().Count > 0)
+        if (message.ToolCalls.Count > 0)
             return new
             {
                 role = "assistant",
                 content = message.Text,
-                tool_calls = message.GetToolCalls().Select(call => new { id = call.Id, type = "function",
+                tool_calls = message.ToolCalls.Select(call => new { id = call.Id, type = "function",
                     function = new { name = call.Name, arguments = call.Arguments } })
             };
 
