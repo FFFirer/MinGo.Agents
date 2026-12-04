@@ -9,10 +9,12 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS publish
 WORKDIR /source
 COPY src/Core/MinGo.Agents.Core.csproj src/Core/
 COPY src/Harness/MinGo.Agents.Harness.csproj src/Harness/
+COPY src/ModelAdapters/MinGo.Agents.ModelAdapters.csproj src/ModelAdapters/
 COPY src/Server/MinGo.Agents.Server.csproj src/Server/
 RUN dotnet restore src/Server/MinGo.Agents.Server.csproj
 COPY src/Core/ src/Core/
 COPY src/Harness/ src/Harness/
+COPY src/ModelAdapters/ src/ModelAdapters/
 COPY src/Server/ src/Server/
 COPY --from=web /source/src/Web/dist/ src/Web/dist/
 RUN dotnet publish src/Server/MinGo.Agents.Server.csproj -c Release --no-restore -o /out

@@ -37,7 +37,10 @@ builder.Services.AddSingleton(sp =>
         throw new InvalidOperationException("Invalid or conflicting Agent:UsageRates.");
     return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission,
         sp.GetRequiredService<ToolSettings>().Build(), workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
-        price: call => UsageRate.Estimate(rates, call));
+        price: call => UsageRate.Estimate(rates, call))
+    {
+        HistoryCharacterBudget = builder.Configuration.GetValue("Agent:Context:HistoryCharacterBudget", 128_000)
+    };
 });
 
 var app = builder.Build();

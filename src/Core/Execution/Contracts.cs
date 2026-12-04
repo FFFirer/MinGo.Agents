@@ -3,7 +3,6 @@ namespace MinGo.Agents.Core;
 public sealed record AgentMessage(string Role, string Text, ToolCall? Call = null)
 {
     public IReadOnlyList<ToolCall>? Calls { get; init; }
-    internal IReadOnlyList<ToolCall> ToolCalls => Calls ?? (Call is { } call ? [call] : []);
     public bool ToolError { get; init; }
 }
 public sealed record AgentModel(string Id, string Provider, string Name);

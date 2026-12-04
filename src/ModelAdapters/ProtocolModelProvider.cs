@@ -110,15 +110,15 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
 
             if (protocol == "generate-content")
             {
-                var usage = ModelUsage.Child(item, "usageMetadata");
+                var usage = ProtocolUsage.Child(item, "usageMetadata");
                 if (usage.ValueKind == JsonValueKind.Object)
                     yield return new ModelUpdate
                     {
-                        Usage = new ModelUsage(ModelUsage.Read(usage, "promptTokenCount"),
-                            ModelUsage.Read(usage, "candidatesTokenCount") + (ModelUsage.Read(usage, "thoughtsTokenCount") ?? 0),
-                            ModelUsage.Read(usage, "cachedContentTokenCount"), Reasoning: ModelUsage.Read(usage, "thoughtsTokenCount")),
-                        ResponseModel = ModelUsage.String(item, "modelVersion"),
-                        UpstreamId = ModelUsage.String(item, "responseId")
+                        Usage = new ModelUsage(ProtocolUsage.Read(usage, "promptTokenCount"),
+                            ProtocolUsage.Read(usage, "candidatesTokenCount") + (ProtocolUsage.Read(usage, "thoughtsTokenCount") ?? 0),
+                            ProtocolUsage.Read(usage, "cachedContentTokenCount"), Reasoning: ProtocolUsage.Read(usage, "thoughtsTokenCount")),
+                        ResponseModel = ProtocolUsage.String(item, "modelVersion"),
+                        UpstreamId = ProtocolUsage.String(item, "responseId")
                     };
                 if (!item.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
                     continue;
@@ -156,9 +156,9 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
                     var message = item.GetProperty("message");
                     yield return new ModelUpdate
                     {
-                        Usage = ModelUsage.Anthropic(ModelUsage.Child(message, "usage")) with { Output = null },
-                        ResponseModel = ModelUsage.String(message, "model"),
-                        UpstreamId = ModelUsage.String(message, "id")
+                        Usage = ProtocolUsage.Anthropic(ProtocolUsage.Child(message, "usage")) with { Output = null },
+                        ResponseModel = ProtocolUsage.String(message, "model"),
+                        UpstreamId = ProtocolUsage.String(message, "id")
                     };
                     break;
                 case "content_block_start":
@@ -177,7 +177,7 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
                         pending[item.GetProperty("index").GetInt32()].Arguments.Append(json.GetString());
                     break;
                 case "message_delta":
-                    yield return new ModelUpdate { Usage = ModelUsage.Anthropic(ModelUsage.Child(item, "usage")) };
+                    yield return new ModelUpdate { Usage = ProtocolUsage.Anthropic(ProtocolUsage.Child(item, "usage")) };
                     complete = item.GetProperty("delta").GetProperty("stop_reason").GetString() is "end_turn" or "tool_use" or "stop_sequence";
                     break;
                 case "message_stop":
@@ -190,9 +190,9 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
                     var completed = item.GetProperty("response");
                     yield return new ModelUpdate
                     {
-                        Usage = ModelUsage.OpenAi(ModelUsage.Child(completed, "usage"), "input_tokens", "output_tokens"),
-                        ResponseModel = ModelUsage.String(completed, "model"),
-                        UpstreamId = ModelUsage.String(completed, "id")
+                        Usage = ProtocolUsage.OpenAi(ProtocolUsage.Child(completed, "usage"), "input_tokens", "output_tokens"),
+                        ResponseModel = ProtocolUsage.String(completed, "model"),
+                        UpstreamId = ProtocolUsage.String(completed, "id")
                     };
                     foreach (var call in calls) yield return new ModelUpdate(Tool: call);
                     yield break;
@@ -247,7 +247,7 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
         }
         if (message.Text.Length > 0)
             yield return new { role = message.Role, content = message.Text };
-        foreach (var call in message.ToolCalls)
+        foreach (var call in message.GetToolCalls())
             yield return new { type = "function_call", call_id = call.Id, name = call.Name, arguments = call.Arguments };
     }
 
@@ -261,7 +261,7 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
         }
 
         if (message.Text.Length > 0) yield return new { type = "text", text = message.Text };
-        foreach (var call in message.ToolCalls)
+        foreach (var call in message.GetToolCalls())
             yield return new { type = "tool_use", id = call.Id, name = call.Name, input = Arguments(call) };
     }
 
@@ -274,7 +274,7 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
         }
 
         if (message.Text.Length > 0) yield return new { text = message.Text };
-        foreach (var call in message.ToolCalls)
+        foreach (var call in message.GetToolCalls())
         {
             var functionCall = new { name = call.Name, args = Arguments(call) };
             yield return call.ThoughtSignature is { } signature

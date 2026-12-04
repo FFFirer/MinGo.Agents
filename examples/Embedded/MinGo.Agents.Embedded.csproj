@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <ProjectReference Include="../../src/Core/MinGo.Agents.Core.csproj" />
     <ProjectReference Include="..\..\src\Harness\MinGo.Agents.Harness.csproj" />
+    <ProjectReference Include="../../src/ModelAdapters/MinGo.Agents.ModelAdapters.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
