@@ -1,13 +1,7 @@
-namespace MinGo.Agents.Harness;
+using MinGo.Agents.Harness;
 
-public sealed record HarnessPreset(string Id, string Name, string Instructions,
-    IReadOnlyList<string> ToolNames, int MaxToolRounds)
+internal static class ApplicationPresets
 {
-    public bool ReplayToolMessages { get; init; }
-    public int Version { get; init; } = 1;
-    public IReadOnlyList<string> RequiredTools { get; init; } = [];
-    public IReadOnlyList<HarnessStage> Stages { get; init; } = [];
-
     private static readonly IReadOnlyList<string> ResearchTools = Array.AsReadOnly(new[]
         { "web_search", "web_fetch", "workspace_list", "workspace_search", "workspace_read" });
 
@@ -32,10 +26,4 @@ public sealed record HarnessPreset(string Id, string Name, string Instructions,
             "Inspect the project before proposing changes. Keep edits focused, and report actual changes and verification results. If workspace or verification tools are unavailable, state what you could not inspect, modify, or verify.",
             Array.AsReadOnly(new[] { "workspace_list", "workspace_search", "workspace_read", "workspace_edit", "workspace_check" }), 12)
     });
-}
-
-public sealed record HarnessStage(string Id, string Name, string Instructions,
-    IReadOnlyList<string> ToolNames, int MaxToolRounds)
-{
-    public IReadOnlyList<string>? InputsFromStages { get; init; }
 }

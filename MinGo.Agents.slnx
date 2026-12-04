@@ -1,19 +1,14 @@
 <Solution>
-  <Folder Name="/examples/" />
-  <Folder Name="/examples/Embedded/">
+  <Folder Name="/SDK/">
+    <Project Path="src/Sdk/Core/MinGo.Agents.Core.csproj" />
+    <Project Path="src/Sdk/Harness/MinGo.Agents.Harness.csproj" />
+    <Project Path="src/Sdk/Providers/MinGo.Agents.Providers.csproj" />
+    <Project Path="src/Sdk/Tools/MinGo.Agents.Tools.csproj" />
+  </Folder>
+  <Folder Name="/Application/">
+    <Project Path="src/Application/Server/MinGo.Agents.Server.csproj" />
+  </Folder>
+  <Folder Name="/Examples/">
     <Project Path="examples/Embedded/MinGo.Agents.Embedded.csproj" />
-  </Folder>
-  <Folder Name="/src/">
-    <Project Path="src/Tools/MinGo.Agents.Tools.csproj" />
-    <Project Path="src/Providers/MinGo.Agents.Providers.csproj" />
-  </Folder>
-  <Folder Name="/src/Core/">
-    <Project Path="src/Core/MinGo.Agents.Core.csproj" />
-  </Folder>
-  <Folder Name="/src/Harness/">
-    <Project Path="src/Harness/MinGo.Agents.Harness.csproj" />
-  </Folder>
-  <Folder Name="/src/Server/">
-    <Project Path="src/Server/MinGo.Agents.Server.csproj" />
   </Folder>
 </Solution>

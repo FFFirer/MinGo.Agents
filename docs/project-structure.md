@@ -16,15 +16,15 @@ Server 引用 Harness、Providers 和 Tools。Embedded 引用 Harness 和 Provid
 
 | 目标目录 | 从哪里迁入或扩展 | 职责与直接依赖 |
 | --- | --- | --- |
-| src/Core | 保留 AgentLoop、Contracts、AgentTool、Usage | 定义模型与工具接口，驱动单轮循环 |
-| src/Providers | Core/Providers.cs、ProtocolModelProvider.cs 和 Server 中的协议发现逻辑 | 引用 Core。供应商配置选择端点、认证与模型，协议适配器负责请求编码、流式解码和工具调用。凭据保管留在 Server |
-| src/Harness.Abstractions | 从 HarnessPreset 和运行记录提炼执行契约 | 引用 Core。定义执行配置、版本化快照、审批与存储接口 |
-| src/Harness | 演进现有 Harness 为可嵌入 SDK | 引用 Harness.Abstractions。模块向 Builder 注册能力，配置编译为计划，会话绑定计划，每次执行产生可取消、可观察的 Run |
+| src/Sdk/Core | 保留 AgentLoop、Contracts、AgentTool、Usage | 定义模型与工具接口，驱动单轮循环 |
+| src/Sdk/Providers | Core/Providers.cs、ProtocolModelProvider.cs 和 Server 中的协议发现逻辑 | 引用 Core。供应商配置选择端点、认证与模型，协议适配器负责请求编码、流式解码和工具调用。凭据保管留在 Server |
+| src/Sdk/Harness.Abstractions | 从 HarnessPreset 和运行记录提炼执行契约 | 引用 Core。定义执行配置、版本化快照、审批与存储接口 |
+| src/Sdk/Harness | 演进现有 Harness 为可嵌入 SDK | 引用 Harness.Abstractions。模块向 Builder 注册能力，配置编译为计划，会话绑定计划，每次执行产生可取消、可观察的 Run |
 | src/Hosting | 从 Harness 分出应用会话目录、运行查询和准入协调 | 引用 Harness 与 Invocation。管理应用标识及公开事件，把本地执行委托给 SDK |
-| src/Tools | WorkspaceTools、WebTools | 仅引用 Core。实现工作区操作、网页检索和内容读取，分别接收工作区根目录或网络访问配置 |
+| src/Sdk/Tools | WorkspaceTools、WebTools | 仅引用 Core。实现工作区操作、网页检索和内容读取，分别接收工作区根目录或网络访问配置 |
 | src/Invocation、src/Orchestration | 新增完整 Agent 调用契约及跨 Agent 工作流 | Invocation 使用共享契约。Orchestration 仅依赖 Invocation，通过注入的后端提交或查找调用 |
-| src/Harness.Sqlite | 新增可选 SDK 存储 | 引用 Harness.Abstractions，通过修订号原子更新执行快照。Hosting 单独拥有应用目录和远端调用记录 |
-| src/Server、src/Web | 保留现有进程入口和前端构建路径 | Server 装配 Hosting、Providers 和能力模块，提供 HTTP/SSE。Web 按会话交互、请求、事件观察组织现有组件与 JS |
+| src/Sdk/Harness.Sqlite | 新增可选 SDK 存储 | 引用 Harness.Abstractions，通过修订号原子更新执行快照。Hosting 单独拥有应用目录和远端调用记录 |
+| src/Application/Server、src/Application/Web | 保留现有进程入口和前端构建路径 | Server 装配 Hosting、Providers 和能力模块，提供 HTTP/SSE。Web 按会话交互、请求、事件观察组织现有组件与 JS |
 
 ## 迁移进度与验收目标
 

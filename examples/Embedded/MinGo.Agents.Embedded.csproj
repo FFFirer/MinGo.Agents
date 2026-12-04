@@ -1,11 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Harness\MinGo.Agents.Harness.csproj" />
-    <ProjectReference Include="../../src/Providers/MinGo.Agents.Providers.csproj" />
+    <ProjectReference Include="../../src/Sdk/Harness/MinGo.Agents.Harness.csproj" />
+    <ProjectReference Include="../../src/Sdk/Providers/MinGo.Agents.Providers.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
+    <IsPackable>false</IsPackable>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

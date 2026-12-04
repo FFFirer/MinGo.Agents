@@ -37,7 +37,8 @@ builder.Services.AddSingleton(sp =>
         rates.GroupBy(rate => (rate.Provider, rate.Model, rate.EffectiveFrom)).Any(group => group.Count() > 1))
         throw new InvalidOperationException("Invalid or conflicting Agent:UsageRates.");
     return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission,
-        sp.GetRequiredService<ToolSettings>().Build(), workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
+        sp.GetRequiredService<ToolSettings>().Build(), presets: ApplicationPresets.BuiltIn,
+        workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
         price: call => UsageRate.Estimate(rates, call),
         requiresApproval: call => call.Name == "workspace_edit" &&
             builder.Configuration.GetValue("Agent:Approval:RequireWorkspaceEdit", true));

@@ -4,17 +4,20 @@
 
 ## 项目架构
 
+SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Application 指向 SDK。嵌入宿主通过 `AgentRuntime` 的 `presets` 参数显式注册预设。独立应用在 Server 装配 Research、Research Brief 和 Coding。
+
 - Pi Coding Agent 的 SDK 暴露进程内会话、模型和工具，调用方可以订阅运行事件。这里用 `AgentRuntime` 和 `IAsyncEnumerable<AgentEvent>` 提供对应的进程内入口，存储通过 `ISessionStore` 注入。[Pi Coding Agent SDK](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md)
 - OpenCode v2 把服务端能力通过面向资源的客户端和事件流暴露给交互层。这里将模型与会话作为 HTTP 资源，Web UI 使用同一套公开 API，通过 SSE 读取每轮事件。[OpenCode v2 官方仓库中的客户端说明](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/plugin/skill/opencode.md)
 - 最小闭环是选择模型 → 创建或恢复会话 → 提交消息 → 流式返回文本及工具事件 → 持久化本轮 → 继续对话。当前使用固定会话模型和单进程 JSON 存储，支持宿主注册工具及查询运行记录。
 
 | 模块 | 职责 |
 | --- | --- |
-| [Core](src/Core) | `AgentLoop.RunAsync` 执行一次模型与工具循环。通过 `IModelProvider` 和 `AgentTool` 接入模型与工具。每次执行创建一个 `AgentLoop`。 |
-| [Tools](src/Tools) | 提供工作区和网页工具实现，宿主注入目录、网络客户端及访问配置。 |
-| [Harness](src/Harness) | `AgentRuntime` 管理会话、准入、工具白名单、运行记录和阶段顺序。`ISessionStore` 可替换会话存储。 |
-| [Server](src/Server) | 装配提供商凭据、工具和工作区，提供 HTTP API、SSE、用量查询和静态文件。 |
-| [Web](src/Web) | 消费 HTTP API 和 SSE，提供聊天、Harness、工具、工作区、模型和用量界面。 |
+| [Core](src/Sdk/Core) | `AgentLoop.RunAsync` 执行一次模型与工具循环。通过 `IModelProvider` 和 `AgentTool` 接入模型与工具。每次执行创建一个 `AgentLoop`。 |
+| [Tools](src/Sdk/Tools) | 提供工作区和网页工具实现，宿主注入目录、网络客户端及访问配置。 |
+| [Harness](src/Sdk/Harness) | `AgentRuntime` 管理会话、准入、工具白名单、运行记录和阶段顺序。`ISessionStore` 可替换会话存储。 |
+| [Providers](src/Sdk/Providers) | 提供模型协议和提供商适配。 |
+| [Server](src/Application/Server) | 装配提供商凭据、工具和工作区，提供 HTTP API、SSE、用量查询和静态文件。 |
+| [Web](src/Application/Web) | 消费 HTTP API 和 SSE，提供聊天、Harness、工具、工作区、模型和用量界面。 |
 | [Embedded](examples/Embedded) | 无 Web Host 的进程内示例 |
 
 Server 引用 Harness、Providers 和 Tools。Embedded 引用 Harness 和 Providers。这三个库均引用 Core。Web 通过 HTTP 和 SSE 接入 Server。
@@ -24,18 +27,18 @@ Server 引用 Harness、Providers 和 Tools。Embedded 引用 Harness 和 Provid
 模块迁移顺序、依赖方向和各阶段验收条件见[项目结构重构设计](docs/project-structure.md)。
 
 ```powershell
-npm --prefix src/Web ci
-npm --prefix src/Web run build
-dotnet run --project src/Server
+npm --prefix src/Application/Web ci
+npm --prefix src/Application/Web run build
+dotnet run --project src/Application/Server
 ```
 
 访问 [MinGo Agent](http://127.0.0.1:5080)。首次使用时，在模型设置中添加提供商并启用至少一个模型，再返回新会话发送消息。服务默认监听回环地址，面向本机单用户，会话目录默认为服务内容根目录下的 `data/sessions`。通过 `Agent__SessionDirectory` 可以覆盖目录。每个目录由一个运行时实例独占写入。
 
 ## 前端开发
 
-前端位于 `src/Web`，使用 Vite、Svelte 5、Tailwind CSS、shadcn-svelte 和 Bits UI，以客户端渲染为主。需要 Node.js 20.19+ 或 22.12+。启动 API 后，在另一终端运行 `npm --prefix src/Web run dev`，打开 Vite 打印的地址。Vite 会将 `/api` 请求代理到本地的 ASP.NET Core 服务（默认 `http://127.0.0.1:5080`，可通过 `MINGO_API_ORIGIN` 覆盖）。生产构建后执行 `dotnet publish src/Server` 会将 `src/Web/dist` 打包到服务的静态目录。
+前端位于 `src/Application/Web`，使用 Vite、Svelte 5、Tailwind CSS、shadcn-svelte 和 Bits UI，以客户端渲染为主。需要 Node.js 20.19+ 或 22.12+。启动 API 后，在另一终端运行 `npm --prefix src/Application/Web run dev`，打开 Vite 打印的地址。Vite 会将 `/api` 请求代理到本地的 ASP.NET Core 服务（默认 `http://127.0.0.1:5080`，可通过 `MINGO_API_ORIGIN` 覆盖）。生产构建后执行 `dotnet publish src/Application/Server` 会将 `src/Application/Web/dist` 打包到服务的静态目录。
 
-也可将 `src/Web/dist` 部署在站点根目录。静态服务器须将页面路径回退到 `index.html`，并将同源 `/api/` 反向代理到 ASP.NET Core。代理应关闭 SSE 响应缓冲。保留静态资源和 API 的 HTTP 错误状态。会话使用 `/sessions/{id}`，用量轮次使用 `/settings/usage/sessions/{sessionId}/runs/{runId}`，刷新或分享链接可直接回到该层。
+也可将 `src/Application/Web/dist` 部署在站点根目录。静态服务器须将页面路径回退到 `index.html`，并将同源 `/api/` 反向代理到 ASP.NET Core。代理应关闭 SSE 响应缓冲。保留静态资源和 API 的 HTTP 错误状态。会话使用 `/sessions/{id}`，用量轮次使用 `/settings/usage/sessions/{sessionId}/runs/{runId}`，刷新或分享链接可直接回到该层。
 
 PWA 使用 HTTPS 或 localhost。Service Worker 缓存应用外壳和版本化构建资源。会话、设置、凭据和 SSE 均在线获取。
 
@@ -60,7 +63,7 @@ PWA 使用 HTTPS 或 localhost。Service Worker 缓存应用外壳和版本化�
 
 ### 实现约定
 
-- **状态与级别**。在现有 `src/Web/src/feedback.js` 统一管理反馈文案、视觉级别和无障碍属性。`loading` 表示进行中，用于刷新和生成等异步操作。开始新操作时替换旧反馈，结束时切换到相应级别或清空。异步响应只能更新其所属操作和区域，避免切换会话或提供商后显示过期结果。
+- **状态与级别**。在现有 `src/Application/Web/src/feedback.js` 统一管理反馈文案、视觉级别和无障碍属性。`loading` 表示进行中，用于刷新和生成等异步操作。开始新操作时替换旧反馈，结束时切换到相应级别或清空。异步响应只能更新其所属操作和区域，避免切换会话或提供商后显示过期结果。
 - **展示位置**。字段校验显示在字段旁，并用 `aria-describedby` 关联文案。表单提交、模型刷新和对话生成分别在各自区域展示。只有影响整个页面的故障才使用页面顶部横幅。每个区域保留一个当前操作反馈位置，减少重复播报。
 - **播报与焦点**。信息、成功和警告使用预先挂载的 `role="status"` 区域。需要立即处理的错误用 `role="alert"` 播报一次。对正在更新的内容区域设置 `aria-busy`，结束后清除。常规反馈保持当前焦点，提交校验失败时将焦点定位到首个无效字段。颜色搭配清晰文案，必要时辅以图标。
 - **确认与恢复**。删除会话、移除提供商、放弃未保存修改属于操作前确认，沿用现有确认流程，明确对象和后果。操作失败时提供适用的下一步，例如重试或检查连接配置。界面文案使用可读的错误信息，避免直接展示堆栈、密钥或上游响应原文。

@@ -13,7 +13,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
         .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
 
     private volatile AgentModelCatalog catalog = new(providers, models);
-    private readonly Dictionary<string, HarnessPreset> presetRegistry = (presets ?? HarnessPreset.BuiltIn)
+    private readonly Dictionary<string, HarnessPreset> presetRegistry = (presets ?? Array.Empty<HarnessPreset>())
         .Select(FreezePreset).ToDictionary(preset => preset.Id, StringComparer.Ordinal);
 
     private static HarnessPreset FreezePreset(HarnessPreset preset)
