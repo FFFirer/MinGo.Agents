@@ -3,6 +3,7 @@ using MinGo.Agents.Harness;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.AspNetCore.DataProtection;
 using MinGo.Agents.Core;
+using MinGo.Agents.Providers;
 
 var builder = WebApplication.CreateBuilder(args);
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
@@ -20,6 +21,8 @@ if (OperatingSystem.IsWindows())
     dataProtection.ProtectKeysWithDpapi();
 }
 builder.Services.AddSingleton<ProviderCredentials>();
+builder.Services.AddSingleton(ProviderDirectory.Suppliers);
+builder.Services.AddSingleton(ProtocolModelProvider.DefaultProtocols);
 builder.Services.AddSingleton<ProviderSettings>();
 builder.Services.AddSingleton<ToolSettings>();
 builder.Services.AddSingleton(sp =>

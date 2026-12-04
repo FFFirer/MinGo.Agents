@@ -12,14 +12,15 @@ if (!Uri.TryCreate(Environment.GetEnvironmentVariable("MINGO_MODEL_ENDPOINT"), U
 
 using var http = new HttpClient();
 var enableTools = Environment.GetEnvironmentVariable("MINGO_ENABLE_TOOLS") == "1";
-var provider = new OpenAiCompatibleProvider("compatible", http, endpoint,
+var provider = new OpenAiCompatibleProvider(model, http, endpoint,
     Environment.GetEnvironmentVariable("MINGO_MODEL_API_KEY")) { EnableTools = enableTools };
 var store = new FileSessionStore(Path.Combine(AppContext.BaseDirectory, "sessions"));
 var hostTool = new AgentTool(
     new("host_name", "Get the display name of the embedding application.",
         JsonSerializer.SerializeToElement(new { type = "object", properties = new Dictionary<string, object>() })),
     (_, _) => ValueTask.FromResult("MinGo Embedded"));
-var agent = new AgentRuntime(store, [provider], [new AgentModel(model, provider.Id, model)],
+var agent = new AgentRuntime(store, [new ModelProviderRegistration("compatible", provider)],
+    [new AgentModel(model, "compatible", model)],
     tools: [AgentTool.UtcTime, hostTool]);
 var session = await agent.CreateAsync(model, "Embedded sample");
 

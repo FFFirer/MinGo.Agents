@@ -110,6 +110,7 @@ internal static class AgentApi
 
         settings.MapGet("/providers", (ProviderSettings store) =>
             store.Current.Select(p => ProviderView(p, store)));
+        settings.MapGet("/provider-types", (SupplierRegistry suppliers) => suppliers.ListTypes());
         settings.MapGet("/providers/{id}", (string id, ProviderSettings store) =>
             store.Current.FirstOrDefault(p => p.Id == id) is { } provider
                 ? Results.Ok(ProviderView(provider, store)) : Results.NotFound(new { message = "提供商不存在。" }));
@@ -123,17 +124,23 @@ internal static class AgentApi
             ProbeProviderAsync(edit, store, false, ct));
         settings.MapPost("/providers/discover", (ProviderEdit edit, ProviderSettings store, CancellationToken ct) =>
             ProbeProviderAsync(edit, store, true, ct));
-        settings.MapGet("/providers/{id}/models", async (string id, ProviderSettings store, CancellationToken ct) =>
+        settings.MapGet("/providers/{id}/models", async (string id, ProviderSettings store, AgentRuntime agent, CancellationToken ct) =>
         {
             var provider = store.Current.FirstOrDefault(p => p.Id == id);
             if (provider is null) return Results.NotFound();
-            try { return Results.Ok(await store.DiscoverAsync(provider, ct)); }
+            try { return Results.Ok(await store.DiscoverAsync(provider, agent, ct)); }
+            catch (ProviderAuthenticationException) { return Results.BadRequest(new { message = "请检查提供商地址与 API 密钥配置。" }); }
             catch (HttpRequestException ex)
             {
                 return Results.Problem(statusCode: 502, detail: ex.StatusCode is { } status
                     ? $"提供商拒绝列出模型（HTTP {(int)status}）。" : "无法连接提供商的模型清单接口。");
             }
             catch (JsonException) { return Results.Problem(statusCode: 502, detail: "提供商返回了无法识别的模型清单。"); }
+            catch (IOException) { return Results.Problem(statusCode: 500, detail: "无法保存模型目录。"); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return Results.Problem(statusCode: 504, detail: "刷新模型超时。");
+            }
         });
         settings.MapPut("/providers", async (ProviderSetting[] providers, ProviderSettings store, AgentRuntime agent, CancellationToken ct) =>
         {
@@ -213,8 +220,10 @@ internal static class AgentApi
 
     private static object ProviderView(ProviderSetting provider, ProviderSettings store) => new
     {
-        provider.Id, provider.Kind, provider.Endpoint, provider.Models, provider.EnableTools,
-        Address = ProviderDirectory.Address(provider), HasCredential = store.HasCredential(provider)
+        provider.Id, provider.Name, provider.Kind, provider.Endpoint, Models = store.ViewModels(provider), provider.EnableTools,
+        provider.UseBaseAddress, provider.DiscoverModels, provider.ModelsEndpoint, provider.ChatEndpoint,
+        provider.ResponsesEndpoint, provider.Authentication, Refresh = store.RefreshStatus(provider),
+        Address = store.Address(provider), HasCredential = store.HasCredential(provider)
     };
 
     private static async Task<IResult> SaveProviderAsync(ProviderEdit edit, bool create, ProviderSettings store,
@@ -238,9 +247,14 @@ internal static class AgentApi
         try
         {
             var models = await store.ProbeAsync(provider, edit.ApiKey, edit.ClearCredential, deadline.Token);
-            return includeModels ? Results.Ok(models) : Results.Ok(new { modelCount = models.Length });
+            if (includeModels) return Results.Ok(models);
+            if (edit.TestModel is { } model)
+                await store.ProbeInferenceAsync(provider, model, edit.ApiKey, edit.ClearCredential, deadline.Token);
+            return Results.Ok(new { modelCount = provider.DiscoverModels ? (int?)models.Length : null,
+                inferenceTested = edit.TestModel is not null });
         }
         catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
+        catch (ProviderAuthenticationException) { return Results.BadRequest(new { message = "请检查提供商地址与 API 密钥配置。" }); }
         catch (HttpRequestException ex)
         {
             return Results.Problem(statusCode: 502, detail: ex.StatusCode is { } status
@@ -334,7 +348,7 @@ internal static class AgentApi
 
     private static IResult Busy() => Results.Conflict(new { message = "此会话正在处理另一项操作。" });
 
-    internal sealed record ProviderEdit(ProviderSetting? Provider, string? ApiKey, bool ClearCredential);
+    internal sealed record ProviderEdit(ProviderSetting? Provider, string? ApiKey, bool ClearCredential, ModelSetting? TestModel);
     internal sealed record Credential(string? ApiKey);
     internal sealed record CreateSession(string? ModelId, string? Title, string? PresetId, Guid? WorkspaceId);
     internal sealed record AddWorkspace(string? Path, bool Enable);

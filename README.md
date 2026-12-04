@@ -72,13 +72,17 @@ PWA 使用 HTTPS 或 localhost。Service Worker 缓存应用外壳和版本化�
 
 在 **设置** 左侧添加或切换提供商，右侧管理该实例的认证、最大输出令牌数、工具调用开关和可用模型。同一类型可添加多个实例，每个实例使用不同的提供商 ID。支持 OpenAI、DeepSeek、OpenCode Zen、OpenCode Go 和自定义 OpenAI 兼容服务。
 
-打开提供商详情会显示已保存的模型并自动刷新清单。新发现的模型默认未启用，通过接口发现的模型可勾选启用或禁用，手动添加的模型还可移除。保存后，已启用模型会出现在新会话列表。上游声明协议时，按声明顺序保存协议及能力。上游未声明时，由提供商适配器根据约定补齐。OpenAI 的标准模型清单属于后一种情况。OpenCode Go 使用独立的订阅端点，Zen 使用 Console 按量计费端点。OpenCode 免费对话模型仅供官方客户端使用。[OpenAI 模型清单](https://developers.openai.com/api/reference/resources/models/methods/list) · [DeepSeek 模型清单](https://api-docs.deepseek.com/api/list-models/) · [OpenCode 模型清单](https://opencode.ai/docs/console/api/models/)
+打开已保存的提供商详情会自动刷新模型，也可以手动刷新。同一实例的并发刷新共享一次请求。最近成功的清单保存在 `data/providers.json.models`，其中包含上游声明或适配器推断的协议，以及上游提供的流式、工具、输入模态和令牌限制信息。部分清单或请求失败时继续使用上次成功的快照。成功刷新后，上游已移除的模型会退出新会话选择，手动模型和用户的启用设置会保留。新发现的模型默认未启用。OpenCode Go 使用独立的订阅端点，Zen 使用 Console 按量计费端点。OpenCode 免费对话模型仅供官方客户端使用。[OpenAI 模型清单](https://developers.openai.com/api/reference/resources/models/methods/list) · [DeepSeek 模型清单](https://api-docs.deepseek.com/api/list-models/) · [OpenCode 模型清单](https://opencode.ai/docs/console/api/models/)
 
 新模型默认使用协议列表中的第一项。已有的默认协议在同步后仍受支持时会保留，也可在设置中调整。当前会话以文本流为输入输出路径。默认协议不能流式处理文本时，运行时会在已声明的协议中选择可用协议。启用工具时，运行时会避开明确不支持工具的协议。如果所有可用协议均不支持工具，当前轮只生成文本。
 
-点击 **保存提供商和模型** 后，在对应提供商中输入 API 密钥并点击 **保存密钥**。也可以替换或移除密钥。服务使用 ASP.NET Core Data Protection 对凭据加密，密文位于 `data/credentials`，目录配置位于 `data/providers.json`。Windows 使用当前服务账号的 DPAPI 保护 `data/credential-keyring` 中的密钥环。同一服务账号需要保留密钥环才能在重启后继续解密。兼容提供商需要填写完整的 Chat Completions 地址，带密钥的远程地址需要 HTTPS。
+在提供商设置中可以保存、替换或移除 API 密钥。服务使用 ASP.NET Core Data Protection 对凭据加密，密文位于 `data/credentials`，用户配置位于 `data/providers.json`。Windows 使用当前服务账号的 DPAPI 保护 `data/credential-keyring` 中的密钥环。同一服务账号需要保留密钥环才能在重启后继续解密。
 
-保存后的目录立即更新新会话的模型选择。历史会话继续绑定原模型，移除该模型后仍可查看会话。首次启动时会导入宿主的 `Agent:Providers` 模型配置。此前通过环境变量配置的 API 密钥需要在设置中重新录入。
+自定义提供商选择 **OpenAI 兼容**。启用基础地址后，从该地址推导 `/chat/completions`、`/responses` 和 `/models`，也可为每个接口指定同源地址。已有的完整 Chat Completions 地址可继续使用。兼容实例可使用匿名、Bearer 或 `x-api-key`，带密钥的远程地址需要 HTTPS。仅提供推理接口的实例可以关闭模型发现，再手动录入模型 ID 和协议。「测试连接」可以检查模型清单，也可以选择一个已启用的模型发送短推理请求。模型表格可展开查看各协议的能力和来源，会话标题区显示已绑定的协议。
+
+提供商注册表集中声明内置类型、默认端点、可用协议和请求参数。服务端用同一注册表创建推理客户端，并通过 `GET /api/settings/provider-types` 向网页发布这些定义。运行时根据首选协议和本轮工具需求选择支持文本流式输出的路由。
+
+保存后的目录立即更新新会话的模型选择。历史会话继续绑定原模型，移除该模型后仍可查看会话。首次启动时会导入宿主的 `Agent:Providers` 配置，默认提供 OpenAI 和 DeepSeek 两个实例。配置密钥后可刷新模型列表并启用所需模型。宿主可用 `Kind` 指定提供商类型，省略时按 `compatible` 处理。已有的 `data/providers.json` 优先于宿主配置。此前通过环境变量配置的 API 密钥需要在设置中重新录入。
 
 ## 嵌入运行
 

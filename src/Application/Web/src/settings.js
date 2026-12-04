@@ -11,13 +11,11 @@ const protocolNames = {
   chat: "Chat Completions", responses: "OpenAI Responses",
   messages: "Anthropic Messages", "generate-content": "Google GenerateContent"
 };
-const providerTypes = {
-  zen: { name: "OpenCode Zen", address: "https://opencode.ai/inference", protocols: ["chat", "responses", "messages", "generate-content"] },
-  "opencode-go": { name: "OpenCode Go", address: "https://opencode.ai/inference/go", protocols: ["chat", "responses", "messages", "generate-content"] },
-  openai: { name: "OpenAI", address: "https://api.openai.com/v1", protocols: ["responses", "chat"] },
-  deepseek: { name: "DeepSeek", address: "https://api.deepseek.com", protocols: ["chat", "responses", "messages"] },
-  compatible: { name: "OpenAI 兼容", protocols: ["chat"] }
+const authenticationNames = {
+  auto: "自动（有密钥时使用 Bearer）", none: "匿名", bearer: "Bearer API 密钥", "api-key": "x-api-key 请求头"
 };
+const protocolName = id => protocolNames[id] ?? id;
+let providerTypes;
 
 const form = el("settings-form");
 const status = el("settings-status");
@@ -73,7 +71,7 @@ async function perform(loading, errorLabel, action) {
   }
   setFeedback(status, loading, "loading");
   try { await action(); }
-  catch { setFeedback(status, errorLabel + "。请检查配置或稍后重试。", "error"); }
+  catch (error) { setFeedback(status, error.message || errorLabel, "error"); }
   finally {
     pending = false;
     if (status.dataset.state === "loading") setFeedback(status, "");
@@ -92,11 +90,41 @@ function renderProvider(provider) {
   id.maxLength = 64;
   id.pattern = "[A-Za-z0-9_\\-]+";
   id.readOnly = !provider.draft;
+  const displayName = node("input");
+  displayName.value = provider.name ?? "";
+  displayName.maxLength = 120;
   const kind = select(Object.entries(providerTypes).map(([value, type]) => [value, type.name]), provider.kind);
   kind.disabled = !provider.draft;
   const address = node("input");
   address.type = "url";
+  const baseAddress = node("input");
+  baseAddress.type = "checkbox";
+  baseAddress.checked = provider.useBaseAddress ?? Boolean(provider.draft);
+  const baseLabel = field("使用基础地址（支持 Chat Completions 和 Responses）", baseAddress, true);
+  const discover = node("input");
+  discover.type = "checkbox";
+  discover.checked = provider.discoverModels !== false;
+  const discoverLabel = field("启用模型清单接口", discover, true);
+  const modelsEndpoint = node("input");
+  modelsEndpoint.type = "url";
+  modelsEndpoint.value = provider.modelsEndpoint ?? "";
+  const modelsEndpointLabel = field("模型清单地址（可选）", modelsEndpoint, true);
+  const chatEndpoint = node("input");
+  chatEndpoint.type = "url";
+  chatEndpoint.value = provider.chatEndpoint ?? "";
+  const chatEndpointLabel = field("Chat Completions 地址（可选）", chatEndpoint, true);
+  const responsesEndpoint = node("input");
+  responsesEndpoint.type = "url";
+  responsesEndpoint.value = provider.responsesEndpoint ?? "";
+  const responsesEndpointLabel = field("Responses 地址（可选）", responsesEndpoint, true);
+  const apiPaths = node("small");
+  const enableTools = node("input");
+  enableTools.type = "checkbox";
+  enableTools.checked = provider.enableTools !== false;
   const key = node("input");
+  const authentication = select([]);
+  const authenticationLabel = field("认证方式", authentication, true);
+  const keyLabel = field("API 密钥", key, true);
   key.type = "password";
   key.maxLength = 4096;
   key.autocomplete = "off";
@@ -105,8 +133,14 @@ function renderProvider(provider) {
   const clearLabel = field("移除已保存密钥", clear);
   const fields = node("div");
   fields.className = "provider-fields";
-  fields.append(field("提供商 ID", id), field("类型", kind),
-    field("API 地址", address, true), field("API 密钥", key, true), clearLabel);
+  fields.append(field("提供商 ID", id), field("类型", kind), field("显示名称", displayName),
+    field("API 地址", address, true), baseLabel, discoverLabel, modelsEndpointLabel, chatEndpointLabel, responsesEndpointLabel, apiPaths,
+    authenticationLabel, keyLabel, clearLabel, field("启用工具调用", enableTools));
+
+  function allowedProtocols() {
+    const type = providerTypes[kind.value];
+    return (!baseAddress.checked && type.directEndpointProtocols) || type.protocols;
+  }
 
   const rows = node("tbody");
   const table = node("table");
@@ -166,6 +200,7 @@ function renderProvider(provider) {
     empty.hidden = visible > 0;
     empty.textContent = count ? "没有符合筛选条件的模型。" : "暂无模型。";
     tableContainer.hidden = !visible;
+    if (testInference.checked) updateInferenceModels();
   }
 
   modelSearch.oninput = updateModelCount;
@@ -175,31 +210,57 @@ function renderProvider(provider) {
   };
 
   function updateConnection() {
-    const compatible = kind.value === "compatible";
+    const compatible = providerTypes[kind.value].editableEndpoints;
     address.readOnly = !compatible;
     address.required = compatible;
-    const sameScope = kind.value === provider.kind && (!compatible || address.value.trim() === provider.endpoint);
-    const hasKey = sameScope && provider.hasCredential;
+    baseLabel.hidden = discoverLabel.hidden = !compatible;
+    modelsEndpointLabel.hidden = modelsEndpoint.disabled = !compatible || !discover.checked;
+    chatEndpointLabel.hidden = responsesEndpointLabel.hidden =
+      chatEndpoint.disabled = responsesEndpoint.disabled = !compatible || !baseAddress.checked;
+    apiPaths.hidden = !compatible || !baseAddress.checked || !address.value.trim();
+    const base = address.value.trim().replace(/\/+$/, "");
+    apiPaths.textContent = [chatEndpoint.value.trim() || base + "/chat/completions",
+      responsesEndpoint.value.trim() || base + "/responses",
+      ...(discover.checked ? [modelsEndpoint.value.trim() || base + "/models"] : [])].join(" · ");
+    refreshModels.disabled = compatible && !discover.checked;
+    authenticationLabel.hidden = !compatible;
+    const anonymous = compatible && authentication.value === "none";
+    keyLabel.hidden = anonymous;
+    const sameScope = kind.value === provider.kind && (!compatible ||
+      (address.value.trim() === provider.endpoint && authentication.value === (provider.authentication ?? "auto")));
+    const hasKey = !anonymous && sameScope && provider.hasCredential;
     clearLabel.hidden = !hasKey;
     if (!hasKey) clear.checked = false;
-    key.disabled = clear.checked;
+    key.disabled = anonymous || clear.checked;
     key.placeholder = hasKey
       ? "已保存密钥，留空则继续使用"
-      : compatible ? "可选，按服务端要求填写" : "输入此提供商的 API 密钥";
+      : compatible && authentication.value === "auto" ? "可选" : "输入此提供商的 API 密钥";
   }
 
   function updateType() {
     const type = providerTypes[kind.value];
+    const modes = type.authenticationModes ?? ["bearer"];
+    const preferredMode = kind.value === provider.kind ? provider.authentication ?? modes[0] : modes[0];
+    authentication.replaceChildren(...modes.map(mode => new Option(authenticationNames[mode] ?? mode, mode)));
+    authentication.value = preferredMode;
     address.value = type.address ?? provider.endpoint ?? "";
     address.placeholder = "https://example.com/v1/chat/completions";
     updateConnection();
     for (const row of rows.children) row.syncProtocol();
   }
   kind.onchange = updateType;
+  authentication.onchange = updateConnection;
   address.oninput = updateConnection;
+  baseAddress.onchange = () => {
+    updateConnection();
+    for (const row of rows.children) row.syncProtocol();
+  };
+  discover.onchange = updateConnection;
+  modelsEndpoint.oninput = updateConnection;
+  chatEndpoint.oninput = responsesEndpoint.oninput = updateConnection;
   clear.onchange = updateConnection;
 
-  function addModel(model = { id: "", protocol: providerTypes[kind.value].protocols[0], discovered: false }) {
+  function addModel(model = { id: "", protocol: allowedProtocols()[0], discovered: false }) {
     const row = node("tr");
     const discovered = model.discovered ?? (model.protocolSource === "provider" || Boolean(model.name));
     row.canRemoveModel = !discovered;
@@ -216,14 +277,19 @@ function renderProvider(provider) {
     const protocol = select([]);
     protocol.setAttribute("aria-label", model.id ? model.id + " 的默认协议" : "默认协议");
     row.syncProtocol = () => {
-      const allowed = providerTypes[kind.value].protocols;
-      const supplied = model.protocols?.filter(route => allowed.includes(route.id)) ?? [];
+      const allowed = allowedProtocols();
+      const supplied = kind.value === "compatible" && model.protocolSource !== "provider"
+        ? [] : model.protocols?.filter(route => allowed.includes(route.id)) ?? [];
       const choices = supplied.length ? supplied.map(route => route.id) : allowed;
       const preferred = protocol.value || model.protocol;
-      protocol.replaceChildren(...choices.map(value => new Option(protocolNames[value], value)));
+      protocol.replaceChildren(...choices.map(value => new Option(protocolName(value), value)));
       protocol.value = choices.includes(preferred) ? preferred : choices[0];
     };
-    row.readModel = () => ({ ...model, id: name.value.trim(), protocol: protocol.value, enabled: enabled.checked });
+    row.readModel = () => {
+      const routes = model.protocols?.filter(route => allowedProtocols().includes(route.id));
+      return { ...model, id: name.value.trim(), protocol: protocol.value, enabled: enabled.checked,
+        protocols: routes?.some(route => route.id === protocol.value) ? routes : undefined };
+    };
     const modelCell = row.insertCell(0);
     modelCell.append(enabled);
     const nameCell = row.insertCell();
@@ -232,6 +298,27 @@ function renderProvider(provider) {
       if (model.name && model.name !== model.id) nameCell.append(node("small", model.id));
     } else {
       nameCell.append(name);
+    }
+    if (model.unavailable) nameCell.append(node("small", "上游已移除"));
+    if (model.protocols?.length) {
+      const details = node("details");
+      details.className = "model-capabilities";
+      details.append(node("summary", "协议能力"));
+      const capabilities = node("ul");
+      for (const route of model.protocols) {
+        const tokens = value => value.toLocaleString();
+        const values = [
+          route.streaming === false ? "不可流式输出" : "可流式输出",
+          route.tools === true ? "支持工具" : route.tools === false ? "禁用工具" : "工具能力未知",
+          ...(route.inputModalities?.length ? ["输入 " + route.inputModalities.join("、")] : []),
+          ...(route.contextWindow ? ["上下文 " + tokens(route.contextWindow)] : []),
+          ...(route.maxOutputTokens ? ["最大输出 " + tokens(route.maxOutputTokens)] : [])
+        ];
+        capabilities.append(node("li", [protocolName(route.id), ...values].join(" · ")));
+      }
+      details.append(capabilities);
+      if (model.protocolSource) details.append(node("small", model.protocolSource === "provider" ? "上游声明" : "适配器推断"));
+      nameCell.append(details);
     }
     row.insertCell().append(protocol);
     const action = row.insertCell();
@@ -250,21 +337,29 @@ function renderProvider(provider) {
   }
 
   function payload(includeModels) {
+    const editable = providerTypes[kind.value].editableEndpoints;
     return {
       provider: {
         id: id.value.trim(),
         kind: kind.value,
-        endpoint: kind.value === "compatible" ? address.value.trim() : null,
-        enableTools: provider.enableTools !== false,
+        endpoint: editable ? address.value.trim() : null,
+        useBaseAddress: Boolean(editable && baseAddress.checked),
+        authentication: editable && authentication.value !== "auto" ? authentication.value : null,
+        discoverModels: !editable || discover.checked,
+        modelsEndpoint: editable && discover.checked ? modelsEndpoint.value.trim() || null : null,
+        chatEndpoint: editable && baseAddress.checked ? chatEndpoint.value.trim() || null : null,
+        responsesEndpoint: editable && baseAddress.checked ? responsesEndpoint.value.trim() || null : null,
+        name: displayName.value.trim() || null,
+        enableTools: enableTools.checked,
         models: includeModels ? Array.from(rows.children, row => row.readModel()) : []
       },
-      apiKey: !clear.checked && key.value.trim() ? key.value.trim() : null,
+      apiKey: !key.disabled && key.value.trim() ? key.value.trim() : null,
       clearCredential: clear.checked
     };
   }
 
   function validConnection() {
-    return id.reportValidity() && address.reportValidity() && key.reportValidity();
+    return [id, address, modelsEndpoint, chatEndpoint, responsesEndpoint, key].every(input => input.reportValidity());
   }
 
   const modelStatus = node("p");
@@ -298,16 +393,20 @@ function renderProvider(provider) {
   }
 
   function connectionReady(draft) {
-    if (!id.value.trim() || !id.validity.valid || !address.validity.valid || !key.validity.valid) return false;
-    if (draft.provider.kind === "compatible") return true;
+    if (!id.value.trim() || !id.validity.valid || !address.validity.valid ||
+        !modelsEndpoint.validity.valid || !key.validity.valid) return false;
+    if (draft.provider.kind === "compatible" && draft.provider.authentication !== "bearer" &&
+        draft.provider.authentication !== "api-key") return true;
     return Boolean(draft.apiKey || (!draft.clearCredential && provider.hasCredential &&
-      draft.provider.kind === provider.kind));
+      draft.provider.kind === provider.kind && draft.provider.endpoint === provider.endpoint &&
+      draft.provider.authentication === (provider.authentication ?? null)));
   }
 
   async function loadModels(manual = false) {
     clearRefreshTimer();
     if (pending) return;
     const draft = payload(false);
+    if (!draft.provider.discoverModels) return;
     if (!manual && !connectionReady(draft)) return;
     const signature = JSON.stringify(draft);
     if (!manual && signature === lastAttempt) return;
@@ -318,20 +417,36 @@ function renderProvider(provider) {
     setRefreshing(true);
     tableContainer.setAttribute("aria-busy", "true");
     try {
-      const remote = await json("/settings/providers/discover", "POST", draft, controller.signal);
+      const savedConnection = !provider.draft && !draft.apiKey && !draft.clearCredential &&
+        draft.provider.endpoint === provider.endpoint &&
+        draft.provider.authentication === (provider.authentication ?? null) &&
+        draft.provider.modelsEndpoint === (provider.modelsEndpoint ?? null) &&
+        draft.provider.useBaseAddress === Boolean(provider.useBaseAddress) &&
+        draft.provider.discoverModels === (provider.discoverModels !== false);
+      const remote = savedConnection
+        ? await json("/settings/providers/" + encodeURIComponent(provider.id) + "/models", "GET", undefined, controller.signal)
+        : await json("/settings/providers/discover", "POST", draft, controller.signal);
       if (controller.signal.aborted) return;
       const configured = new Map(Array.from(rows.children, row => [row.readModel().id, row]));
+      const remoteIds = new Set(remote.map(model => model.id));
+      for (const [id, row] of configured) {
+        const model = row.readModel();
+        if (model.discovered === true && !remoteIds.has(id) && !model.unavailable) {
+          row.replaceWith(addModel({ ...model, unavailable: true }));
+        }
+      }
       for (const model of remote) {
         const row = configured.get(model.id);
         if (!row) {
           addModel({ ...model, enabled: false, discovered: true });
-          setDirty(true);
           continue;
         }
         const previous = row.readModel();
+        if (previous.discovered === false) continue;
         const next = { ...model, protocol: previous.protocol, enabled: previous.enabled,
           discovered: previous.discovered ?? true };
-        if (next.protocols?.length && !next.protocols.some(protocol => protocol.id === next.protocol))
+        if (!(kind.value === "compatible" && next.protocolSource !== "provider") &&
+            next.protocols?.length && !next.protocols.some(protocol => protocol.id === next.protocol))
           next.protocol = next.protocols[0].id;
         if (JSON.stringify(previous) === JSON.stringify(next)) continue;
         const focused = row.contains(document.activeElement) ? document.activeElement : null;
@@ -340,13 +455,13 @@ function renderProvider(provider) {
         const updated = addModel(next);
         row.replaceWith(updated);
         if (selector) updated.querySelector(selector)?.focus();
-        setDirty(true);
       }
       updateModelCount();
-    } catch {
+      setFeedback(modelStatus, `已刷新 · ${remote.length} 个上游模型`, "success");
+    } catch (error) {
       if (!controller.signal.aborted) {
         if (pending) setFeedback(modelStatus, "");
-        else setFeedback(modelStatus, "刷新模型失败。请检查连接配置后重试刷新。", "error");
+        else setFeedback(modelStatus, error.message || "刷新模型失败。", "error");
         return false;
       }
     } finally {
@@ -367,12 +482,41 @@ function renderProvider(provider) {
     return refresh;
   }
 
+  const testInference = node("input");
+  testInference.type = "checkbox";
+  const inferenceModel = select([]);
+  const inferenceModelField = field("推理测试模型", inferenceModel);
+  inferenceModelField.hidden = true;
+  function testableModels() {
+    return Array.from(rows.children, row => row.readModel()).filter(model => model.enabled && model.id && !model.unavailable);
+  }
+  function updateInferenceModels() {
+    const previous = inferenceModel.value;
+    const models = testableModels();
+    inferenceModel.replaceChildren(...models.map(model =>
+      new Option(`${model.name || model.id} · ${protocolName(model.protocol)}`, model.id)));
+    if (models.some(model => model.id === previous)) inferenceModel.value = previous;
+  }
+  testInference.onchange = () => {
+    inferenceModelField.hidden = !testInference.checked;
+    if (testInference.checked) updateInferenceModels();
+  };
   const test = button("测试连接", () => {
     if (!validConnection()) return;
+    const draft = payload(false);
+    updateInferenceModels();
+    const model = testableModels().find(item => item.id === inferenceModel.value);
+    if ((!draft.provider.discoverModels && !testInference.checked) || (testInference.checked && !model)) {
+      setFeedback(status, "测试推理前，请添加并启用一个模型，再勾选推理测试。", "error");
+      return;
+    }
     stopRefresh();
     perform("正在测试连接…", "测试连接失败", async () => {
-      const result = await json("/settings/providers/test", "POST", payload(false));
-      setFeedback(status, `连接成功，模型清单接口返回了 ${result.modelCount} 个可用模型。`, "success");
+      const result = await json("/settings/providers/test", "POST", { ...draft, testModel: testInference.checked ? model : null });
+      const results = [];
+      if (result.modelCount !== null) results.push(`模型清单返回 ${result.modelCount} 个模型`);
+      if (result.inferenceTested) results.push(`${model.id} 推理成功`);
+      setFeedback(status, results.join(" · "), "success");
     });
   });
 
@@ -385,7 +529,7 @@ function renderProvider(provider) {
   refreshModels.append("刷新模型");
 
   function setRefreshing(value) {
-    refreshModels.disabled = value;
+    refreshModels.disabled = value || (kind.value === "compatible" && !discover.checked);
     if (value) refreshModels.setAttribute("aria-busy", "true");
     else refreshModels.removeAttribute("aria-busy");
   }
@@ -413,7 +557,7 @@ function renderProvider(provider) {
   indicator.className = "provider-dirty";
   const operations = node("div");
   operations.className = "provider-options";
-  operations.append(test);
+  operations.append(test, field("同时发送一次推理请求", testInference), inferenceModelField);
   const modelHeading = node("h3", "模型");
   modelHeading.className = "model-heading";
   const modelActions = node("div");
@@ -439,9 +583,12 @@ function renderProvider(provider) {
   for (const model of provider.models ?? []) addModel(model);
   updateModelCount();
   updateType();
+  if (provider.refresh?.lastSuccess)
+    setFeedback(modelStatus, "上次成功刷新 " + new Date(provider.refresh.lastSuccess).toLocaleString());
 
   form.oninput = event => {
     if (filters.contains(event.target)) return;
+    if (operations.contains(event.target)) return;
     setDirty(true);
     if (rows.contains(event.target)) updateModelCount();
     if (fields.contains(event.target) || event.target === clear) stopRefresh();
@@ -460,10 +607,7 @@ function renderProvider(provider) {
     const refresh = refreshTimer !== undefined ? (activeRefresh ?? startModelRefresh()) : activeRefresh;
     clearRefreshTimer();
     perform("正在保存提供商…", "保存提供商失败", async () => {
-      if (refresh && await refresh === false) {
-        setFeedback(status, "模型刷新失败，未保存。可重试刷新，或再次保存已有清单。", "error");
-        return;
-      }
+      if (refresh) await refresh;
       await json(provider.draft ? "/settings/providers" : "/settings/providers/" + encodeURIComponent(provider.id),
         provider.draft ? "POST" : "PUT", payload(true));
       setDirty(false);
@@ -484,7 +628,8 @@ async function returnToProviders(event) {
 export async function startSettings(page) {
   if (page.kind === "provider-list") {
     perform("正在加载提供商列表…", "加载提供商列表失败", async () => {
-      const providers = await json("/settings/providers");
+      const [types, providers] = await Promise.all([json("/settings/provider-types"), json("/settings/providers")]);
+      providerTypes = types;
       renderComponent(el("provider-list"), ProviderList, { providers, typeNames: providerTypes });
     });
     return;
@@ -494,6 +639,7 @@ export async function startSettings(page) {
 
   let refreshOnOpen;
   await perform("正在加载提供商配置…", "加载提供商配置失败", async () => {
+    providerTypes = await json("/settings/provider-types");
     const provider = page.kind === "provider-new"
       ? { draft: true, id: "", kind: "zen", models: [] }
       : (await json("/settings/providers")).find(item => item.id === page.id);

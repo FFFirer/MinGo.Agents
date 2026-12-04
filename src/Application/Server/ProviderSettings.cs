@@ -2,41 +2,95 @@ using MinGo.Agents.Providers;
 using MinGo.Agents.Harness;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Collections.Concurrent;
 using MinGo.Agents.Core;
 
 internal sealed class ProviderSettings
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly string path;
+    private readonly string snapshotPath;
     private readonly HttpClient http;
     private readonly ProviderCredentials credentials;
+    private readonly SupplierRegistry suppliers;
+    private readonly IReadOnlyDictionary<string, IModelProtocol> protocols;
     private readonly SemaphoreSlim writeLock = new(1, 1);
     private volatile ProviderSetting[] current;
+    private readonly ConcurrentDictionary<ProviderSetting, Lazy<Task<ModelSetting[]>>> refreshes = new();
+    private readonly ConcurrentDictionary<ProviderSetting, ModelRefresh> refreshStatus = new();
+    private volatile Dictionary<string, ModelSnapshot> snapshots;
 
-    public ProviderSettings(IConfiguration config, IWebHostEnvironment environment, HttpClient http, ProviderCredentials credentials)
+    public sealed record ModelRefresh(DateTimeOffset? LastSuccess, string? Error);
+    private sealed record ModelSnapshot(string Scope, bool UseBaseAddress, string? ModelsEndpoint,
+        DateTimeOffset RefreshedAt, ModelSetting[] Models);
+    private sealed class RequestCredential(string? secret) : ICredentialResolver
+    {
+        public ValueTask<string?> ResolveAsync(CredentialRequest request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(secret);
+        }
+    }
+
+    private ModelSnapshot? Snapshot(ProviderSetting provider) =>
+        provider.DiscoverModels && snapshots.GetValueOrDefault(provider.Id) is { } snapshot &&
+        snapshot.Scope == provider.CredentialScope && snapshot.UseBaseAddress == provider.UseBaseAddress &&
+        snapshot.ModelsEndpoint == provider.ModelsEndpoint ? snapshot : null;
+
+    public ModelRefresh? RefreshStatus(ProviderSetting provider) => refreshStatus.GetValueOrDefault(provider) ??
+        (Snapshot(provider) is { } snapshot ? new(snapshot.RefreshedAt, null) : null);
+
+    public ModelSetting[] ViewModels(ProviderSetting provider)
+    {
+        if (Snapshot(provider) is not { } snapshot) return provider.Models;
+        var configured = provider.Models.ToDictionary(model => model.Id);
+        var discovered = snapshot.Models.Select(remote =>
+        {
+            if (!configured.Remove(remote.Id, out var local)) return remote with { Enabled = false };
+            if (local.Discovered == false) return local;
+            if (provider.Kind == "compatible" && remote.ProtocolSource != "provider" && local.Protocol != remote.Protocol)
+                remote = remote with { Protocol = local.Protocol, Protocols = local.Protocols };
+            var preferred = remote.Protocols!.Any(route => route.Id == local.Protocol) ? local.Protocol : remote.Protocol;
+            return remote with { Protocol = preferred, Enabled = local.Enabled };
+        });
+        return [.. discovered, .. configured.Values.Select(model => model with { Unavailable = model.Discovered == true })];
+    }
+
+    public ProviderSettings(IConfiguration config, IWebHostEnvironment environment, HttpClient http, ProviderCredentials credentials,
+        SupplierRegistry suppliers, IReadOnlyDictionary<string, IModelProtocol> protocols)
     {
         this.http = http;
         this.credentials = credentials;
+        this.suppliers = suppliers;
+        this.protocols = protocols;
         path = Path.GetFullPath(config["Agent:ProviderSettingsPath"] ?? "data/providers.json", environment.ContentRootPath);
+        snapshotPath = path + ".models";
+        try
+        {
+            snapshots = File.Exists(snapshotPath)
+                ? JsonSerializer.Deserialize<Dictionary<string, ModelSnapshot>>(File.ReadAllText(snapshotPath), Json) ?? []
+                : [];
+        }
+        catch (JsonException) { snapshots = []; }
         current = File.Exists(path)
             ? JsonSerializer.Deserialize<ProviderSetting[]>(File.ReadAllText(path), Json) ?? []
             : config.GetSection("Agent:Providers").GetChildren().Select(p => new ProviderSetting(
-                p.Key, "compatible", p["Endpoint"],
-                p.GetSection("Models").GetChildren().Select(m => new ModelSetting(m.Value!, "chat")).ToArray())).ToArray();
+                p.Key, p["Kind"] ?? "compatible", p["Endpoint"],
+                p.GetSection("Models").GetChildren().Select(m => new ModelSetting(m.Value!, null)).ToArray())).ToArray();
         current = ResolveProtocols(current);
     }
 
-    private static ProviderSetting[] ResolveProtocols(ProviderSetting[] settings) => settings.Select(provider =>
+    private ProviderSetting[] ResolveProtocols(ProviderSetting[] settings) => settings.Select(provider =>
         provider?.Models is { } models
             ? provider with { Models = models.Select(model => string.IsNullOrWhiteSpace(model?.Id)
-                ? model! : ProviderDirectory.ResolveProtocols(provider.Kind, model)).ToArray() }
+                ? model! : ProviderDirectory.ResolveProtocols(suppliers.Find(provider.Kind), model with { Unavailable = false })).ToArray() }
             : provider!).ToArray();
 
     public ProviderSetting[] Current => current;
 
-    public (IModelProvider[] Providers, AgentModel[] Models) Build(ProviderSetting[] settings)
+    public (ModelProviderRegistration[] Providers, AgentModel[] Models) Build(ProviderSetting[] settings)
     {
-        var providers = new List<IModelProvider>();
+        var providers = new List<ModelProviderRegistration>();
         var models = new List<AgentModel>();
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var setting in settings)
@@ -44,19 +98,33 @@ internal sealed class ProviderSettings
             if (setting?.Id is not { Length: > 0 and <= 64 } id ||
                 !Regex.IsMatch(id, @"\A[a-zA-Z0-9_-]+\z") || !ids.Add(id))
                 throw new ArgumentException("提供商 ID 必须唯一，并且只能包含字母、数字、下划线和连字符。");
+            if (setting.Name is { } name && (name.Length > 120 || name.Any(char.IsControl)))
+                throw new ArgumentException("提供商名称最多 120 字，且不能包含控制字符。");
 
             if (setting.Models is null || setting.Models.Any(m => string.IsNullOrWhiteSpace(m?.Id) ||
                 m.Id != m.Id.Trim() || m.Id.Any(char.IsControl)) ||
                 setting.Models.Select(m => m.Id).Distinct(StringComparer.Ordinal).Count() != setting.Models.Length)
                 throw new ArgumentException("模型 ID 必须非空且同一提供商内唯一。");
 
-            var supported = ProviderDirectory.Protocols(setting.Kind);
+            var supplier = suppliers.Find(setting.Kind);
+            var supported = supplier?.Protocols(setting).Where(protocols.ContainsKey).ToArray() ?? [];
             if (supported.Length == 0)
                 throw new ArgumentException("提供商类型无效。");
+            if (setting.Authentication is { } authentication &&
+                (setting.Kind != "compatible" || authentication is not ("auto" or "none" or "bearer" or "api-key")))
+                throw new ArgumentException("提供商认证方式无效。");
             if (setting.Kind == "compatible" &&
                 (!Uri.TryCreate(setting.Endpoint, UriKind.Absolute, out var endpoint) ||
-                endpoint.Scheme is not ("https" or "http") || endpoint.UserInfo.Length != 0))
-                throw new ArgumentException("兼容提供商需要有效的 Chat Completions HTTP(S) 地址。");
+                endpoint.Scheme is not ("https" or "http") || endpoint.UserInfo.Length != 0 ||
+                (setting.UseBaseAddress && (endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0))))
+                throw new ArgumentException("兼容提供商需要有效的 HTTP(S) 地址。基础地址不能包含查询或片段。");
+            if (new[] { setting.ModelsEndpoint, setting.ChatEndpoint, setting.ResponsesEndpoint }.OfType<string>().Any(address =>
+                setting.Kind != "compatible" || !Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+                uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
+                uri.GetLeftPart(UriPartial.Authority) != new Uri(setting.Endpoint!).GetLeftPart(UriPartial.Authority)))
+                throw new ArgumentException("自定义接口地址必须与 API 地址使用相同的协议、主机和端口。");
+            if (!setting.UseBaseAddress && (setting.ChatEndpoint is not null || setting.ResponsesEndpoint is not null))
+                throw new ArgumentException("单独配置推理接口前，请启用基础地址。");
 
             if (setting.Models.Any(m => !supported.Contains(m.Protocol) ||
                 (m.Protocols is { Length: > 0 } routes &&
@@ -66,21 +134,66 @@ internal sealed class ProviderSettings
                 ((setting.Kind is "zen" or "opencode-go") && !Regex.IsMatch(m.Id, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"))))
                 throw new ArgumentException("模型默认协议或协议能力配置无效。");
 
-            providers.Add(new ProtocolModelProvider(id, http, setting.Models.ToDictionary(m => m.Id,
-                m => new ModelRoute(m.Protocol!, m.Protocols is { Length: > 0 } ? m.Protocols : null)),
-                () => credentials.Get(id, setting.CredentialScope) ??
-                    (setting.Kind == "compatible" ? null : throw new InvalidOperationException("Provider API key is not configured.")),
-                (protocol, model) => ProviderDirectory.Inference(setting, protocol, model),
-                setting.Kind is "zen" or "opencode-go", setting.EnableTools, null,
-                setting.Kind == "openai" ? "max_completion_tokens" : "max_tokens"));
+            var effective = ViewModels(setting);
+            providers.Add(new(id, ProviderDirectory.CreateAuthenticated(supplier!, setting with { Models = effective }, http, credentials, protocols: protocols)));
 
-            models.AddRange(setting.Models.Where(m => m.Enabled).Select(m => new AgentModel($"{id}/{m.Id}", id, m.Id)));
+            models.AddRange(effective.Where(m => m.Enabled && !m.Unavailable &&
+                (m.Protocols is not { Length: > 0 } ||
+                 m.Protocols.Any(p => p.Streaming && (p.InputModalities is not { Length: > 0 } || p.InputModalities.Contains("text")))))
+                .Select(m => new AgentModel($"{id}/{m.Id}", id, m.Id)));
         }
         return (providers.ToArray(), models.ToArray());
     }
 
-    public Task<ModelSetting[]> DiscoverAsync(ProviderSetting provider, CancellationToken ct) =>
-        ProviderDirectory.DiscoverAsync(provider, http, credentials.Get(provider.Id, provider.CredentialScope), ct);
+    public Task<ModelSetting[]> DiscoverAsync(ProviderSetting provider, AgentRuntime runtime, CancellationToken ct) =>
+        refreshes.GetOrAdd(provider, p => new Lazy<Task<ModelSetting[]>>(() => RefreshAsync(p, runtime))).Value.WaitAsync(ct);
+
+    private async Task<ModelSetting[]> RefreshAsync(ProviderSetting provider, AgentRuntime runtime)
+    {
+        try
+        {
+            if (!provider.DiscoverModels) return [];
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var key = credentials.Get(provider.Id, provider.CredentialScope);
+            var models = await ProviderDirectory.DiscoverAuthenticatedAsync(suppliers.Get(provider.Kind), provider, http,
+                new RequestCredential(key), deadline.Token);
+            await writeLock.WaitAsync(deadline.Token);
+            try
+            {
+                var active = current.FirstOrDefault(p => p.Id == provider.Id);
+                if (active is not null && active.DiscoverModels && active.Kind == provider.Kind &&
+                    active.CredentialScope == provider.CredentialScope && active.UseBaseAddress == provider.UseBaseAddress &&
+                    active.ModelsEndpoint == provider.ModelsEndpoint &&
+                    key == credentials.Get(active.Id, active.CredentialScope))
+                {
+                    var refreshedAt = DateTimeOffset.UtcNow;
+                    var next = new Dictionary<string, ModelSnapshot>(snapshots)
+                    {
+                        [active.Id] = new(active.CredentialScope, active.UseBaseAddress, active.ModelsEndpoint, refreshedAt, models)
+                    };
+                    await WriteJsonAsync(snapshotPath, next, deadline.Token);
+                    snapshots = next;
+                    runtime.SetModelCatalog(BuildCatalog(current));
+                    refreshStatus[active] = new(refreshedAt, null);
+                }
+            }
+            finally { writeLock.Release(); }
+            return models;
+        }
+        catch (Exception error) when (error is HttpRequestException or JsonException or OperationCanceledException
+            or IOException or ProviderAuthenticationException)
+        {
+            refreshStatus[provider] = new(RefreshStatus(provider)?.LastSuccess, "刷新模型失败。");
+            throw;
+        }
+        finally
+        {
+            refreshes.TryRemove(provider, out _);
+            if (!current.Contains(provider)) refreshStatus.TryRemove(provider, out _);
+        }
+    }
+
+    public string? Address(ProviderSetting provider) => suppliers.Find(provider.Kind)?.Address(provider);
 
     public bool HasCredential(ProviderSetting provider) => credentials.Has(provider.Id, provider.CredentialScope);
 
@@ -91,10 +204,7 @@ internal sealed class ProviderSettings
         {
             var provider = current.FirstOrDefault(p => p.Id == id);
             if (provider is null) return false;
-            if (secret is not null && provider.Kind == "compatible" &&
-                !new Uri(provider.Endpoint!).IsLoopback && new Uri(provider.Endpoint!).Scheme != "https")
-                throw new ArgumentException("带密钥的远程兼容端点需要 HTTPS。");
-            credentials.Set(provider.Id, provider.CredentialScope, secret);
+            credentials.Set(provider.Id, provider.CredentialScope, ValidateCredential(provider, secret, clear: false));
             return true;
         }
         finally { writeLock.Release(); }
@@ -104,10 +214,34 @@ internal sealed class ProviderSettings
     {
         var provider = draft with { Models = [] };
         Build([provider]);
+        return ProviderDirectory.DiscoverAuthenticatedAsync(suppliers.Get(provider.Kind), provider, http, ProbeCredential(provider, secret, clear), ct);
+    }
+
+    public async Task ProbeInferenceAsync(ProviderSetting draft, ModelSetting model, string? secret, bool clear, CancellationToken ct)
+    {
+        var settings = ResolveProtocols([draft with { Models = [model], EnableTools = false }]);
+        var provider = settings[0];
+        Build(settings);
+        var resolver = ProbeCredential(provider, secret, clear);
+        var client = ProviderDirectory.CreateAuthenticated(suppliers.Get(provider.Kind), provider, http, resolver, maxOutputTokens: 32, protocols: protocols);
+        var (_, bound) = client.BindRoute(model.Id, null, preferTools: false);
+        AgentMessage response;
+        try
+        {
+            response = await bound.CompleteAsync(new(Guid.NewGuid(), null, [new("user", "Reply with OK.")], []), null, ct);
+        }
+        catch (InvalidOperationException error) when (error is not ProviderAuthenticationException)
+        {
+            throw new HttpRequestException("The provider did not complete its response.", error);
+        }
+        if (string.IsNullOrEmpty(response.Text))
+            throw new HttpRequestException("The provider returned no text.");
+    }
+
+    private ICredentialResolver ProbeCredential(ProviderSetting provider, string? secret, bool clear)
+    {
         secret = ValidateCredential(provider, secret, clear);
-        if (!clear) secret ??= credentials.Get(provider.Id, provider.CredentialScope);
-        if (secret is null && provider.Kind != "compatible") throw new ArgumentException("请填写 API 密钥。");
-        return ProviderDirectory.DiscoverAsync(provider, http, secret, ct);
+        return secret is not null || clear ? new RequestCredential(secret) : credentials;
     }
 
     public async Task<ProviderSetting?> SaveOneAsync(ProviderSetting provider, bool create, string? secret, bool clear,
@@ -191,21 +325,30 @@ internal sealed class ProviderSettings
 
     private async Task PublishAsync(ProviderSetting[] settings, AgentModelCatalog catalog, AgentRuntime runtime, CancellationToken ct)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + ".tmp";
-        try
-        {
-            await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(settings, Json), ct);
-            File.Move(temp, path, overwrite: true);
-        }
-        finally { File.Delete(temp); }
+        await WriteJsonAsync(path, settings, ct);
         runtime.SetModelCatalog(catalog);
         current = settings;
+        foreach (var provider in refreshStatus.Keys)
+            if (!settings.Contains(provider)) refreshStatus.TryRemove(provider, out _);
+    }
+
+    private static async Task WriteJsonAsync<T>(string destination, T value, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        var temp = destination + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(value, Json), ct);
+            File.Move(temp, destination, overwrite: true);
+        }
+        finally { File.Delete(temp); }
     }
 
     private static string? ValidateCredential(ProviderSetting provider, string? secret, bool clear)
     {
         if (secret is null) return null;
+        if (provider.Kind == "compatible" && provider.Authentication == "none")
+            throw new ArgumentException("匿名连接无需 API 密钥。");
         if (clear || string.IsNullOrWhiteSpace(secret) || secret.Length > 4096 || secret.Any(char.IsControl))
             throw new ArgumentException("API 密钥格式无效。");
         if (provider.Kind == "compatible")

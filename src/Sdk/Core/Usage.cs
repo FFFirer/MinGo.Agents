@@ -45,6 +45,7 @@ public sealed record ModelCall(Guid Id, int Round, string Provider, string Reque
     public string? StageId { get; init; }
     public string? ResponseModel { get; init; }
     public string? UpstreamId { get; init; }
+    public string? FinishReason { get; init; }
     public string Status { get; init; } = "running";
     public DateTimeOffset? EndedAt { get; init; }
     public double? FirstOutputMs { get; init; }

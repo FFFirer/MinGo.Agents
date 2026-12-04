@@ -4,7 +4,7 @@ using MinGo.Agents.Core;
 
 namespace MinGo.Agents.Harness;
 
-public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider> providers,
+public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderRegistration> providers,
     IEnumerable<AgentModel> models, TurnAdmission? admission = null, IEnumerable<AgentTool>? tools = null,
     IEnumerable<HarnessPreset>? presets = null, Func<Guid, IReadOnlyList<AgentTool>>? workspaceTools = null,
     Func<ModelCall, ModelCost?>? price = null, Func<ToolCall, bool>? requiresApproval = null)
@@ -167,7 +167,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
             var current = catalog;
             if (!current.Models.TryGetValue(session.ModelId, out var model))
                 throw new InvalidOperationException("The session model is no longer configured.");
-            var provider = current.Providers[model.Provider];
+            var registration = current.Providers[model.Provider];
+            var provider = registration.Provider;
             ct.ThrowIfCancellationRequested();
             admission?.Enter(model.Provider);
             admittedProvider = model.Provider;
@@ -187,6 +188,17 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
                 .ToDictionary(StringComparer.Ordinal);
             if (preset?.RequiredTools.Any(name => !allowedTools.ContainsKey(name)) == true)
                 throw new InvalidOperationException("A required harness tool is unavailable.");
+            if (registration.Resolver is { } routable)
+            {
+                var (binding, boundProvider) = routable.BindRoute(model.Name, session.Route, allowedTools.Count > 0,
+                    requireUnambiguous: previous is not null);
+                provider = boundProvider;
+                session = session with { Route = binding };
+            }
+            else if (session.Route is not null)
+            {
+                throw new InvalidOperationException("The session's bound model route is unavailable.");
+            }
             if (decision?.Approved == true && previous?.Continuation is { } pending &&
                 !allowedTools.ContainsKey(pending.Pending[0].Call.Name))
                 throw new ApprovalConflictException();
@@ -246,7 +258,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<IModelProvider
                     yield return new AgentEvent("stage_start", stage.Name) { RunId = run.Id, StageId = stage.Id };
                 }
 
-                await foreach (var update in currentLoop.RunAsync(id, run.Id, provider, model, context, stageTools,
+                await foreach (var update in currentLoop.RunAsync(id, run.Id, provider!, model, context, stageTools,
                     stage?.MaxToolRounds ?? preset?.MaxToolRounds ?? 3, stageId: stage?.Id,
                     checkpoint: SaveProgressAsync, ct: ct,
                     resume: continuation, approved: decision?.Approved == true, requiresApproval: requiresApproval))

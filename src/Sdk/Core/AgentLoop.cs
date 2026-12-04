@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading.Channels;
 
 namespace MinGo.Agents.Core;
 
@@ -42,8 +43,7 @@ public sealed class AgentLoop
             }
             else
             {
-                var calls = new List<ToolCall>();
-                var step = new System.Text.StringBuilder();
+                AgentMessage assistant;
                 var roundTools = finishWithoutTools && round >= maxToolRounds ? [] : definitions;
                 using var modelSpan = AgentDiagnostics.Source.StartActivity("chat", System.Diagnostics.ActivityKind.Client);
                 modelSpan?.SetTag("gen_ai.request.model", model.Name);
@@ -59,24 +59,62 @@ public sealed class AgentLoop
                 try
                 {
                     await checkpoint(ct);
-                    await foreach (var update in provider.GenerateAsync(conversationId, model.Name, context.ToArray(), roundTools, ct).WithCancellation(ct))
+                    var systemIndex = context.FindIndex(message => message.Role == "system");
+                    var request = new ModelRequest(conversationId, systemIndex >= 0 ? context[systemIndex].Text : null,
+                        context.Where((_, index) => index != systemIndex).ToArray(), roundTools);
+                    var deltas = Channel.CreateBounded<string>(new BoundedChannelOptions(16)
                     {
-                        modelCall = modelCall with
+                        SingleReader = true,
+                        SingleWriter = true
+                    });
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    async Task<AgentMessage> CompleteAsync()
+                    {
+                        try
                         {
-                            Usage = update.Usage is null ? modelCall.Usage :
-                                modelCall.Usage is null ? update.Usage : update.Usage.Merge(modelCall.Usage),
-                            ResponseModel = update.ResponseModel ?? modelCall.ResponseModel,
-                            UpstreamId = update.UpstreamId ?? modelCall.UpstreamId
-                        };
-                        if (modelCall.FirstOutputMs is null && (update.Text is { Length: > 0 } || update.Tool is not null))
-                            modelCall = modelCall with { FirstOutputMs = (DateTimeOffset.UtcNow - modelCall.StartedAt).TotalMilliseconds };
-                        if (update.Text is { Length: > 0 } delta)
-                        {
-                            step.Append(delta);
+                            return await provider.CompleteAsync(request, delta => deltas.Writer.WriteAsync(delta, stop.Token),
+                                stop.Token);
+                        }
+                        finally { deltas.Writer.TryComplete(); }
+                    }
 
+                    var completion = CompleteAsync();
+                    var receivedText = false;
+                    try
+                    {
+                        await foreach (var delta in deltas.Reader.ReadAllAsync(ct))
+                        {
+                            if (delta.Length == 0) continue;
+                            receivedText = true;
+                            modelCall = modelCall with
+                            {
+                                FirstOutputMs = modelCall.FirstOutputMs ??
+                                    (DateTimeOffset.UtcNow - modelCall.StartedAt).TotalMilliseconds
+                            };
                             yield return new AgentEvent("delta", delta) { RunId = runId, StageId = stageId };
                         }
-                        if (update.Tool is not null) calls.Add(update.Tool);
+                        assistant = await completion;
+                    }
+                    finally
+                    {
+                        if (!completion.IsCompleted) stop.Cancel();
+                        // Observe the producer when enumeration ends before its result is consumed.
+                        try { await completion; }
+                        catch (Exception) { }
+                    }
+                    ct.ThrowIfCancellationRequested();
+                    if (assistant.Role != "assistant")
+                        throw new InvalidOperationException("The provider must return an assistant message.");
+                    var metadata = assistant.ModelResponse;
+                    modelCall = modelCall with
+                    {
+                        Usage = metadata?.Usage, ResponseModel = metadata?.ResponseModel,
+                        UpstreamId = metadata?.UpstreamId, FinishReason = metadata?.FinishReason,
+                        FirstOutputMs = metadata?.FirstOutputMs ?? modelCall.FirstOutputMs
+                    };
+                    if (!receivedText && assistant.Text.Length > 0)
+                    {
+                        yield return new AgentEvent("delta", assistant.Text) { RunId = runId, StageId = stageId };
                     }
                     finished = true;
                 }
@@ -96,9 +134,10 @@ public sealed class AgentLoop
                     AgentDiagnostics.Record(modelCall);
                 }
                 await checkpoint(ct);
+                var calls = assistant.ToolCalls;
                 if (calls.Count == 0)
                 {
-                    response.Append(step);
+                    response.Append(assistant.Text);
                     ToolMessages = context.Skip(originalCount).ToArray();
                     break;
                 }
@@ -110,7 +149,7 @@ public sealed class AgentLoop
 
                 executions.AddRange(calls.Select(call => new ToolExecution(round, call, "pending") { SourceModelCallId = modelCall.Id, StageId = stageId }));
                 await checkpoint(ct);
-                context.Add(new AgentMessage("assistant", step.ToString(), calls[0]) { Calls = calls.ToArray() });
+                context.Add(assistant with { ModelResponse = null });
             }
             for (var index = first; index < executions.Count; index++)
             {

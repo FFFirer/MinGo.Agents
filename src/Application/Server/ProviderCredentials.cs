@@ -1,8 +1,15 @@
 using MinGo.Agents.Providers;
 using Microsoft.AspNetCore.DataProtection;
 
-internal sealed class ProviderCredentials(IDataProtectionProvider protection, IWebHostEnvironment environment)
+internal sealed class ProviderCredentials(IDataProtectionProvider protection, IWebHostEnvironment environment) : ICredentialResolver
 {
+    public ValueTask<string?> ResolveAsync(CredentialRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(request.CredentialSlot == "default"
+            ? Get(request.ConnectionId, request.AccountScopeId) : null);
+    }
+
     private readonly IDataProtector protector = protection.CreateProtector("MinGo.Agents.ProviderCredentials.v1");
     private readonly string directory = Path.Combine(environment.ContentRootPath, "data", "credentials");
     private readonly object gate = new();

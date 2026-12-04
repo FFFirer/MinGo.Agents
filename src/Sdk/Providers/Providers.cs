@@ -1,4 +1,4 @@
-using System.Net.Http.Headers;
+using MinGo.Agents.Providers;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -6,30 +6,28 @@ using System.Text.Json;
 
 namespace MinGo.Agents.Core;
 
-public sealed class OpenAiCompatibleProvider(string id, HttpClient http, Uri endpoint, string? apiKey)
+public sealed class OpenAiCompatibleProvider(string model, HttpClient http, Uri endpoint, string? apiKey)
     : IModelProvider
 {
-    public string Id => id;
-
     public Func<string?>? GetApiKey { private get; init; }
+    internal Func<HttpRequestMessage, CancellationToken, ValueTask>? AuthenticateAsync { get; init; }
     public bool IncludeUsage { private get; init; }
     public bool EnableTools { private get; init; } = true;
     public int? MaxOutputTokens { private get; init; }
     public string? SessionHeader { private get; init; }
     public string OutputTokenParameter { private get; init; } = "max_tokens";
 
-    public IAsyncEnumerable<ModelUpdate> GenerateAsync(string model, IReadOnlyList<AgentMessage> history,
+    public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta,
         CancellationToken cancellationToken) =>
-        GenerateAsync(Guid.Empty, model, history, [AgentTool.UtcTime.Definition], cancellationToken);
+        ModelCompletion.CollectAsync(StreamAsync(ModelCompletion.WithSystemPrompt(request), request.Tools, cancellationToken),
+            onDelta, cancellationToken);
 
-    public async IAsyncEnumerable<ModelUpdate> GenerateAsync(Guid sessionId, string model,
-        IReadOnlyList<AgentMessage> history, IReadOnlyList<AgentToolDefinition> tools,
+    internal async IAsyncEnumerable<ModelUpdate> StreamAsync(IReadOnlyList<AgentMessage> history, IReadOnlyList<AgentToolDefinition> tools,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
-        var key = GetApiKey is { } getKey ? getKey() : apiKey;
-        if (!string.IsNullOrWhiteSpace(key))
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        if (AuthenticateAsync is { } authenticate) await authenticate(request, cancellationToken);
+        else ConnectionAuthentication.ApplyBearer(request, GetApiKey is { } getKey ? getKey() : apiKey);
 
         if (SessionHeader is not null) request.Headers.Add("x-opencode-session", SessionHeader);
         var body = new Dictionary<string, object>
@@ -100,8 +98,9 @@ public sealed class OpenAiCompatibleProvider(string id, HttpClient http, Uri end
             foreach (var call in pending.Values)
                 yield return new ModelUpdate(Tool: new ToolCall(call.Id!, call.Name.ToString(), call.Arguments.ToString()));
         }
-        else if (finish != "stop" || pending.Count > 0)
+        else if (finish is not ("stop" or "length") || pending.Count > 0)
             throw new InvalidOperationException("The model did not finish its response.");
+        yield return new ModelUpdate { FinishReason = finish };
     }
 
     private static object ToWireMessage(AgentMessage message)

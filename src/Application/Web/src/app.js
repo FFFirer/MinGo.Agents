@@ -115,7 +115,8 @@ function show(state) {
     return;
   }
   el("title").textContent = state.session?.title ?? (activeId ? "会话" : "新会话");
-  el("provider").textContent = state.session?.modelId ?? "";
+  const route = state.session?.route;
+  el("provider").textContent = [state.session?.modelId, route?.protocol].filter(Boolean).join(" · ");
   el("prompt").value = state.draft;
   const transcript = el("transcript");
   const follow = displayedId !== activeId ||
