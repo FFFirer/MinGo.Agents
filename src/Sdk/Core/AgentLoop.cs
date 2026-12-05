@@ -16,7 +16,15 @@ public sealed class AgentLoop
     public IReadOnlyList<AgentMessage> ToolMessages { get; private set; } = [];
     public ToolContinuation? Continuation { get; private set; }
     public string Output => response.ToString();
+    /// <summary>The outcome after the stream ends or its enumerator is disposed.</summary>
+    public AgentLoopResult? Result { get; private set; }
 
+    /// <summary>Streams the execution of a single loop.</summary>
+    /// <remarks>
+    /// The tool budget counts model rounds that request tools. Multiple calls in one round share that round.
+    /// With tool-free finishing enabled, the last model request may supply a final answer after the budget is spent.
+    /// Failures still propagate through enumeration, and <see cref="Result"/> records the outcome.
+    /// </remarks>
     public async IAsyncEnumerable<AgentEvent> RunAsync(Guid conversationId, Guid runId, IModelProvider provider,
         AgentModel model, IReadOnlyList<AgentMessage> messages, IReadOnlyDictionary<string, AgentTool> allowedTools,
         int maxToolRounds = 3, bool finishWithoutTools = true, string? stageId = null,
@@ -27,6 +35,59 @@ public sealed class AgentLoop
         ArgumentOutOfRangeException.ThrowIfNegative(maxToolRounds);
         if (Interlocked.Exchange(ref started, 1) != 0)
             throw new InvalidOperationException("An AgentLoop instance can only run once.");
+
+        var reason = AgentLoopEndReason.Interrupted;
+        try
+        {
+            await using var stream = ExecuteLoopAsync(conversationId, runId, provider, model, messages, allowedTools,
+                maxToolRounds, finishWithoutTools, stageId, checkpoint, price, ct, resume, approved, requiresApproval,
+                reasoningEffort).GetAsyncEnumerator();
+            while (true)
+            {
+                bool hasNext;
+                try { hasNext = await stream.MoveNextAsync(); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    reason = AgentLoopEndReason.Cancelled;
+                    throw;
+                }
+                catch (ToolRoundLimitException)
+                {
+                    reason = AgentLoopEndReason.ToolRoundLimit;
+                    throw;
+                }
+                catch (Exception)
+                {
+                    reason = AgentLoopEndReason.Failed;
+                    throw;
+                }
+                if (!hasNext)
+                {
+                    reason = AgentLoopEndReason.Completed;
+                    break;
+                }
+                yield return stream.Current;
+            }
+        }
+        finally
+        {
+            if ((reason is AgentLoopEndReason.Completed or AgentLoopEndReason.Interrupted) && Continuation is not null)
+                reason = AgentLoopEndReason.ApprovalRequired;
+            else if (reason == AgentLoopEndReason.Interrupted && ct.IsCancellationRequested)
+                reason = AgentLoopEndReason.Cancelled;
+            else if (reason == AgentLoopEndReason.Completed && finishWithoutTools && allowedTools.Count > 0 &&
+                modelCalls[^1].Round >= maxToolRounds)
+                reason = AgentLoopEndReason.ToolRoundLimit;
+            Result = new(reason, Output);
+        }
+    }
+
+    private async IAsyncEnumerable<AgentEvent> ExecuteLoopAsync(Guid conversationId, Guid runId, IModelProvider provider,
+        AgentModel model, IReadOnlyList<AgentMessage> messages, IReadOnlyDictionary<string, AgentTool> allowedTools,
+        int maxToolRounds, bool finishWithoutTools, string? stageId, Func<CancellationToken, Task>? checkpoint,
+        Func<ModelCall, ModelCost?>? price, [EnumeratorCancellation] CancellationToken ct, ToolContinuation? resume,
+        bool approved, Func<ToolCall, bool>? requiresApproval, string? reasoningEffort)
+    {
         checkpoint ??= _ => Task.CompletedTask;
         var context = (resume?.Context ?? messages).ToList();
         var originalCount = resume?.OriginalMessageCount ?? context.Count;
@@ -34,7 +95,7 @@ public sealed class AgentLoop
         var resumeRound = resume?.Round;
         for (var round = resumeRound ?? 0; ; round++)
         {
-
+            ct.ThrowIfCancellationRequested();
             var first = executions.Count;
             if (resume is not null)
             {
@@ -143,7 +204,7 @@ public sealed class AgentLoop
                     break;
                 }
                 if (round >= maxToolRounds)
-                    throw new InvalidOperationException("Tool round limit reached.");
+                    throw new ToolRoundLimitException();
                 if (calls.Any(call => string.IsNullOrWhiteSpace(call.Id)) ||
                     calls.Select(call => call.Id).Distinct(StringComparer.Ordinal).Count() != calls.Count)
                     throw new InvalidOperationException("Provider returned invalid tool call IDs.");
@@ -202,6 +263,8 @@ public sealed class AgentLoop
         if (response.Length == 0)
             throw new InvalidOperationException("The model returned no text.");
     }
+
+    private sealed class ToolRoundLimitException() : InvalidOperationException("Tool round limit reached.");
 
     private static bool HasObjectArguments(string arguments)
     {

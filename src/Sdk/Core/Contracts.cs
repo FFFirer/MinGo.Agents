@@ -56,3 +56,15 @@ public sealed record ToolCall(string Id, string Name, string Arguments)
 
 public sealed record ToolContinuation(int Round, int OriginalMessageCount, IReadOnlyList<AgentMessage> Context,
     IReadOnlyList<ToolExecution> Pending);
+
+public enum AgentLoopEndReason
+{
+    Completed,
+    ToolRoundLimit,
+    ApprovalRequired,
+    Cancelled,
+    Failed,
+    Interrupted
+}
+
+public sealed record AgentLoopResult(AgentLoopEndReason Reason, string Output);
