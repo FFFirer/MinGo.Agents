@@ -8,6 +8,7 @@ public sealed record AgentSession(Guid Id, string Title, string ModelId,
     public IReadOnlyList<AgentRun> Runs { get; init; } = [];
     public HarnessPreset? Plan { get; init; }
     public string? PresetId { get; init; }
+    public string? ReasoningEffort { get; init; }
     public Guid? WorkspaceId { get; init; }
     public ModelRouteBinding? Route { get; init; }
 }

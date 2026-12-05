@@ -81,12 +81,37 @@ public abstract class SupplierAdapter(string id, string name, string? address, p
 
 public sealed class OpenAiSupplier() : SupplierAdapter("openai", "OpenAI", "https://api.openai.com/v1", "responses", "chat")
 {
+    // OpenAI's model inventory does not currently include reasoning effort metadata.
+    internal static string[] DocumentedEfforts(string model, string protocol)
+    {
+        var id = System.Text.RegularExpressions.Regex.Replace(model, @"-\d{4}-\d{2}-\d{2}$", "");
+        return id switch
+        {
+            "gpt-6-astra" or "gpt-6.1-sol" or "gpt-6.2-astra" or "gpt-6.2-sol" =>
+                ["low", "medium", "high", "xhigh", "max"],
+            "gpt-6.1-terra" or "gpt-6-sol" or "gpt-6-luna" or "gpt-5.6" or
+                "gpt-5.6-sol" or "gpt-5.6-terra" or "gpt-5.6-luna" => ["none", "low", "medium", "high", "xhigh", "max"],
+            "gpt-5.2" or "gpt-5.4" or "gpt-5.4-mini" or "gpt-5.4-nano" or "gpt-5.5" =>
+                ["none", "low", "medium", "high", "xhigh"],
+            "gpt-5.1" => ["none", "low", "medium", "high"],
+            "gpt-5" or "gpt-5-mini" or "gpt-5-nano" => ["minimal", "low", "medium", "high"],
+            "gpt-5-codex" or "gpt-5.1-codex" => ["low", "medium", "high"],
+            "gpt-5.1-codex-max" or "gpt-5.2-codex" or "gpt-5.3-codex" => ["low", "medium", "high", "xhigh"],
+            "gpt-5-pro" when protocol == "responses" => ["high"],
+            "gpt-5.2-pro" or "gpt-5.4-pro" when protocol == "responses" => ["medium", "high", "xhigh"],
+            "o1" or "o3" or "o3-mini" or "o4-mini" => ["low", "medium", "high"],
+            _ => []
+        };
+    }
+
     public override string ChatTokenParameter => "max_completion_tokens";
     public override bool IncludeChatUsage => true;
 
     public override string[] ConventionalProtocols(string model, string? preferred)
     {
-        if (model.Contains("codex", StringComparison.OrdinalIgnoreCase)) return ["responses"];
+        if (model.Contains("codex", StringComparison.OrdinalIgnoreCase) ||
+            model.Contains("-pro", StringComparison.OrdinalIgnoreCase) && !model.Contains("-preview", StringComparison.OrdinalIgnoreCase))
+            return ["responses"];
         if (model.StartsWith("gpt-3.5", StringComparison.OrdinalIgnoreCase)) return ["chat"];
         return base.ConventionalProtocols(model, preferred);
     }
@@ -116,6 +141,37 @@ public abstract class OpenCodeSupplier(string id, string name, string address)
 {
     public override bool SendSession => true;
     public override Uri ModelsAddress(ProviderSetting provider) => new(BaseUri(provider), "v1/models");
+
+    public override async Task<ModelSetting[]> DiscoverAsync(ProviderSetting provider, HttpClient http,
+        Func<HttpRequestMessage, CancellationToken, ValueTask> authenticate, CancellationToken ct)
+    {
+        var models = await base.DiscoverAsync(provider, http, authenticate, ct);
+        if (!models.Any(model => model.Protocols?.Any(protocol => protocol.ReasoningEfforts is null) == true))
+            return models;
+
+        // The Console inventory can provide capability details absent from the inference inventory.
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(BaseUri(provider), "/console/api/v1/models"));
+        await authenticate(request, ct);
+        try
+        {
+            using var response = await http.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode) return models;
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            using var json = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            var providerId = Id == "zen" ? "opencode" : Id;
+            if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                !json.RootElement.TryGetProperty(providerId, out var entry) || entry.ValueKind != JsonValueKind.Object ||
+                !entry.TryGetProperty("models", out var details) || details.ValueKind != JsonValueKind.Object)
+                return models;
+
+            var catalog = ReadModels(provider, JsonSerializer.SerializeToElement(
+                details.EnumerateObject().Select(model => model.Value).ToArray())).ToDictionary(model => model.Id);
+            return models.Select(model => catalog.TryGetValue(model.Id, out var detailed) ? detailed : model).ToArray();
+        }
+        catch (HttpRequestException) { return models; }
+        catch (JsonException) { return models; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return models; }
+    }
 
     public override Uri Inference(ProviderSetting provider, string protocol, string model) => new(BaseUri(provider), protocol switch
     {

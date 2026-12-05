@@ -57,6 +57,7 @@
 .model-table th:first-child, .model-table td:first-child { text-align: center; }
 .model-table td:nth-child(2) { overflow-wrap: anywhere; }
 .model-table td :is(select, button) { max-width: 100%; white-space: nowrap; }
+.model-table .model-effort-select { width: 100%; }
 .model-table small { display: block; }
 .model-empty { color: #49665e; }
 .danger-zone { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin-top: 1.2rem; padding: .75rem; border: 1px solid #e8bdb7; border-radius: .6rem; background: #fff7f5; }

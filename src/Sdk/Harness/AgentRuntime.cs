@@ -77,15 +77,22 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
     public Task<AgentSession> CreateAsync(string modelId, string? title, string? presetId, CancellationToken ct) =>
         CreateAsync(modelId, title, presetId, null, ct);
 
-    public async Task<AgentSession> CreateAsync(string modelId, string? title, string? presetId, Guid? workspaceId, CancellationToken ct)
+    public Task<AgentSession> CreateAsync(string modelId, string? title, string? presetId, Guid? workspaceId, CancellationToken ct) =>
+        CreateAsync(modelId, title, presetId, workspaceId, null, ct);
+
+    public async Task<AgentSession> CreateAsync(string modelId, string? title, string? presetId, Guid? workspaceId,
+        string? reasoningEffort, CancellationToken ct)
     {
-        if (!catalog.Models.ContainsKey(modelId))
+        if (!catalog.Models.TryGetValue(modelId, out var model))
             throw new ArgumentException("Unknown model.");
+        if (reasoningEffort is not null && !model.ReasoningEfforts.Contains(reasoningEffort))
+            throw new ArgumentException("Unsupported model reasoning effort.", nameof(reasoningEffort));
         if (presetId is not null && !presetRegistry.ContainsKey(presetId))
             throw new ArgumentException("Unknown harness preset.", nameof(presetId));
 
         var session = new AgentSession(Guid.NewGuid(), string.IsNullOrWhiteSpace(title) ? "新会话" : title.Trim(),
-            modelId, DateTimeOffset.UtcNow, []) { PresetId = presetId, Plan = presetId is null ? null : presetRegistry[presetId], WorkspaceId = workspaceId };
+            modelId, DateTimeOffset.UtcNow, []) { PresetId = presetId, Plan = presetId is null ? null : presetRegistry[presetId],
+            WorkspaceId = workspaceId, ReasoningEffort = reasoningEffort ?? model.DefaultReasoningEffort };
         await store.SaveAsync(session, ct);
         return session;
     }
@@ -261,7 +268,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 await foreach (var update in currentLoop.RunAsync(id, run.Id, provider!, model, context, stageTools,
                     stage?.MaxToolRounds ?? preset?.MaxToolRounds ?? 3, stageId: stage?.Id,
                     checkpoint: SaveProgressAsync, ct: ct,
-                    resume: continuation, approved: decision?.Approved == true, requiresApproval: requiresApproval))
+                    resume: continuation, approved: decision?.Approved == true, requiresApproval: requiresApproval,
+                    reasoningEffort: session.ReasoningEffort))
                 {
                     if (currentLoop.Continuation is { } waiting)
                     {

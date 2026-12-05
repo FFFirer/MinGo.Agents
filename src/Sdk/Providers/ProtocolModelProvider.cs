@@ -6,7 +6,11 @@ namespace MinGo.Agents.Core;
 
 public sealed record ModelProtocol(string Id, bool Streaming = true, bool? Tools = null,
     string[]? InputModalities = null, string? SystemPromptUpdate = null, string? ToolUpdate = null,
-    int? ContextWindow = null, int? MaxOutputTokens = null);
+    int? ContextWindow = null, int? MaxOutputTokens = null)
+{
+    public string[]? ReasoningEfforts { get; init; }
+    public string? DefaultReasoningEffort { get; init; }
+}
 
 public sealed record ModelRoute(string Protocol, ModelProtocol[]? Protocols = null);
 
@@ -16,6 +20,7 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
 {
     internal Func<HttpRequestMessage, CancellationToken, ValueTask>? AuthenticateAsync { get; init; }
     internal string? ConnectionScope { get; init; }
+    internal bool DeepSeekThinking { get; init; }
 
     private sealed class BoundProvider(
         Func<ModelRequest, Func<string, ValueTask>?, CancellationToken, Task<AgentMessage>> complete) : IModelProvider
@@ -43,10 +48,13 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
             throw new InvalidOperationException("The session's bound model route configuration has changed.");
         return (current, new BoundProvider((request, onDelta, ct) =>
         {
+            if (request.ReasoningEffort is { } effort && selected.ReasoningEfforts?.Contains(effort) != true)
+                throw new InvalidOperationException("The bound model protocol does not support the session's reasoning effort.");
             var call = new ProtocolCall(id, http, uri, request.SessionId, model, ModelCompletion.WithSystemPrompt(request),
                 enableTools && selected.Tools != false ? request.Tools : [], maxOutputTokens, chatTokenParameter,
                 sendSession ? $"ses_{request.SessionId:N}" : null, AuthenticateRequestAsync,
-                IncludeUsage ?? (uri.Host is "api.openai.com" or "api.deepseek.com"));
+                IncludeUsage ?? (uri.Host is "api.openai.com" or "api.deepseek.com"))
+            { ReasoningEffort = request.ReasoningEffort, DeepSeekThinking = DeepSeekThinking };
             protocol.Validate(call);
             return ModelCompletion.CollectAsync(protocol.GenerateAsync(call, ct), onDelta, ct);
         }));

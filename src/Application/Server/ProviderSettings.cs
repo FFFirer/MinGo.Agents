@@ -47,11 +47,23 @@ internal sealed class ProviderSettings
         var discovered = snapshot.Models.Select(remote =>
         {
             if (!configured.Remove(remote.Id, out var local)) return remote with { Enabled = false };
-            if (local.Discovered == false) return local;
-            if (provider.Kind == "compatible" && remote.ProtocolSource != "provider" && local.Protocol != remote.Protocol)
-                remote = remote with { Protocol = local.Protocol, Protocols = local.Protocols };
+            if (local.Discovered == false ||
+                (provider.Kind == "compatible" && remote.ProtocolSource != "provider" && local.Protocol != remote.Protocol))
+            {
+                var routes = local.Protocols?.Select(route =>
+                {
+                    var discoveredRoute = remote.Protocols?.FirstOrDefault(protocol => protocol.Id == route.Id);
+                    return discoveredRoute?.ReasoningEfforts is null ? route : route with
+                    {
+                        ReasoningEfforts = discoveredRoute.ReasoningEfforts,
+                        DefaultReasoningEffort = discoveredRoute.DefaultReasoningEffort
+                    };
+                }).ToArray();
+                return local with { Protocols = routes };
+            }
             var preferred = remote.Protocols!.Any(route => route.Id == local.Protocol) ? local.Protocol : remote.Protocol;
-            return remote with { Protocol = preferred, Enabled = local.Enabled };
+            return remote with { Protocol = preferred, Enabled = local.Enabled,
+                ReasoningEffortOverride = local.ReasoningEffortOverride };
         });
         return [.. discovered, .. configured.Values.Select(model => model with { Unavailable = model.Discovered == true })];
     }
@@ -140,7 +152,24 @@ internal sealed class ProviderSettings
             models.AddRange(effective.Where(m => m.Enabled && !m.Unavailable &&
                 (m.Protocols is not { Length: > 0 } ||
                  m.Protocols.Any(p => p.Streaming && (p.InputModalities is not { Length: > 0 } || p.InputModalities.Contains("text")))))
-                .Select(m => new AgentModel($"{id}/{m.Id}", id, m.Id)));
+                .Select(m =>
+                {
+                    var routes = (m.Protocols ?? [])
+                        .Where(p => p.Streaming && (p.InputModalities is not { Length: > 0 } || p.InputModalities.Contains("text")))
+                        .ToArray();
+                    var efforts = routes.Select(p => p.ReasoningEfforts ?? [])
+                        .Aggregate((IEnumerable<string>?)null, (common, levels) => common is null ? levels : common.Intersect(levels))
+                        ?.ToArray() ?? [];
+                    var preferred = routes.FirstOrDefault(p => p.Id == m.Protocol) ?? routes.FirstOrDefault();
+                    var defaultEffort = m.ReasoningEffortOverride is { } configuredEffort && efforts.Contains(configuredEffort)
+                        ? configuredEffort : preferred?.DefaultReasoningEffort;
+                    return new AgentModel($"{id}/{m.Id}", id, m.Id)
+                    {
+                        ReasoningEfforts = efforts,
+                        DefaultReasoningEffort = defaultEffort is { } level && efforts.Contains(level)
+                            ? level : null
+                    };
+                }));
         }
         return (providers.ToArray(), models.ToArray());
     }

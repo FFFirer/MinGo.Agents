@@ -9,7 +9,11 @@ namespace MinGo.Agents.Providers;
 public sealed record ProtocolCall(string ProviderId, HttpClient Http, Uri Endpoint, Guid SessionId, string Model,
     IReadOnlyList<AgentMessage> History, IReadOnlyList<AgentToolDefinition> Tools, int? MaxOutputTokens,
     string ChatTokenParameter, string? SessionHeader, Func<HttpRequestMessage, CancellationToken, ValueTask> Authenticate,
-    bool IncludeUsage);
+    bool IncludeUsage)
+{
+    public string? ReasoningEffort { get; init; }
+    public bool DeepSeekThinking { get; init; }
+}
 
 public interface IModelProtocol
 {
@@ -32,7 +36,7 @@ internal sealed class ChatCompletionsProtocol : IModelProtocol
             MaxOutputTokens = call.MaxOutputTokens,
             OutputTokenParameter = call.ChatTokenParameter,
             SessionHeader = call.SessionHeader
-        }.StreamAsync(call.History, call.Tools, ct);
+        }.StreamAsync(call.History, call.Tools, ct, call.ReasoningEffort);
 }
 
 internal abstract class SseModelProtocol : IModelProtocol
@@ -119,6 +123,7 @@ internal sealed class ResponsesProtocol : SseModelProtocol
         new
         {
             model = call.Model, stream = true, store = false,
+            reasoning = call.ReasoningEffort is { } effort ? new { effort } : null,
             max_output_tokens = call.MaxOutputTokens,
             instructions,
             input = conversation.SelectMany(ResponsesInput),
@@ -199,6 +204,9 @@ internal sealed class MessagesProtocol : SseModelProtocol
         new
         {
             model = call.Model, stream = true, max_tokens = call.MaxOutputTokens ?? 4096,
+            thinking = call.ReasoningEffort is { } effort && (call.DeepSeekThinking || effort == "none")
+                ? new { type = effort == "none" ? "disabled" : "enabled" } : null,
+            output_config = call.ReasoningEffort is { } level && level != "none" ? new { effort = level } : null,
             system = instructions,
             messages = GroupMessages(conversation.ToArray(), AnthropicContent).Select(m => new { role = m.Role, content = m.Content }),
             tools = call.Tools.Count > 0 ? call.Tools.Select(tool => new { name = tool.Name, description = tool.Description, input_schema = tool.Parameters }) : null
@@ -284,7 +292,9 @@ internal sealed class GenerateContentProtocol : SseModelProtocol
     protected override object Encode(ProtocolCall call, string? instructions, IEnumerable<AgentMessage> conversation) =>
         new
         {
-            generationConfig = call.MaxOutputTokens is { } limit ? new { maxOutputTokens = limit } : null,
+            generationConfig = call.MaxOutputTokens is not null || call.ReasoningEffort is not null
+                ? new { maxOutputTokens = call.MaxOutputTokens, thinkingConfig = call.ReasoningEffort is { } level
+                    ? new { thinkingLevel = level.ToUpperInvariant() } : null } : null,
             systemInstruction = instructions is null ? null : new { parts = new[] { new { text = instructions } } },
             contents = GroupMessages(conversation.ToArray(), GoogleParts).Select(m => new { role = m.Role == "assistant" ? "model" : "user", parts = m.Content }),
             tools = call.Tools.Count > 0 ? new[] { new { functionDeclarations = call.Tools } } : null

@@ -15,6 +15,7 @@ let activeId = null;
 let models = [];
 let modelsLoaded = false;
 let selectedModelId = "";
+let selectedReasoningEffort = "";
 let presets = [];
 let workspaces = { enabled: false, items: [] };
 let selectedWorkspaceId = "";
@@ -56,8 +57,13 @@ function syncControls() {
   renderComponent(el("models"), ModelPicker, {
     models,
     selectedId: state.session?.modelId ?? selectedModelId,
+    selectedEffort: existing ? state.session?.reasoningEffort ?? null : selectedReasoningEffort,
     disabled: busy || existing,
-    onSelect: id => { selectedModelId = id; syncControls(); }
+    onSelect: (id, effort) => {
+      selectedModelId = id;
+      selectedReasoningEffort = effort;
+      syncControls();
+    }
   });
   const presetId = existing ? state.session?.presetId ?? "" : selectedPresetId;
   const preset = presets.find(item => item.id === presetId);
@@ -418,6 +424,7 @@ el("composer").onsubmit = async event => {
     try {
       const session = await json("/sessions", "POST", {
         modelId: selectedModelId, presetId: selectedPresetId || null,
+        reasoningEffort: selectedReasoningEffort || null,
         workspaceId: !el("workspace-select").hidden && workspaces.enabled ? selectedWorkspaceId || null : null,
         title: Array.from(prompt).slice(0, 48).join("")
       });

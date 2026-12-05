@@ -12,9 +12,16 @@ public sealed record ModelResponseMetadata(ModelUsage? Usage, string? ResponseMo
     string? FinishReason = null, double? FirstOutputMs = null);
 
 public sealed record ModelRequest(Guid SessionId, string? SystemPrompt, IReadOnlyList<AgentMessage> Messages,
-    IReadOnlyList<AgentToolDefinition> Tools);
+    IReadOnlyList<AgentToolDefinition> Tools)
+{
+    public string? ReasoningEffort { get; init; }
+}
 
-public sealed record AgentModel(string Id, string Provider, string Name);
+public sealed record AgentModel(string Id, string Provider, string Name)
+{
+    public IReadOnlyList<string> ReasoningEfforts { get; init; } = [];
+    public string? DefaultReasoningEffort { get; init; }
+}
 public sealed record ModelRouteBinding(string ProviderId, string Model, string Protocol, string Revision);
 
 public interface IModelRouteResolver

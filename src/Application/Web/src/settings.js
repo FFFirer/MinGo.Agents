@@ -146,7 +146,7 @@ function renderProvider(provider) {
   const table = node("table");
   table.className = "model-table";
   const head = table.createTHead().insertRow();
-  for (const title of ["启用", "模型", "默认协议", "操作"]) {
+  for (const title of ["启用", "模型", "默认协议", "默认推理强度", "操作"]) {
     const cell = node("th", title);
     cell.scope = "col";
     head.append(cell);
@@ -276,6 +276,26 @@ function renderProvider(provider) {
     name.oninput = () => enabled.setAttribute("aria-label", name.value ? "启用 " + name.value : "启用手动添加的模型");
     const protocol = select([]);
     protocol.setAttribute("aria-label", model.id ? model.id + " 的默认协议" : "默认协议");
+    const effort = select([]);
+    effort.classList.add("model-effort-select");
+    effort.setAttribute("aria-label", model.id ? model.id + " 的默认推理强度" : "默认推理强度");
+    let effortOverride = model.reasoningEffortOverride ?? "";
+    effort.onchange = () => { effortOverride = effort.value; };
+    function syncEffort() {
+      const routes = (model.protocols ?? []).filter(route => allowedProtocols().includes(route.id) &&
+        route.streaming !== false && (!route.inputModalities?.length || route.inputModalities.includes("text")));
+      const levels = (routes[0]?.reasoningEfforts ?? [])
+        .filter(level => routes.every(route => route.reasoningEfforts?.includes(level)));
+      const upstream = (routes.find(route => route.id === protocol.value) ?? routes[0])?.defaultReasoningEffort;
+      effort.replaceChildren(new Option(upstream && levels.includes(upstream) ? `默认（${upstream}）` : "默认", ""),
+        ...levels.map(level => new Option(level, level)));
+      if (effortOverride && !levels.includes(effortOverride)) {
+        effort.append(new Option(`${effortOverride}（不可用）`, effortOverride));
+      }
+      effort.value = effortOverride;
+      effort.disabled = !levels.length && !effortOverride;
+    }
+    protocol.onchange = syncEffort;
     row.syncProtocol = () => {
       const allowed = allowedProtocols();
       const supplied = kind.value === "compatible" && model.protocolSource !== "provider"
@@ -284,10 +304,12 @@ function renderProvider(provider) {
       const preferred = protocol.value || model.protocol;
       protocol.replaceChildren(...choices.map(value => new Option(protocolName(value), value)));
       protocol.value = choices.includes(preferred) ? preferred : choices[0];
+      syncEffort();
     };
     row.readModel = () => {
       const routes = model.protocols?.filter(route => allowedProtocols().includes(route.id));
       return { ...model, id: name.value.trim(), protocol: protocol.value, enabled: enabled.checked,
+        reasoningEffortOverride: effortOverride || null,
         protocols: routes?.some(route => route.id === protocol.value) ? routes : undefined };
     };
     const modelCell = row.insertCell(0);
@@ -321,6 +343,7 @@ function renderProvider(provider) {
       nameCell.append(details);
     }
     row.insertCell().append(protocol);
+    row.insertCell().append(effort);
     const action = row.insertCell();
     if (row.canRemoveModel) {
       const remove = button("移除", () => {
@@ -442,15 +465,25 @@ function renderProvider(provider) {
           continue;
         }
         const previous = row.readModel();
-        if (previous.discovered === false) continue;
-        const next = { ...model, protocol: previous.protocol, enabled: previous.enabled,
+        const next = { ...(previous.discovered === false ? previous : model),
+          protocol: previous.protocol, enabled: previous.enabled,
+          reasoningEffortOverride: previous.reasoningEffortOverride,
           discovered: previous.discovered ?? true };
+        if (previous.discovered === false) {
+          next.protocols = previous.protocols?.map(route => {
+            const discovered = model.protocols?.find(item => item.id === route.id);
+            return discovered?.reasoningEfforts == null ? route : {
+              ...route, reasoningEfforts: discovered.reasoningEfforts,
+              defaultReasoningEffort: discovered.defaultReasoningEffort
+            };
+          }) ?? model.protocols?.filter(route => route.id === previous.protocol);
+        }
         if (!(kind.value === "compatible" && next.protocolSource !== "provider") &&
             next.protocols?.length && !next.protocols.some(protocol => protocol.id === next.protocol))
           next.protocol = next.protocols[0].id;
         if (JSON.stringify(previous) === JSON.stringify(next)) continue;
         const focused = row.contains(document.activeElement) ? document.activeElement : null;
-        const selector = focused?.matches("select") ? "select" : focused?.matches('input[type="checkbox"]')
+        const selector = focused?.matches("select") ? `td:nth-child(${focused.closest("td").cellIndex + 1}) select` : focused?.matches('input[type="checkbox"]')
           ? 'input[type="checkbox"]' : focused?.matches("button") ? "button" : null;
         const updated = addModel(next);
         row.replaceWith(updated);

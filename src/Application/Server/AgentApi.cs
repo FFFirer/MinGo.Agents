@@ -177,7 +177,7 @@ internal static class AgentApi
 
         api.MapPost("/sessions", async (CreateSession request, AgentRuntime agent, ToolSettings store, CancellationToken ct) =>
         {
-            if (!agent.Models.Any(model => model.Id == request.ModelId) || request.Title?.Length > 120)
+            if (request.Title?.Length > 120)
                 return Results.BadRequest(new { message = "请选择可用模型，会话名称最多 120 字。" });
 
             if (request.PresetId is not null && !agent.ListPresets().Any(preset => preset.Id == request.PresetId))
@@ -186,8 +186,16 @@ internal static class AgentApi
             var workspaces = store.Workspaces();
             if (request.WorkspaceId is { } id && (!workspaces.Enabled || !workspaces.Items.Any(item => item.Id == id && item.Active)))
                 return Results.BadRequest(new { message = "请选择可用的工作区。" });
-            var session = await agent.CreateAsync(request.ModelId!, request.Title, request.PresetId, request.WorkspaceId, ct);
-            return Results.Created($"/api/sessions/{session.Id}", session);
+            try
+            {
+                var session = await agent.CreateAsync(request.ModelId ?? "", request.Title, request.PresetId,
+                    request.WorkspaceId, request.ReasoningEffort, ct);
+                return Results.Created($"/api/sessions/{session.Id}", session);
+            }
+            catch (ArgumentException)
+            {
+                return Results.BadRequest(new { message = "请选择可用的模型和推理强度。" });
+            }
         });
 
         api.MapPatch("/sessions/{id:guid}", async (Guid id, RenameSession request, AgentRuntime agent, CancellationToken ct) =>
@@ -350,7 +358,8 @@ internal static class AgentApi
 
     internal sealed record ProviderEdit(ProviderSetting? Provider, string? ApiKey, bool ClearCredential, ModelSetting? TestModel);
     internal sealed record Credential(string? ApiKey);
-    internal sealed record CreateSession(string? ModelId, string? Title, string? PresetId, Guid? WorkspaceId);
+    internal sealed record CreateSession(string? ModelId, string? Title, string? PresetId, Guid? WorkspaceId,
+        string? ReasoningEffort);
     internal sealed record AddWorkspace(string? Path, bool Enable);
 
     private static object WorkspaceChoices(ToolSettings store)

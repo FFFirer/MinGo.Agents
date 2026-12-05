@@ -22,7 +22,7 @@ public sealed class AgentLoop
         int maxToolRounds = 3, bool finishWithoutTools = true, string? stageId = null,
         Func<CancellationToken, Task>? checkpoint = null, Func<ModelCall, ModelCost?>? price = null,
         [EnumeratorCancellation] CancellationToken ct = default, ToolContinuation? resume = null,
-        bool approved = false, Func<ToolCall, bool>? requiresApproval = null)
+        bool approved = false, Func<ToolCall, bool>? requiresApproval = null, string? reasoningEffort = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxToolRounds);
         if (Interlocked.Exchange(ref started, 1) != 0)
@@ -61,7 +61,8 @@ public sealed class AgentLoop
                     await checkpoint(ct);
                     var systemIndex = context.FindIndex(message => message.Role == "system");
                     var request = new ModelRequest(conversationId, systemIndex >= 0 ? context[systemIndex].Text : null,
-                        context.Where((_, index) => index != systemIndex).ToArray(), roundTools);
+                        context.Where((_, index) => index != systemIndex).ToArray(), roundTools)
+                    { ReasoningEffort = reasoningEffort };
                     var deltas = Channel.CreateBounded<string>(new BoundedChannelOptions(16)
                     {
                         SingleReader = true,

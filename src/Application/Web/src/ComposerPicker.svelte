@@ -1,7 +1,10 @@
 <script>
   import Icon from "./Icon.svelte";
   import { untrack } from "svelte";
-  let { items, selectedId, disabled, onSelect, kind, label, searchLabel, describedBy, onAdd } = $props();
+  let { items, selectedId, disabled, onSelect, kind, label, searchLabel, describedBy, onAdd,
+    selectedValue = "", selectionLabel } = $props();
+  let expandedItemId = $state(null);
+  const expandedItem = $derived(items.find(item => item.id === expandedItemId));
   let open = $state.raw(false);
   function setOpen(value) { open = typeof value === "function" ? value(open) : value; }
   let query = $state.raw("");
@@ -25,8 +28,17 @@
   });
   function close(restoreFocus = false) {
     setOpen(false);
+    expandedItemId = null;
     setQuery("");
     if (restoreFocus) trigger?.focus();
+  }
+  function choose(item) {
+    if (item.options?.length) {
+      expandedItemId = item.id;
+      return;
+    }
+    onSelect(item.id);
+    close(true);
   }
   $effect(() => {
     void disabled;
@@ -38,6 +50,7 @@
     void expanded;
     void search;
     void root;
+    void expandedItem;
     return untrack(() => {
     if (!expanded) return;
     const initialFocus = search
@@ -59,7 +72,8 @@
     if (!expanded) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      close(true);
+      if (expandedItem) expandedItemId = null;
+      else close(true);
       return;
     }
     if (event.key === "Enter" && event.target === search && !event.isComposing) {
@@ -77,7 +91,7 @@
     else if (index === 0) (search ?? options[0]).focus();
     else options.at(-1).focus();
   }
-  const selection = $derived(selected?.name ?? (selectedId ? selectedId + "（不可用）" : `选择${label}`));
+  const selection = $derived(selectionLabel ?? selected?.name ?? (selectedId ? selectedId + "（不可用）" : `选择${label}`));
   const panelId = $derived(`${kind}-picker-panel`);
 </script>
 
@@ -89,17 +103,31 @@
       <Icon name="chevron" />
     </button>
     <div class="model-picker-panel" id={panelId} role="group" aria-label={`${label}列表`} hidden={!expanded}>
+      {#if expandedItem}
+        <button type="button" class="model-picker-option" onclick={() => expandedItemId = null}>← 返回模型</button>
+        <div class="model-picker-results" role="group" aria-label={`${expandedItem.name}的推理强度`}>
+          {#each expandedItem.options as option (option.id)}
+            <button type="button" class="model-picker-option"
+              aria-pressed={expandedItem.id === selectedId && option.id === selectedValue}
+              onclick={() => { onSelect(expandedItem.id, option.id); close(true); }}>
+              <span>{option.name}{#if option.detail}<small class="picker-option-detail">{option.detail}</small>{/if}</span>
+              {#if expandedItem.id === selectedId && option.id === selectedValue}<Icon name="check" />{/if}
+            </button>
+          {/each}
+        </div>
+      {:else}
       {#if searchLabel}<input type="search" bind:this={search} placeholder={searchLabel} aria-label={searchLabel} value={query} oninput={event => setQuery(event.currentTarget.value)} />{/if}
       <div class="model-picker-results">
         {#if !groups.size}<p role="status">{items.length ? `没有匹配的${label}。` : `没有可用${label}。`}</p>{/if}
         {#each [...groups] as [provider, entries] (provider)}<div role={provider ? "group" : undefined} aria-label={provider || undefined}>
           {#if provider}<h3>{provider}</h3>{/if}
-          {#each entries as model (model.id)}<button class="model-picker-option" type="button" aria-pressed={model.id === selectedId} onclick={() => { onSelect(model.id); close(true); }}>
+          {#each entries as model (model.id)}<button class="model-picker-option" type="button" aria-pressed={model.id === selectedId} onclick={() => choose(model)}>
             <span>{model.name}{#if model.detail}<small class="picker-option-detail">{model.detail}</small>{/if}</span>
-            {#if model.id === selectedId}<Icon name="check" />{/if}
+            {#if model.options?.length}<Icon name="chevron" />{:else if model.id === selectedId}<Icon name="check" />{/if}
           </button>{/each}
         </div>{/each}
       </div>
+      {/if}
       {#if onAdd}<button class="picker-add" type="button" onclick={() => { close(true); onAdd(); }}>
         <Icon name="plus" />新增工作区
       </button>{/if}

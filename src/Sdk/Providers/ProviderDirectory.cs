@@ -6,6 +6,8 @@ namespace MinGo.Agents.Providers;
 public sealed record ModelSetting(string Id, string? Protocol, ModelProtocol[]? Protocols = null,
     string? Name = null, string? ProtocolSource = null, bool Enabled = true, bool? Discovered = null)
 {
+    public string? ReasoningEffortOverride { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Unavailable { get; init; }
 }
@@ -66,6 +68,7 @@ public static class ProviderDirectory
             supplier.SendSession, provider.EnableTools, maxOutputTokens, supplier.ChatTokenParameter)
         {
             AuthenticateAsync = authenticate, IncludeUsage = supplier.IncludeChatUsage,
+            DeepSeekThinking = supplier.Id == "deepseek",
             ConnectionScope = supplier.Id + "\n" + supplier.Revision + "\n" + provider.CredentialScope,
             Protocols = protocols ?? ProtocolModelProvider.DefaultProtocols
         };
@@ -113,7 +116,7 @@ public static class ProviderDirectory
             {
                 var protocol = api.Name == "chat-completions" ? "chat" : api.Name;
                 if (protocolOrder.Contains(protocol) && !routes.Any(route => route.Id == protocol))
-                    routes.Add(ReadProtocol(protocol, item, api.Value));
+                    routes.Add(ReadProtocol(supplier, id, protocol, item, api.Value));
             }
             if (routes.Count == 0 && apis.EnumerateObject().Any()) return null;
         }
@@ -123,7 +126,7 @@ public static class ProviderDirectory
         {
             foreach (var protocol in supplier.ConventionalProtocols(id, null))
                 if (protocolOrder.Contains(protocol))
-                    routes.Add(ReadProtocol(protocol, item, supplier.ProtocolMetadata(item, protocol)));
+                    routes.Add(ReadProtocol(supplier, id, protocol, item, supplier.ProtocolMetadata(item, protocol)));
         }
         if (routes.Count == 0) return null;
 
@@ -141,27 +144,75 @@ public static class ProviderDirectory
                 .Select(protocol => new ModelProtocol(protocol)).ToArray();
         if (routes.Length == 0 || routes.Any(route => route is null)) return model;
 
+        if (supplier is OpenAiSupplier)
+            routes = routes.Select(route => route.ReasoningEfforts is null
+                ? route with { ReasoningEfforts = OpenAiSupplier.DocumentedEfforts(model.Id, route.Id) }
+                : route).ToArray();
         var preferred = routes.Any(route => route.Id == model.Protocol) ? model.Protocol : routes[0].Id;
         return model with { Protocol = preferred, Protocols = routes, ProtocolSource =
             model.Protocols is { Length: > 0 } ? model.ProtocolSource : "adapter" };
     }
 
-    private static ModelProtocol ReadProtocol(string protocol, JsonElement model, JsonElement api)
+    private static ModelProtocol ReadProtocol(ISupplierAdapter supplier, string id, string protocol, JsonElement model, JsonElement api)
     {
         var capabilities = Property(api, "capabilities");
         var modelCapabilities = Property(model, "capabilities");
         var tools = ReadBool(capabilities, "tool_call") ?? ReadBool(capabilities, "tools") ??
-            ReadBool(modelCapabilities, "tool_call") ?? ReadBool(modelCapabilities, "tools");
+            ReadBool(Property(capabilities, "tools"), "supported") ??
+            ReadBool(modelCapabilities, "tool_call") ?? ReadBool(modelCapabilities, "tools") ??
+            ReadBool(Property(modelCapabilities, "tools"), "supported");
         var modalities = Property(Property(api, "modalities"), "input");
         if (modalities.ValueKind == JsonValueKind.Undefined) modalities = Property(Property(model, "modalities"), "input");
         if (modalities.ValueKind == JsonValueKind.Undefined) modalities = Property(model, "input_modalities");
         var inputs = modalities.ValueKind == JsonValueKind.Array
             ? modalities.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.String).Select(p => p.GetString()!).ToArray()
             : null;
+        var efforts = ReadEfforts(supplier, id, protocol, model, api);
+        var defaultEffort = ReadDefaultEffort(api) ?? ReadDefaultEffort(model);
         return new ModelProtocol(protocol, ReadBool(capabilities, "streaming") ?? true, tools, inputs,
             ReadString(api, "system_prompt_update"), ReadString(api, "tool_update"),
             ReadInt(api, "context_window") ?? ReadInt(model, "context_window"),
-            ReadInt(api, "max_output_tokens") ?? ReadInt(model, "max_output_tokens"));
+            ReadInt(api, "max_output_tokens") ?? ReadInt(model, "max_output_tokens"))
+        {
+            ReasoningEfforts = efforts,
+            DefaultReasoningEffort = defaultEffort is not null && efforts?.Contains(defaultEffort) == true
+                ? defaultEffort : null
+        };
+    }
+
+    private static string? ReadDefaultEffort(JsonElement metadata)
+    {
+        var reasoning = Property(Property(metadata, "capabilities"), "reasoning");
+        return ReadString(Property(metadata, "effort"), "default_level") ??
+            ReadString(reasoning, "default_effort") ?? ReadString(reasoning, "default") ??
+            ReadString(metadata, "default_reasoning_effort");
+    }
+
+    private static string[]? ReadEfforts(ISupplierAdapter supplier, string id, string protocol, JsonElement model, JsonElement api)
+    {
+        var reasoning = Property(Property(api, "capabilities"), "reasoning");
+        if (reasoning.ValueKind == JsonValueKind.Undefined)
+            reasoning = Property(Property(model, "capabilities"), "reasoning");
+        if (reasoning.ValueKind == JsonValueKind.False || ReadBool(reasoning, "supported") == false)
+            return [];
+
+        var levels = Property(reasoning, "effort");
+        if (levels.ValueKind != JsonValueKind.Array)
+            levels = Property(Property(api, "effort"), "supported_levels");
+        if (levels.ValueKind != JsonValueKind.Array)
+            levels = Property(Property(model, "effort"), "supported_levels");
+        if (levels.ValueKind != JsonValueKind.Array) levels = Property(model, "supported_reasoning_efforts");
+        if (levels.ValueKind != JsonValueKind.Array)
+            return supplier is OpenAiSupplier ? OpenAiSupplier.DocumentedEfforts(id, protocol) : null;
+
+        var efforts = levels.EnumerateArray().Where(value => value.ValueKind == JsonValueKind.String)
+            .Select(value => value.GetString()!)
+            .Where(value => value.Length is > 0 and <= 32 && value != "default" && value.All(char.IsAsciiLetterOrDigit));
+        if (protocol == "generate-content")
+            efforts = efforts.Where(value => value is "minimal" or "low" or "medium" or "high");
+        else if (supplier is DeepSeekSupplier || (protocol == "messages" && ReadBool(reasoning, "toggle") == true))
+            efforts = efforts.Prepend("none");
+        return efforts.Distinct(StringComparer.Ordinal).ToArray();
     }
 
     private static JsonElement Property(JsonElement json, string key) =>
