@@ -10,6 +10,23 @@
   completed: "成功", failed: "失败", cancelled: "取消", skipped: "跳过", unknown: "结果未知",
   interrupted: "中断", running: "运行中", pending: "等待"
 }[key] ?? key) + " " + n(value)).join(" · ") || "—";
+  const checkStatuses = { passed: "通过", failed: "失败", not_executed: "未执行", unknown: "结果未知" };
+  const checks = $derived((run?.tools ?? []).filter(tool => tool.call.name === "workspace_check"));
+  const outputPages = $derived((run?.tools ?? []).filter(tool => tool.call.name === "workspace_check_output"));
+
+  function resultOf(tool) {
+    try { return JSON.parse(tool.result) ?? {}; }
+    catch { return {}; }
+  }
+
+  function checkStatus(tool, result) {
+    if (tool.status === "pending" || tool.status === "skipped") return "未执行";
+    if (tool.status === "running") return "执行中";
+    if (Object.hasOwn(checkStatuses, result.status)) return checkStatuses[result.status];
+    if (Number.isInteger(result.exitCode)) return result.exitCode === 0 ? "通过" : "失败";
+    return "结果未知";
+  }
+
   let run = $state.raw(null);
   function setRun(value) { run = typeof value === "function" ? value(run) : value; }
   let error = $state.raw("");
@@ -33,6 +50,38 @@
     {#if error}<p role="alert">{error}</p>{:else}{#if !run}<p role="status">加载中…</p>{:else}
       <p>{outcomes({ [run.status]: 1 })} · {time(run.startedAt)}</p>
       <a href={"/sessions/" + target.session}>打开会话</a>
+      <section aria-label="构建与测试检查">
+        <h3>构建与测试检查</h3>
+        {#if checks.length === 0}<p>未执行</p>{/if}
+        {#each checks as tool ((tool.sourceModelCallId ?? tool.round) + ":" + tool.call.id)}
+          {@const result = resultOf(tool)}
+          <details open={target.tool === tool.call.id && target.round === tool.round}>
+            <summary>{checkStatus(tool, result)} · {tool.call.id}</summary>
+            {#if result.executable}
+              <pre>{[result.executable, ...result.arguments].map(arg => JSON.stringify(arg)).join(" ")}</pre>
+              <p>工作目录 <code>{result.workingDirectory}</code></p>
+            {:else}
+              <pre>{tool.call.arguments}</pre>
+            {/if}
+            <p>退出码 {result.exitCode ?? "—"}</p>
+            {#if result.message || tool.status === "failed"}<pre>{result.message ?? tool.result}</pre>{/if}
+            {#if result.output}<h4>标准输出</h4><pre>{result.output}</pre>{/if}
+            {#if result.error}<h4>标准错误</h4><pre>{result.error}</pre>{/if}
+            {#if result.outputDiscarded || result.errorDiscarded}<p>部分输出未保留</p>{/if}
+            {#if result.outputId}
+              {#each outputPages as page ((page.sourceModelCallId ?? page.round) + ":" + page.call.id)}
+                {@const evidence = resultOf(page)}
+                {#if evidence.outputId === result.outputId}
+                  <details>
+                    <summary>{evidence.stream} · 偏移 {evidence.offset} · {page.call.id}</summary>
+                    <pre>{evidence.text}</pre>
+                  </details>
+                {/if}
+              {/each}
+            {/if}
+          </details>
+        {/each}
+      </section>
       <details><summary>用户输入</summary><pre>{run.input}</pre></details>
       {#each run.modelCalls ?? [] as call (call.id)}<section>
         <details open={target.round === call.round}>

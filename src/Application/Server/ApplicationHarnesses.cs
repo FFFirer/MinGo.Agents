@@ -26,7 +26,7 @@ internal static class ApplicationHarnesses
             })
         },
         new HarnessDefinition("coding", "Coding",
-            "Inspect the project before proposing changes. Keep edits focused, and report actual changes and verification results. If workspace or verification tools are unavailable, state what you could not inspect, modify, or verify.",
-            Array.AsReadOnly(new[] { "workspace_list", "workspace_search", "workspace_read", "workspace_edit", "workspace_check" }), 12)
+            "Inspect the project before proposing changes. Use listing and search offsets and line ranges to inspect large files. Edit with the revision from the read. Report checks using their exit status and read additional output by outputId when needed. Keep edits focused. If workspace or verification tools are unavailable, state what you could not inspect, modify, or verify.",
+            Array.AsReadOnly(new[] { "workspace_list", "workspace_search", "workspace_read", "workspace_edit", "workspace_check", "workspace_check_output" }), 12)
     });
 }
