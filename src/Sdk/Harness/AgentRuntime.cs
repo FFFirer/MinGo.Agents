@@ -280,6 +280,22 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                     reasoningEffort: session.ReasoningEffort, pauseAtBudget: true,
                     resumeApproval: decision is not null))
                 {
+                    if (update.Type == "context_limit")
+                    {
+                        if (stage is not null)
+                            stages[^1] = stages[^1] with { Status = "failed", EndedAt = DateTimeOffset.UtcNow };
+                        await SaveRunAsync(session, run with
+                        {
+                            Status = "failed", EndedAt = DateTimeOffset.UtcNow,
+                            Continuation = null, ApprovalId = null, PauseReason = null,
+                            StageIndex = index, StageOutputs = stageOutputs.ToArray(), Stages = stages.ToArray(),
+                            ModelCalls = [.. modelCalls, .. currentLoop.ModelCalls.Select(PriceCall)],
+                            Tools = [.. executions, .. currentLoop.Tools]
+                        }, ct);
+                        saved = true;
+                        yield return update;
+                        yield break;
+                    }
                     var budgetPaused = update.Type == "run_paused";
                     if ((budgetPaused ? currentLoop.Progress : currentLoop.Continuation) is { } waiting)
                     {
@@ -380,7 +396,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         }
     }
 
-    private ModelCall PriceCall(ModelCall call) => call.EndedAt is null || price is null
+    private ModelCall PriceCall(ModelCall call) => call.EndedAt is null || call.Status == "context_limit" || price is null
         ? call : call with { Cost = price(call) };
 
     private static IReadOnlyList<AgentMessage> BuildModelHistory(AgentSession session,

@@ -18,6 +18,7 @@ export async function readTurn(response, onEvent) {
         if (event.type === "stopped") return "stopped";
         if (event.type === "error") throw new Error(event.text);
         onEvent(event);
+        if (event.type === "context_limit") throw new Error("输入超出模型上下文预算。请缩小任务范围或新建会话。");
         if (event.type === "run_paused") return "paused";
         if (event.type === "approval_required") return "waiting_for_human";
       }

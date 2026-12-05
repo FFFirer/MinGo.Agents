@@ -61,7 +61,7 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
         {
             await foreach (var update in execute(execution.Token))
             {
-                if (update.Type is "done" or "approval_required" or "run_paused")
+                if (update.Type is "done" or "approval_required" or "run_paused" or "context_limit")
                     terminal = update;
                 else
                     execution.Publish(update);

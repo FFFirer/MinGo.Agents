@@ -65,12 +65,14 @@ public sealed class AgentLoop
                 }
                 if (!hasNext)
                 {
-                    if (reason != AgentLoopEndReason.ToolRoundLimit)
+                    if (reason == AgentLoopEndReason.Interrupted)
                         reason = AgentLoopEndReason.Completed;
                     break;
                 }
                 if (stream.Current.Type == "run_paused")
                     reason = AgentLoopEndReason.ToolRoundLimit;
+                if (stream.Current.Type == "context_limit")
+                    reason = AgentLoopEndReason.ContextLimit;
                 yield return stream.Current;
             }
         }
@@ -120,24 +122,37 @@ public sealed class AgentLoop
             {
                 AgentMessage assistant;
                 var roundTools = finishWithoutTools && round >= maxToolRounds ? [] : definitions;
-                using var modelSpan = AgentDiagnostics.Source.StartActivity("chat", System.Diagnostics.ActivityKind.Client);
-                modelSpan?.SetTag("gen_ai.request.model", model.Name);
+                var systemIndex = context.FindIndex(message => message.Role == "system");
+                var request = new ModelRequest(conversationId, systemIndex >= 0 ? context[systemIndex].Text : null,
+                    context.Where((_, index) => index != systemIndex).ToArray(), roundTools)
+                    { ReasoningEffort = reasoningEffort };
+                var budget = (provider.ContextLimits ?? ModelContextLimits.Default).Measure(request);
+                var repeated = ToolProgress.RepeatedRound(context, originalCount);
                 var modelCall = new ModelCall(Guid.NewGuid(), round, model.Provider, model.Name, DateTimeOffset.UtcNow)
                 {
                     StageId = stageId,
-                    SpanId = modelSpan?.SpanId.ToString(),
+                    ContextBudget = budget,
+                    RepeatedToolRound = repeated,
                     ReplayedToolIds = context.Where(message => message.Role == "tool")
                         .Select(message => message.Call!.Id).ToArray()
                 };
+                if (budget.Exceeded)
+                {
+                    modelCalls.Add(modelCall with { Status = "context_limit", EndedAt = DateTimeOffset.UtcNow });
+                    Progress = null;
+                    yield return new AgentEvent("context_limit") { RunId = runId, StageId = stageId };
+                    yield break;
+                }
+                if (repeated)
+                    yield return new AgentEvent("no_progress") { RunId = runId, StageId = stageId };
+                using var modelSpan = AgentDiagnostics.Source.StartActivity("chat", System.Diagnostics.ActivityKind.Client);
+                modelSpan?.SetTag("gen_ai.request.model", model.Name);
+                modelCall = modelCall with { SpanId = modelSpan?.SpanId.ToString() };
                 modelCalls.Add(modelCall);
                 var finished = false;
                 try
                 {
                     await checkpoint(ct);
-                    var systemIndex = context.FindIndex(message => message.Role == "system");
-                    var request = new ModelRequest(conversationId, systemIndex >= 0 ? context[systemIndex].Text : null,
-                        context.Where((_, index) => index != systemIndex).ToArray(), roundTools)
-                    { ReasoningEffort = reasoningEffort };
                     var deltas = Channel.CreateBounded<string>(new BoundedChannelOptions(16)
                     {
                         SingleReader = true,

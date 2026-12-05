@@ -8,7 +8,7 @@
   const time = value => value ? new Date(value).toLocaleString("zh-CN") : "—";
   const outcomes = values => Object.entries(values ?? {}).map(([key, value]) => ({
   completed: "成功", failed: "失败", cancelled: "取消", skipped: "跳过", unknown: "结果未知",
-  paused: "暂停", interrupted: "中断", running: "运行中", pending: "等待"
+  context_limit: "超出上下文预算", paused: "暂停", interrupted: "中断", running: "运行中", pending: "等待"
 }[key] ?? key) + " " + n(value)).join(" · ") || "—";
   const checkStatuses = { passed: "通过", failed: "失败", not_executed: "未执行", unknown: "结果未知" };
   const checks = $derived((run?.tools ?? []).filter(tool => tool.call.name === "workspace_check"));
@@ -94,6 +94,10 @@
           <summary>第 {call.round + 1} 次模型请求 · {call.responseModel ?? call.requestedModel}</summary>
           <p>{time(call.startedAt)} · {outcomes({ [call.status]: 1 })}</p>
           <p>输入 {n(call.usage?.input)} · 输出 {n(call.usage?.output)} · 首个输出 {n(call.firstOutputMs)} ms</p>
+          {#if call.contextBudget}
+            <p>估算输入 {n(call.contextBudget.estimatedInputTokens)} · 预留输出 {n(call.contextBudget.reservedOutputTokens)} · 上下文窗口 {n(call.contextBudget.windowTokens)} tokens</p>
+          {/if}
+          {#if call.repeatedToolRound}<p>连续两轮工具操作及结果相同</p>{/if}
           <p>上游请求 {call.upstreamId ?? "—"} · 价目版本 {call.cost?.priceVersion ?? "—"}</p>
           {#if call.replayedToolIds.length > 0}<p>回填工具调用 {call.replayedToolIds.join("、")}</p>{/if}
         </details>

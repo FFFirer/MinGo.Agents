@@ -38,6 +38,8 @@ public sealed record AgentEvent(string Type, string? Text = null)
 
 public interface IModelProvider
 {
+    ModelContextLimits? ContextLimits => null;
+
     Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta,
         CancellationToken cancellationToken);
 }
@@ -64,7 +66,8 @@ public enum AgentLoopEndReason
     ApprovalRequired,
     Cancelled,
     Failed,
-    Interrupted
+    Interrupted,
+    ContextLimit
 }
 
 public sealed record AgentLoopResult(AgentLoopEndReason Reason, string Output);

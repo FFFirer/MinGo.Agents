@@ -442,7 +442,9 @@ async function followExecution(id, state, { execution, path, body, createdAt }) 
       const response = await request(executionPath(id, execution.id) + "/events?offset=" + offset);
       turn.status = await readTurn(response, update => {
         offset++;
-        state.feedback = null;
+        if (update.type === "no_progress") {
+          state.feedback = { text: "连续两轮工具操作及结果相同，运行仍在继续。", level: "warning" };
+        }
         if (update.type === "stage_start") turn.stageName = update.text;
         if (update.type === "stage_done") turn.stageName = null;
         if (update.type === "delta") turn.text += update.text;

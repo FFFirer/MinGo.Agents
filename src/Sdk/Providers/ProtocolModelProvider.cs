@@ -23,8 +23,11 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
     internal bool DeepSeekThinking { get; init; }
 
     private sealed class BoundProvider(
+        ModelContextLimits contextLimits,
         Func<ModelRequest, Func<string, ValueTask>?, CancellationToken, Task<AgentMessage>> complete) : IModelProvider
     {
+        public ModelContextLimits ContextLimits => contextLimits;
+
         public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta,
             CancellationToken cancellationToken) => complete(request, onDelta, cancellationToken);
     }
@@ -46,7 +49,9 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
         var current = new ModelRouteBinding(id, model, selected.Id, revision);
         if (binding is not null && current != binding)
             throw new InvalidOperationException("The session's bound model route configuration has changed.");
-        return (current, new BoundProvider((request, onDelta, ct) =>
+        var limits = new ModelContextLimits(selected.ContextWindow ?? ModelContextLimits.Default.WindowTokens,
+            maxOutputTokens ?? selected.MaxOutputTokens ?? ModelContextLimits.Default.ReservedOutputTokens);
+        return (current, new BoundProvider(limits, (request, onDelta, ct) =>
         {
             if (request.ReasoningEffort is { } effort && selected.ReasoningEfforts?.Contains(effort) != true)
                 throw new InvalidOperationException("The bound model protocol does not support the session's reasoning effort.");
