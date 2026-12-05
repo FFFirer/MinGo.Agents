@@ -12,6 +12,8 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public Guid? ApprovalId { get; init; }
     public int Revision { get; init; }
     public ToolContinuation? Continuation { get; init; }
+    public int? ToolRoundBudget { get; init; }
+    public string? PauseReason { get; init; }
     public int StageIndex { get; init; }
     public IReadOnlyList<StageOutput> StageOutputs { get; init; } = [];
     public IReadOnlyList<ApprovalDecision> Decisions { get; init; } = [];

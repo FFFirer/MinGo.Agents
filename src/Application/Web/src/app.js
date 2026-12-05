@@ -102,7 +102,20 @@ function syncControls() {
   el("approval").hidden = !tool;
   el("approval-tool").textContent = tool ? tool.call.name + "\n" + tool.call.arguments : "";
   el("approve-tool").disabled = el("deny-tool").disabled = busy || modelMissing;
-  el("send").disabled = busy || Boolean(approval) || modelMissing || (existing ? !state.session : !selectedModelId || !harness);
+  const paused = state.session?.runs?.findLast(run => run.status === "paused");
+  const unknown = paused?.tools?.filter(tool => tool.status === "unknown") ?? [];
+  el("run-pause").hidden = !paused;
+  el("pause-reason").textContent = paused?.pauseReason === "tool_budget"
+    ? "工具轮数预算已用完，继续将补充一轮。"
+    : "运行已中断，可以从已保存的进度继续。";
+  el("pause-tools").hidden = !unknown.length;
+  el("pause-tools").textContent = unknown.length
+    ? "请先核对以下工具的实际影响。继续时将跳过这些调用。\n" +
+      unknown.map(tool => tool.call.name + " · " + tool.call.id + "\n" + tool.call.arguments).join("\n")
+    : "";
+  el("continue-run").textContent = unknown.length ? "已核对，继续运行" : "继续运行";
+  el("continue-run").disabled = busy || modelMissing;
+  el("send").disabled = busy || Boolean(approval || paused) || modelMissing || (existing ? !state.session : !selectedModelId || !harness);
   el("session-actions").hidden = !existing;
   el("session-actions-trigger").disabled = busy || !state.session;
   if (el("session-actions-trigger").disabled) setSessionActionsOpen(false);
@@ -371,13 +384,16 @@ function generate(id, state, submittedDraft, approval = null) {
   const executionId = createExecutionId();
   const base = "/sessions/" + id;
   const prompt = approval?.run.input ?? submittedDraft.trim();
+  const continuing = approval?.run.status === "paused";
   const pending = {
     createdAt: Date.now(),
     execution: { id: executionId, prompt },
-    path: approval ? base + "/runs/" + approval.run.id + "/decision" : base + "/turns",
-    body: approval
-      ? { executionId, id: approval.run.approvalId, revision: approval.run.revision, approved: approval.approved }
-      : { executionId, text: prompt }
+    path: approval ? base + "/runs/" + approval.run.id + (continuing ? "/continue" : "/decision") : base + "/turns",
+    body: continuing
+      ? { executionId, revision: approval.run.revision }
+      : approval
+        ? { executionId, id: approval.run.approvalId, revision: approval.run.revision, approved: approval.approved }
+        : { executionId, text: prompt }
   };
   sessionStorage.setItem(executionKey(id), JSON.stringify(pending));
   return followExecution(id, state, pending);
@@ -477,6 +493,12 @@ function decideApproval(buttonId, approved) {
 
 el("approve-tool").onclick = () => decideApproval("approve-tool", true);
 el("deny-tool").onclick = () => decideApproval("deny-tool", false);
+el("continue-run").onclick = () => {
+  if (el("continue-run").disabled) return;
+  const state = view(activeId);
+  const run = state.session?.runs?.findLast(item => item.status === "paused");
+  if (run) void generate(activeId, state, "", { run });
+};
 
 el("composer").onsubmit = async event => {
   event.preventDefault();

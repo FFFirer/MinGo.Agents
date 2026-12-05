@@ -119,8 +119,11 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
     public IAsyncEnumerable<AgentEvent> DecideAsync(Guid id, Guid runId, ApprovalDecision decision,
         CancellationToken ct = default) => ExecuteAsync(id, null, null, runId, decision, ct);
 
+    public IAsyncEnumerable<AgentEvent> ContinueAsync(Guid id, Guid runId, int revision,
+        CancellationToken ct = default) => ExecuteAsync(id, null, null, runId, null, ct, revision);
+
     private async IAsyncEnumerable<AgentEvent> ExecuteAsync(Guid id, string? prompt, string? taskId,
-        Guid? resumeId, ApprovalDecision? decision, [EnumeratorCancellation] CancellationToken ct)
+        Guid? resumeId, ApprovalDecision? decision, [EnumeratorCancellation] CancellationToken ct, int? revision = null)
     {
         if (resumeId is null) ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         Enter(id, running: true);
@@ -134,32 +137,44 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         var output = "";
         var stages = new List<HarnessStageRun>();
         var streamingOutput = false;
+        var stageIndex = 0;
+        var stageOutputs = new List<StageOutput>();
         var saved = false;
         AgentLoop? loop = null;
         try
         {
             session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
-            var paused = session.Runs.LastOrDefault(item => item.Status == "waiting_for_human");
+            session = session with { Runs = session.Runs.Select(RecoverInterrupted).ToArray() };
+            var paused = session.Runs.LastOrDefault(item => item.Status is "waiting_for_human" or "paused");
             if (resumeId is null && paused is not null) throw new SessionBusyException();
             AgentRun? previous = null;
             if (resumeId is not null)
             {
                 previous = session.Runs.FirstOrDefault(item => item.Id == resumeId) ?? throw new KeyNotFoundException();
-                var recorded = previous.Decisions.FirstOrDefault(item => item.Id == decision!.Id);
-                if (recorded is not null)
+                if (revision is { } expected)
                 {
-                    if (recorded != decision) throw new ApprovalConflictException();
-                    if (previous.Status == "waiting_for_human")
-                        yield return new AgentEvent("approval_required") { RunId = previous.Id };
-                    else
-                        yield return new AgentEvent("done") { RunId = previous.Id };
-                    yield break;
+                    if (previous.Status != "paused" || previous.Revision != expected || previous.Continuation is null)
+                        throw new ApprovalConflictException();
                 }
-                if (previous.Status != "waiting_for_human" || previous.ApprovalId != decision!.Id ||
-                    previous.Revision != decision.Revision || previous.Continuation is null)
-                    throw new ApprovalConflictException();
+                else
+                {
+                    var recorded = previous.Decisions.FirstOrDefault(item => item.Id == decision!.Id);
+                    if (recorded is not null)
+                    {
+                        if (recorded != decision) throw new ApprovalConflictException();
+                        if (previous.Status == "waiting_for_human")
+                            yield return new AgentEvent("approval_required") { RunId = previous.Id };
+                        else if (previous.Status == "paused")
+                            yield return new AgentEvent("run_paused") { RunId = previous.Id };
+                        else
+                            yield return new AgentEvent("done") { RunId = previous.Id };
+                        yield break;
+                    }
+                    if (previous.Status != "waiting_for_human" || previous.ApprovalId != decision!.Id ||
+                        previous.Revision != decision.Revision || previous.Continuation is null)
+                        throw new ApprovalConflictException();
+                }
             }
-            session = session with { Runs = session.Runs.Select(RecoverInterrupted).ToArray() };
 
             var input = previous?.Input ?? prompt!.Trim();
             var current = catalog;
@@ -203,8 +218,11 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 TraceId = trace?.TraceId.ToString(), PlanId = preset.Id, PlanVersion = preset.Version
             } : previous with
             {
-                Status = "running", ApprovalId = null, Continuation = null,
-                Decisions = [.. previous.Decisions, decision!]
+                Status = "running", ApprovalId = null, PauseReason = null, EndedAt = null,
+                Revision = revision.HasValue ? checked(previous.Revision + 1) : previous.Revision,
+                ToolRoundBudget = previous.PauseReason == "tool_budget"
+                    ? checked(previous.ToolRoundBudget!.Value + 1) : previous.ToolRoundBudget,
+                Decisions = decision is null ? previous.Decisions : [.. previous.Decisions, decision]
             };
             if (previous is not null)
             {
@@ -214,17 +232,19 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 if (stages.Count > 0)
                     stages[^1] = stages[^1] with { Status = "running" };
             }
+            stageIndex = previous?.StageIndex ?? 0;
+            stageOutputs.AddRange(previous?.StageOutputs ?? []);
             await SaveRunAsync(session, run, ct);
             yield return new AgentEvent("run_start") { RunId = run.Id };
             IReadOnlyList<HarnessStage?> plan = [null];
             if (preset is { Stages.Count: > 0 })
                 plan = preset.Stages;
-            var stageOutputs = previous?.StageOutputs.ToList() ?? [];
             IReadOnlyList<AgentMessage> toolMessages = [];
             var modelHistory = BuildModelHistory(session, history, preset.ReplayToolMessages);
             for (var index = previous?.StageIndex ?? 0; index < plan.Count; index++)
             {
                 ct.ThrowIfCancellationRequested();
+                stageIndex = index;
                 var stage = plan[index];
                 streamingOutput = index == plan.Count - 1;
                 var context = modelHistory.ToList();
@@ -242,6 +262,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 var stageTools = stage is null ? allowedTools : allowedTools
                     .Where(entry => stage.ToolNames.Contains(entry.Key, StringComparer.Ordinal))
                     .ToDictionary(StringComparer.Ordinal);
+                run = run with { ToolRoundBudget = run.ToolRoundBudget ?? stage?.MaxToolRounds ?? preset.MaxToolRounds };
                 var currentLoop = new AgentLoop();
                 loop = currentLoop;
                 var continuation = previous?.StageIndex == index ? previous.Continuation : null;
@@ -253,19 +274,23 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 }
 
                 await foreach (var update in currentLoop.RunAsync(id, run.Id, provider!, model, context, stageTools,
-                    stage?.MaxToolRounds ?? preset.MaxToolRounds, stageId: stage?.Id,
+                    run.ToolRoundBudget.Value, stageId: stage?.Id,
                     checkpoint: SaveProgressAsync, ct: ct,
                     resume: continuation, approved: decision?.Approved == true, requiresApproval: requiresApproval,
-                    reasoningEffort: session.ReasoningEffort))
+                    reasoningEffort: session.ReasoningEffort, pauseAtBudget: true,
+                    resumeApproval: decision is not null))
                 {
-                    if (currentLoop.Continuation is { } waiting)
+                    var budgetPaused = update.Type == "run_paused";
+                    if ((budgetPaused ? currentLoop.Progress : currentLoop.Continuation) is { } waiting)
                     {
-                        var approvalId = Guid.NewGuid();
+                        Guid? approvalId = budgetPaused ? null : Guid.NewGuid();
+                        var pauseStatus = budgetPaused ? "paused" : "waiting_for_human";
                         if (stage is not null)
-                            stages[^1] = stages[^1] with { Status = "waiting_for_human" };
+                            stages[^1] = stages[^1] with { Status = pauseStatus };
                         await SaveRunAsync(session, run with
                         {
-                            Status = "waiting_for_human", ApprovalId = approvalId, Revision = run.Revision + 1,
+                            Status = pauseStatus, ApprovalId = approvalId, Revision = checked(run.Revision + 1),
+                            PauseReason = budgetPaused ? "tool_budget" : null,
                             Continuation = waiting, StageIndex = index, StageOutputs = stageOutputs.ToArray(),
                             Stages = stages.ToArray(), ModelCalls = [.. modelCalls, .. currentLoop.ModelCalls.Select(PriceCall)],
                             Tools = [.. executions, .. currentLoop.Tools]
@@ -283,6 +308,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 modelCalls.AddRange(currentLoop.ModelCalls.Select(PriceCall));
                 executions.AddRange(currentLoop.Tools);
                 loop = null;
+                run = run with { Continuation = null, ToolRoundBudget = null };
                 if (streamingOutput)
                 {
                     output = currentLoop.Output;
@@ -302,6 +328,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
 
             Task SaveProgressAsync(CancellationToken token) => SaveRunAsync(session, run with
             {
+                Continuation = loop?.Progress, StageIndex = stageIndex, StageOutputs = stageOutputs.ToArray(),
                 Stages = stages.ToArray(), ModelCalls = [.. modelCalls, .. (loop?.ModelCalls ?? []).Select(PriceCall)],
                 Tools = [.. executions, .. (loop?.Tools ?? [])]
             }, token);
@@ -325,18 +352,24 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             {
                 if (!saved && run is not null && session is not null)
                 {
-                    var tools = executions.Concat(loop?.Tools ?? []).Select(MarkUnfinished).ToArray();
+                    var progress = loop?.Progress ?? run.Continuation;
+                    var tools = loop is null && progress is not null
+                        ? run.Tools : executions.Concat(loop?.Tools ?? []).ToArray();
+                    if (progress is null) tools = tools.Select(MarkUnfinished).ToArray();
                     var status = ct.IsCancellationRequested ? "cancelled" : "interrupted";
-                    if (stages.Count > 0 && stages[^1].Status is "running" or "waiting_for_human")
+                    if (progress is null && stages.Count > 0 && stages[^1].Status is "running" or "waiting_for_human")
                         stages[^1] = stages[^1] with { Status = status, EndedAt = DateTimeOffset.UtcNow };
                     using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    await SaveRunAsync(session, run with
+                    var interrupted = run with
                     {
-                        Status = status, Stages = stages.ToArray(), Tools = tools,
+                        Status = progress is null ? status : "running",
+                        Continuation = progress, StageIndex = stageIndex, StageOutputs = stageOutputs.ToArray(),
+                        Stages = stages.ToArray(), Tools = tools,
                         ModelCalls = [.. modelCalls, .. (loop?.ModelCalls ?? []).Select(PriceCall)],
                         Output = streamingOutput && loop is not null ? loop.Output : output,
                         EndedAt = DateTimeOffset.UtcNow
-                    }, cleanup.Token);
+                    };
+                    await SaveRunAsync(session, progress is null ? interrupted : RecoverInterrupted(interrupted), cleanup.Token);
                 }
             }
             finally
@@ -369,6 +402,20 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
     private static AgentRun RecoverInterrupted(AgentRun run)
     {
         if (run.Status != "running") return run;
+        if (run.Continuation is { } progress)
+        {
+            static ToolExecution PreservePending(ToolExecution tool) =>
+                tool.Status == "running" ? tool with { Status = "unknown" } : tool;
+
+            return run with
+            {
+                Status = "paused", PauseReason = "interrupted", Revision = checked(run.Revision + 1),
+                Continuation = progress with { Pending = progress.Pending.Select(PreservePending).ToArray() },
+                Tools = run.Tools.Select(PreservePending).ToArray(),
+                Stages = run.Stages.Select(stage => stage.Status == "running"
+                    ? stage with { Status = "paused" } : stage).ToArray()
+            };
+        }
         var ended = DateTimeOffset.UtcNow;
         return run with
         {

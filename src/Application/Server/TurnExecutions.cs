@@ -61,7 +61,7 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
         {
             await foreach (var update in execute(execution.Token))
             {
-                if (update.Type is "done" or "approval_required")
+                if (update.Type is "done" or "approval_required" or "run_paused")
                     terminal = update;
                 else
                     execution.Publish(update);
@@ -75,7 +75,7 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
                 OperationCanceledException when execution.Token.IsCancellationRequested => new("error", "生成超时或服务正在关闭。"),
                 SessionBusyException => new("error", "此会话正在处理另一项操作。"),
                 KeyNotFoundException => new("error", "会话或运行记录不存在。"),
-                ApprovalConflictException => new("error", "审批已经变更或待执行工具已不可用，请刷新会话。"),
+                ApprovalConflictException => new("error", "运行状态已变更或待执行工具已不可用，请刷新会话。"),
                 TurnCapacityException { Code: "provider_capacity" } => new("error", "此模型提供商正在处理较多请求，请稍后重试。"),
                 TurnCapacityException => new("error", "服务正在处理较多请求，请稍后重试。"),
                 _ => new("error", "生成失败，请检查模型配置后重试。")

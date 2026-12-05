@@ -15,6 +15,7 @@ public sealed class AgentLoop
     public IReadOnlyList<ToolExecution> Tools => executions.AsReadOnly();
     public IReadOnlyList<AgentMessage> ToolMessages { get; private set; } = [];
     public ToolContinuation? Continuation { get; private set; }
+    public ToolContinuation? Progress { get; private set; }
     public string Output => response.ToString();
     /// <summary>The outcome after the stream ends or its enumerator is disposed.</summary>
     public AgentLoopResult? Result { get; private set; }
@@ -30,7 +31,8 @@ public sealed class AgentLoop
         int maxToolRounds = 3, bool finishWithoutTools = true, string? stageId = null,
         Func<CancellationToken, Task>? checkpoint = null, Func<ModelCall, ModelCost?>? price = null,
         [EnumeratorCancellation] CancellationToken ct = default, ToolContinuation? resume = null,
-        bool approved = false, Func<ToolCall, bool>? requiresApproval = null, string? reasoningEffort = null)
+        bool approved = false, Func<ToolCall, bool>? requiresApproval = null, string? reasoningEffort = null,
+        bool pauseAtBudget = false, bool resumeApproval = true)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxToolRounds);
         if (Interlocked.Exchange(ref started, 1) != 0)
@@ -41,7 +43,7 @@ public sealed class AgentLoop
         {
             await using var stream = ExecuteLoopAsync(conversationId, runId, provider, model, messages, allowedTools,
                 maxToolRounds, finishWithoutTools, stageId, checkpoint, price, ct, resume, approved, requiresApproval,
-                reasoningEffort).GetAsyncEnumerator();
+                reasoningEffort, pauseAtBudget, resumeApproval).GetAsyncEnumerator();
             while (true)
             {
                 bool hasNext;
@@ -63,9 +65,12 @@ public sealed class AgentLoop
                 }
                 if (!hasNext)
                 {
-                    reason = AgentLoopEndReason.Completed;
+                    if (reason != AgentLoopEndReason.ToolRoundLimit)
+                        reason = AgentLoopEndReason.Completed;
                     break;
                 }
+                if (stream.Current.Type == "run_paused")
+                    reason = AgentLoopEndReason.ToolRoundLimit;
                 yield return stream.Current;
             }
         }
@@ -86,16 +91,25 @@ public sealed class AgentLoop
         AgentModel model, IReadOnlyList<AgentMessage> messages, IReadOnlyDictionary<string, AgentTool> allowedTools,
         int maxToolRounds, bool finishWithoutTools, string? stageId, Func<CancellationToken, Task>? checkpoint,
         Func<ModelCall, ModelCost?>? price, [EnumeratorCancellation] CancellationToken ct, ToolContinuation? resume,
-        bool approved, Func<ToolCall, bool>? requiresApproval, string? reasoningEffort)
+        bool approved, Func<ToolCall, bool>? requiresApproval, string? reasoningEffort,
+        bool pauseAtBudget, bool resumeApproval)
     {
         checkpoint ??= _ => Task.CompletedTask;
         var context = (resume?.Context ?? messages).ToList();
         var originalCount = resume?.OriginalMessageCount ?? context.Count;
         var definitions = allowedTools.Values.Select(tool => tool.Definition).ToArray();
         var resumeRound = resume?.Round;
+        Progress = resume;
+        if (resume?.Pending.Count == 0) resume = null;
         for (var round = resumeRound ?? 0; ; round++)
         {
             ct.ThrowIfCancellationRequested();
+            if (pauseAtBudget && definitions.Length > 0 && round >= maxToolRounds)
+            {
+                Progress = new(round, originalCount, context.ToArray(), []);
+                yield return new AgentEvent("run_paused") { RunId = runId, StageId = stageId };
+                yield break;
+            }
             var first = executions.Count;
             if (resume is not null)
             {
@@ -199,6 +213,7 @@ public sealed class AgentLoop
                 var calls = assistant.ToolCalls;
                 if (calls.Count == 0)
                 {
+                    Progress = null;
                     response.Append(assistant.Text);
                     ToolMessages = context.Skip(originalCount).ToArray();
                     break;
@@ -210,14 +225,24 @@ public sealed class AgentLoop
                     throw new InvalidOperationException("Provider returned invalid tool call IDs.");
 
                 executions.AddRange(calls.Select(call => new ToolExecution(round, call, "pending") { SourceModelCallId = modelCall.Id, StageId = stageId }));
-                await checkpoint(ct);
                 context.Add(assistant with { ModelResponse = null });
+                SaveToolProgress(round, first);
+                await checkpoint(ct);
             }
             for (var index = first; index < executions.Count; index++)
             {
                 ct.ThrowIfCancellationRequested();
                 var execution = executions[index];
-                var decided = round == resumeRound && index == 0;
+                var decided = resumeApproval && round == resumeRound && index == 0;
+                if (execution.Status == "unknown")
+                {
+                    context.Add(new AgentMessage("tool",
+                        "Outcome unknown after interruption. Do not repeat this call. Ask the user if further verification is needed.",
+                        execution.Call) { ToolError = true });
+                    SaveToolProgress(round, index + 1);
+                    await checkpoint(ct);
+                    continue;
+                }
                 if (!decided && allowedTools.ContainsKey(execution.Call.Name) &&
                     HasObjectArguments(execution.Call.Arguments) && requiresApproval?.Invoke(execution.Call) == true)
                 {
@@ -231,6 +256,7 @@ public sealed class AgentLoop
                     execution = execution with { Status = "denied", Result = "Tool execution denied.", EndedAt = DateTimeOffset.UtcNow };
                     executions[index] = execution;
                     context.Add(new AgentMessage("tool", execution.Result, execution.Call) { ToolError = true });
+                    SaveToolProgress(round, index + 1);
                     await checkpoint(ct);
                     yield return new AgentEvent("tool") { RunId = runId, StageId = stageId, Execution = execution };
                     continue;
@@ -238,6 +264,7 @@ public sealed class AgentLoop
 
                 execution = execution with { Status = "running", StartedAt = DateTimeOffset.UtcNow };
                 executions[index] = execution;
+                SaveToolProgress(round, index);
                 await checkpoint(ct);
                 yield return new AgentEvent("tool_start") { RunId = runId, StageId = stageId, Execution = execution };
                 using var toolSpan = AgentDiagnostics.Source.StartActivity("execute_tool");
@@ -248,16 +275,23 @@ public sealed class AgentLoop
                 toolSpan?.Stop();
                 AgentDiagnostics.Record(execution);
                 executions[index] = execution;
-                await checkpoint(ct);
                 context.Add(new AgentMessage("tool", execution.Result!, execution.Call)
                 {
                     ToolError = execution.Status == "failed"
                 });
+                SaveToolProgress(round, index + 1);
+                await checkpoint(ct);
                 yield return new AgentEvent("tool", execution.Call.Name + " · " + execution.Result)
                 {
                     RunId = runId, StageId = stageId, Execution = execution
                 };
             }
+        }
+
+        void SaveToolProgress(int round, int next)
+        {
+            var pending = executions.Skip(next).ToArray();
+            Progress = new(pending.Length == 0 ? round + 1 : round, originalCount, context.ToArray(), pending);
         }
 
         if (response.Length == 0)

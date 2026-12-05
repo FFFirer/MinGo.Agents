@@ -41,6 +41,11 @@
           <button id="approve-tool" type="button">批准执行</button>
           <button id="deny-tool" type="button">拒绝执行</button>
         </section>
+        <section id="run-pause" aria-label="运行暂停" hidden>
+          <p id="pause-reason"></p>
+          <pre id="pause-tools" hidden></pre>
+          <button id="continue-run" type="button">继续运行</button>
+        </section>
         <form id="composer">
           <textarea disabled name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required></textarea>
           <div class="composer-actions">

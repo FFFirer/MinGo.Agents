@@ -8,7 +8,7 @@
   const time = value => value ? new Date(value).toLocaleString("zh-CN") : "—";
   const outcomes = values => Object.entries(values ?? {}).map(([key, value]) => ({
   completed: "成功", failed: "失败", cancelled: "取消", skipped: "跳过", unknown: "结果未知",
-  interrupted: "中断", running: "运行中", pending: "等待"
+  paused: "暂停", interrupted: "中断", running: "运行中", pending: "等待"
 }[key] ?? key) + " " + n(value)).join(" · ") || "—";
   const checkStatuses = { passed: "通过", failed: "失败", not_executed: "未执行", unknown: "结果未知" };
   const checks = $derived((run?.tools ?? []).filter(tool => tool.call.name === "workspace_check"));
@@ -49,6 +49,12 @@
     <header><h2>单轮 Inspect</h2><button onclick={close}>关闭</button></header>
     {#if error}<p role="alert">{error}</p>{:else}{#if !run}<p role="status">加载中…</p>{:else}
       <p>{outcomes({ [run.status]: 1 })} · {time(run.startedAt)}</p>
+      {#if run.pauseReason}
+        <p>{run.pauseReason === "tool_budget" ? "工具轮数预算已用完" : "运行中断，可从检查点继续"}</p>
+      {/if}
+      {#if run.tools?.some(tool => tool.status === "unknown")}
+        <p>请核对结果未知工具的实际影响。</p>
+      {/if}
       <a href={"/sessions/" + target.session}>打开会话</a>
       <section aria-label="构建与测试检查">
         <h3>构建与测试检查</h3>

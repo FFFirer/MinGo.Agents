@@ -223,6 +223,7 @@ internal static class AgentApi
 
         api.MapPost("/sessions/{id:guid}/turns", StartTurn);
         api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/decision", StartDecision);
+        api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/continue", StartContinuation);
         api.MapGet("/sessions/{id:guid}/execution", (Guid id, TurnExecutions turns) => new { execution = turns.Current(id) });
         api.MapGet("/sessions/{id:guid}/executions/{executionId:guid}/events", StreamExecutionAsync);
         api.MapPost("/sessions/{id:guid}/executions/{executionId:guid}/stop",
@@ -308,6 +309,15 @@ internal static class AgentApi
             ct => agent.DecideAsync(id, runId, decision, ct));
     }
 
+    private static IResult StartContinuation(Guid id, Guid runId, ContinueRequest request, AgentRuntime agent,
+        TurnExecutions turns)
+    {
+        if (request.Revision <= 0)
+            return Results.BadRequest(new { message = "请提供有效的暂停版本。" });
+        return StartExecution(id, request.ExecutionId, null, turns,
+            ct => agent.ContinueAsync(id, runId, request.Revision, ct));
+    }
+
     private static IResult StartExecution(Guid id, Guid executionId, string? prompt, TurnExecutions turns,
         Func<CancellationToken, IAsyncEnumerable<AgentEvent>> execute)
     {
@@ -365,6 +375,7 @@ internal static class AgentApi
             .Select(item => new { item.Id, item.Name, item.Root }).ToArray() };
     }
     internal sealed record RenameSession(string? Title);
+    internal sealed record ContinueRequest(int Revision, Guid ExecutionId);
     internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved, Guid ExecutionId);
     internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default);
 }
