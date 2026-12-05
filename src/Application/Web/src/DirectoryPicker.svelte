@@ -12,8 +12,6 @@
   function setTypedPath(value) { typedPath = typeof value === "function" ? value(typedPath) : value; }
   let error = $state.raw("");
   function setError(value) { error = typeof value === "function" ? value(error) : value; }
-  let expanded = $state.raw(false);
-  function setExpanded(value) { expanded = typeof value === "function" ? value(expanded) : value; }
   let list = $state(null);
   let searchBox = $state(null);
   $effect(() => {
@@ -95,26 +93,34 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Keyboard events delegate from the interactive descendants.) -->
-<div role="group" aria-label="目录选择" class="tool-config host-directory-picker" onkeydown={handleKey} onfocusout={event => { if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false); }}>
+<div role="group" aria-label="目录选择" class="host-directory-picker" onkeydown={handleKey}>
     <div class="host-directory-row">
-      <button type="button" disabled={busy || listing?.parent == null} onclick={() => { searchBox?.focus(); navigate(listing.parent); }}>上一级</button>
-      <input bind:this={searchBox} aria-label="Host 目录路径或筛选词" value={typedPath} placeholder="输入路径或筛选目录" autoComplete="off" onfocus={() => setExpanded(true)} oninput={event => input(event.currentTarget.value)} onkeydown={event => {
+      <button class="directory-up" type="button" aria-label="上一级" title="上一级 (Alt+↑)" disabled={busy || listing?.parent == null} onclick={() => { searchBox?.focus(); navigate(listing.parent); }}>↑</button>
+      <input bind:this={searchBox} aria-label="目录路径或筛选词" value={typedPath} placeholder="输入路径或筛选目录" autocomplete="off" oninput={event => input(event.currentTarget.value)} onkeydown={event => {
         if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.isComposing) return;
         event.preventDefault();
         if (query && matches.length) navigate(matches[0].path);
-        else confirm();
+        else if (typedPath.trim()) navigate(typedPath.trim());
       }} />
     </div>
-    {#if error}<p role="alert">{error}</p>{/if}
-    {#if !listing && !error}<p role="status">正在读取目录…</p>{/if}
-    {#if listing && expanded}
-      <ul class="tool-list" bind:this={list} aria-label="当前目录列表">
-        {#each matches as item (item.path)}<li><button type="button" onclick={() => { searchBox?.focus(); navigate(item.path); }}>{item.name}</button></li>{/each}
+    <div class="directory-pane">
+      <div class="directory-column">名称</div>
+      <ul class="directory-list" bind:this={list} aria-label="当前目录列表">
+        {#each matches as item (item.path)}
+          <li>
+            <button type="button" onclick={() => { searchBox?.focus(); navigate(item.path); }}>
+              <span class="directory-icon" aria-hidden="true"></span>
+              <span class="directory-name" title={item.name}>{item.name}</span>
+            </button>
+          </li>
+        {/each}
       </ul>
-      {#if matches.length === 0}<p role="status">没有匹配的子目录。</p>{/if}
-    {/if}
-    <footer class="workspace-dialog-footer">
-      <button type="button" disabled={busy} onclick={onCancel}>取消选择</button>
-      <button type="button" disabled={busy || !typedPath.trim()} onclick={confirm}>{confirmLabel}</button>
+      {#if error}<p class="directory-message" role="alert">{error}</p>
+      {:else if !listing}<p class="directory-message" role="status">正在读取目录…</p>
+      {:else if matches.length === 0}<p class="directory-message" role="status">{query ? "没有匹配的子目录。" : "此目录没有子目录。"}</p>{/if}
+    </div>
+    <footer class="directory-actions">
+      <button type="button" disabled={busy} onclick={onCancel}>取消</button>
+      <button class="directory-confirm" type="button" disabled={busy || !typedPath.trim()} onclick={confirm}>{confirmLabel}</button>
     </footer>
   </div>

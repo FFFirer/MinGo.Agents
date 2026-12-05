@@ -39,11 +39,25 @@
 .workspace-directory > section { padding: .85rem; border: 1px solid #dce7e0; border-radius: .65rem; }
 .workspace-directory code { overflow-wrap: anywhere; }
 .workspace-directory .tool-list { max-height: 14rem; overflow: auto; }
-.host-directory-picker .tool-list { max-height: 14rem; overflow: auto; }
-.host-directory-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem; align-items: center; }
-.host-directory-row input { width: 100%; min-width: 0; }
-.workspace-dialog-footer { display: flex; justify-content: flex-end; gap: .5rem; }
-.host-directory-picker .tool-list button:focus-visible { outline-offset: -2px; }
+.host-directory-picker { display: grid; gap: .5rem; font-size: .875rem; }
+.host-directory-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: .375rem; }
+.host-directory-row .directory-up,
+.host-directory-row input { min-width: 0; height: 2rem; border: 1px solid #d1ded6; border-radius: .3rem; background: white; }
+.host-directory-row .directory-up { padding: 0; font-size: 1.125rem; }
+.host-directory-row input { width: 100%; padding: 0 .5rem; font: inherit; }
+.directory-pane { display: flex; flex-direction: column; height: clamp(7rem, 45dvh, 15rem); overflow: hidden; border: 1px solid #d1ded6; border-radius: .3rem; background: white; }
+.directory-column { padding: .2rem .5rem; border-bottom: 1px solid #d1ded6; background: #f3f7f4; }
+.directory-list { min-height: 0; overflow: auto; list-style: none; margin: 0; padding: .125rem; }
+.directory-list button { display: flex; align-items: center; gap: .5rem; width: 100%; min-height: 1.75rem; padding: .15rem .375rem; border: 0; border-radius: .2rem; background: transparent; text-align: start; }
+.directory-list button:hover,
+.directory-list button:focus-visible { background: #e7f1eb; outline-offset: -2px; }
+.directory-icon { position: relative; flex: 0 0 .95rem; height: .625rem; margin-top: .15rem; border-radius: .12rem; background: #edbd57; }
+.directory-icon::before { content: ""; position: absolute; inset: -.15rem auto auto 0; width: 50%; height: .25rem; border-radius: .1rem; background: inherit; }
+.directory-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.directory-message { margin: .35rem .5rem; overflow-wrap: anywhere; overflow: auto; }
+.directory-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .375rem; }
+.directory-actions button { padding: .25rem .65rem; border-radius: .3rem; }
+.directory-actions .directory-confirm { background: #205f4e; color: white; }
 .directory-breadcrumbs { display: flex; flex-wrap: wrap; gap: .25rem; }
 .directory-breadcrumbs button { max-width: 100%; overflow-wrap: anywhere; }
 .missing-page { padding: 2rem; }

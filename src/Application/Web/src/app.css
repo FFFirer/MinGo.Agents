@@ -84,6 +84,9 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
 .picker-add { margin-top: .4rem; width: 100%; text-align: start; }
 .workspace-dialog { width: min(34rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); border: 1px solid #d1ded6; border-radius: .75rem; }
 .workspace-dialog::backdrop { background: #182b2866; }
+.composer-workspace-dialog { position: fixed; inset: 0; margin: auto; overflow: auto; padding: .75rem; background: #fff; color: #182b28; }
+.composer-workspace-dialog h2 { margin: 0 0 .5rem; font-size: 1rem; }
+.composer-workspace-dialog > p { margin: .35rem 0; font-size: .875rem; }
 .workspace-dialog fieldset { border: 0; padding: 0; min-width: 0; }
 .workspace-dialog .tool-list { max-height: 35dvh; overflow: auto; }
 .workspace-dialog code { overflow-wrap: anywhere; }
