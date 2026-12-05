@@ -118,13 +118,11 @@ function show(state) {
     return;
   }
   el("title").textContent = state.session?.title ?? (activeId ? "会话" : "新会话");
-  const route = state.session?.route;
   const harnessId = state.session?.harnessId ?? state.harnessId;
   const tag = el("session-harness");
   tag.textContent = harnessName(harnessId) ?? "";
   tag.title = tag.textContent;
   tag.hidden = !tag.textContent;
-  el("provider").textContent = [state.session?.modelId, route?.protocol].filter(Boolean).join(" · ");
   el("prompt").value = state.draft;
   const transcript = el("transcript");
   const follow = displayedId !== activeId ||

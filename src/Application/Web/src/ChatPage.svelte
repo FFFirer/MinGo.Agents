@@ -10,7 +10,6 @@
         <div class="page-title">
           {@render navigationToggle?.()}
           <div class="chat-heading"><span id="session-harness" hidden></span><h1 id="title">新会话</h1></div>
-          <small id="provider"></small>
         </div>
         <div id="session-actions" class="session-actions" hidden>
           <button id="session-actions-trigger" type="button" aria-label="更多操作" title="更多操作" aria-expanded="false" aria-controls="session-actions-panel">⋯</button>
