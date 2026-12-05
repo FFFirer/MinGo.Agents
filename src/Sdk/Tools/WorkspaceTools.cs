@@ -202,11 +202,11 @@ public sealed class WorkspaceTools
         foreach (var part in relative.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
         {
             if (part == ".") continue;
-            if (!Visible(part) || part.Contains(':') || part.EndsWith('.') || part.EndsWith(' ') ||
+            if (IsExcludedName(part) || part.Contains(':') || part.EndsWith('.') || part.EndsWith(' ') ||
                 part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                 throw new ArgumentException();
             path = Path.Combine(path, part);
-            if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) != 0)
+            if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0)
                 throw new ArgumentException();
         }
         return path;
@@ -215,14 +215,14 @@ public sealed class WorkspaceTools
     private static IEnumerable<string> Entries(string directory) =>
         Directory.EnumerateFileSystemEntries(directory, "*", new EnumerationOptions
         {
-            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System,
+            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System,
             IgnoreInaccessible = true
-        }).Where(path => Visible(Path.GetFileName(path)));
+        }).Where(path => !IsExcludedName(Path.GetFileName(path)));
 
-    private static bool Visible(string name) => !name.StartsWith('.') &&
-        !name.Equals("node_modules", StringComparison.OrdinalIgnoreCase) &&
-        !name.Equals("bin", StringComparison.OrdinalIgnoreCase) &&
-        !name.Equals("obj", StringComparison.OrdinalIgnoreCase);
+    private static bool IsExcludedName(string name) =>
+        name.Equals("node_modules", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("obj", StringComparison.OrdinalIgnoreCase);
 
     private static async Task<byte[]> ReadAsync(string path, CancellationToken ct)
     {

@@ -229,13 +229,9 @@ public sealed class AgentLoop
             return execution with { Status = "completed", Result = output };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (System.Text.Json.JsonException)
+        catch (Exception exception)
         {
-            return execution with { Status = "failed", Result = "Invalid tool arguments." };
-        }
-        catch (Exception)
-        {
-            return execution with { Status = "failed", Result = "Tool execution failed." };
+            return execution with { Status = "failed", Result = exception.Message };
         }
     }
 

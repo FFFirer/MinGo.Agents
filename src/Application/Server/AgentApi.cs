@@ -80,7 +80,7 @@ internal static class AgentApi
                 var items = directory.EnumerateDirectories("*", new EnumerationOptions
                     {
                         IgnoreInaccessible = true,
-                        AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint
+                        AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint
                     }).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
                     .Select(item => new { name = item.Name, path = item.FullName }).ToArray();
                 return Results.Ok(new { path = directory.FullName, parent = directory.Parent?.FullName ?? "", ancestors, items });
