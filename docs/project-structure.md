@@ -10,7 +10,7 @@ Server 引用 Harness、Providers 和 Tools。Embedded 引用 Harness 和 Provid
 
 宿主提供模型、全局工具、会话存储和工作区工具解析器。Harness 根据会话选择模型和预设，组合历史、场景指令、阶段输入、可用工具及轮数上限，再交给 Core 的 AgentLoop 执行。Core 使用同一组工具向模型声明能力并分派调用。
 
-工具的操作语义由实现维护。例如 WorkspaceTools 负责将文件操作限制在绑定目录中，并在编辑时核对版本。HarnessPreset 使用稳定工具名表达场景权限。Research 和 Coding 共用读取实现，Coding 还允许编辑和检查。每个阶段只能从预设允许且宿主已提供的工具中选择。Research Brief 的撰写阶段工具集为空。没有预设的会话沿用宿主全局工具集。
+工具的操作语义由实现维护。例如 WorkspaceTools 负责将文件操作限制在绑定目录中，并在编辑时核对版本。HarnessDefinition 使用稳定工具名表达场景权限。Research 和 Coding 共用读取实现，Coding 还允许编辑和检查。每个阶段只能从预设允许且宿主已提供的工具中选择。Research Brief 的撰写阶段工具集为空。所有会话绑定 Harness，只能调用执行计划允许且全局可用的工具。
 
 ## 目标模块与源码去向
 
@@ -18,7 +18,7 @@ Server 引用 Harness、Providers 和 Tools。Embedded 引用 Harness 和 Provid
 | --- | --- | --- |
 | src/Sdk/Core | 保留 AgentLoop、Contracts、AgentTool、Usage | 定义模型与工具接口，驱动单轮循环 |
 | src/Sdk/Providers | Core/Providers.cs、ProtocolModelProvider.cs 和 Server 中的协议发现逻辑 | 引用 Core。供应商配置选择端点、认证与模型，协议适配器负责请求编码、流式解码和工具调用。凭据保管留在 Server |
-| src/Sdk/Harness.Abstractions | 从 HarnessPreset 和运行记录提炼执行契约 | 引用 Core。定义执行配置、版本化快照、审批与存储接口 |
+| src/Sdk/Harness.Abstractions | 从 HarnessDefinition 和运行记录提炼执行契约 | 引用 Core。定义执行配置、版本化快照、审批与存储接口 |
 | src/Sdk/Harness | 演进现有 Harness 为可嵌入 SDK | 引用 Harness.Abstractions。模块向 Builder 注册能力，配置编译为计划，会话绑定计划，每次执行产生可取消、可观察的 Run |
 | src/Hosting | 从 Harness 分出应用会话目录、运行查询和准入协调 | 引用 Harness 与 Invocation。管理应用标识及公开事件，把本地执行委托给 SDK |
 | src/Sdk/Tools | WorkspaceTools、WebTools | 仅引用 Core。实现工作区操作、网页检索和内容读取，分别接收工作区根目录或网络访问配置 |

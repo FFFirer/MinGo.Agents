@@ -25,7 +25,7 @@ if (page.kind === "redirect") {
   document.title = title === "MinGo Agent" ? title : title + " · MinGo Agent";
   mount(AppLayout, { target: document.getElementById("app"), props: { Content, Sidebar, page } });
   flushSync();
-  if (page.kind === "chat") (await import("./app.js")).startChat(page.id);
+  if (page.kind === "chat") (await import("./app.js")).startChat(page);
   if (page.kind.startsWith("provider-")) (await import("./settings.js")).startSettings(page);
 }
 

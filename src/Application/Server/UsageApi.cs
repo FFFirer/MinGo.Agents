@@ -25,7 +25,7 @@ internal static class UsageApi
         if (!TimeZoneInfo.TryFindSystemTimeZoneById(timeZone ?? "UTC", out var zone))
             return Results.BadRequest(new { message = "无效的时区。" });
         var sessions = await agent.ListAsync(ct);
-        var titles = sessions.ToDictionary(session => session.Id, session => session.Title);
+        var sessionById = sessions.ToDictionary(session => session.Id);
         var runs = sessions.Where(session => sessionId is null || session.Id == sessionId)
             .SelectMany(session => session.Runs.Select(run => (session.Id, Run: run))).ToArray();
         var calls = runs.SelectMany(row => row.Run.ModelCalls.Select(call => new CallRow(row.Id, row.Run.Id, call)))
@@ -46,7 +46,7 @@ internal static class UsageApi
                 .Select(group => new { group.Key.Provider, group.Key.Model, usage = Summarize(group) }),
             sessions = calls.GroupBy(row => row.SessionId).Select(group => new
             {
-                id = group.Key, title = titles[group.Key], usage = Summarize(group)
+                id = group.Key, sessionById[group.Key].HarnessId, title = sessionById[group.Key].Title, usage = Summarize(group)
             }),
             tools = tools.GroupBy(row => row.Tool.Call.Name).Select(group => new
             {

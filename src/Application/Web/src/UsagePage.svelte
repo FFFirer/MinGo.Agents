@@ -102,7 +102,10 @@
       label: row.model + " · " + row.provider, select: { model: row.model, provider: row.provider } })));
   const count = $derived(tab === "tools" ? data?.toolCount : data?.callCount);
   const sessionTitles = $derived(new Map(data?.sessions.map(row => [row.id, row.title])));
-  const sessionLink = id => ({ href: sessionPath(id), label: sessionTitles.get(id) || id });
+  const sessionLink = id => ({
+    href: sessionPath(id, data?.sessions.find(row => row.id === id)?.harnessId),
+    label: sessionTitles.get(id) || id
+  });
 </script>
 
 <svelte:window onpopstate={() => { target = readTarget(); }} />

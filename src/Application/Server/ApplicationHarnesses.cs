@@ -1,16 +1,19 @@
 using MinGo.Agents.Harness;
 
-internal static class ApplicationPresets
+internal static class ApplicationHarnesses
 {
     private static readonly IReadOnlyList<string> ResearchTools = Array.AsReadOnly(new[]
         { "web_search", "web_fetch", "workspace_list", "workspace_search", "workspace_read" });
 
-    public static IReadOnlyList<HarnessPreset> BuiltIn { get; } = Array.AsReadOnly(new[]
+    public const string DefaultId = "general";
+
+    public static IReadOnlyList<HarnessDefinition> BuiltIn { get; } = Array.AsReadOnly(new[]
     {
-        new HarnessPreset("research", "Research",
+        new HarnessDefinition(DefaultId, "通用", "", ["utc_time", "web_search", "web_fetch"], 8),
+        new HarnessDefinition("research", "Research",
             "Research the question using available evidence. Cite sources you actually inspected, distinguish findings from inference, and disclose gaps. If retrieval tools are unavailable, say so and do not claim to have searched.",
             ResearchTools, 8),
-        new HarnessPreset("research-brief", "Research Brief",
+        new HarnessDefinition("research-brief", "Research Brief",
             "Answer using inspected evidence. Distinguish findings from inference and disclose gaps.",
             ResearchTools, 8)
         {
@@ -22,7 +25,7 @@ internal static class ApplicationPresets
                     [], 0)
             })
         },
-        new HarnessPreset("coding", "Coding",
+        new HarnessDefinition("coding", "Coding",
             "Inspect the project before proposing changes. Keep edits focused, and report actual changes and verification results. If workspace or verification tools are unavailable, state what you could not inspect, modify, or verify.",
             Array.AsReadOnly(new[] { "workspace_list", "workspace_search", "workspace_read", "workspace_edit", "workspace_check" }), 12)
     });

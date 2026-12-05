@@ -4,7 +4,7 @@
 
 ## 项目架构
 
-SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Application 指向 SDK。嵌入宿主通过 `AgentRuntime` 的 `presets` 参数显式注册预设。独立应用在 Server 装配 Research、Research Brief 和 Coding。
+SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Application 指向 SDK。嵌入宿主通过 `AgentRuntime` 的 `harnesses` 参数显式注册预设。独立应用在 Server 装配 Research、Research Brief 和 Coding。
 
 - Pi Coding Agent 的 SDK 暴露进程内会话、模型和工具，调用方可以订阅运行事件。这里用 `AgentRuntime` 和 `IAsyncEnumerable<AgentEvent>` 提供对应的进程内入口，存储通过 `ISessionStore` 注入。[Pi Coding Agent SDK](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md)
 - OpenCode v2 把服务端能力通过面向资源的客户端和事件流暴露给交互层。这里将模型与会话作为 HTTP 资源，Web UI 使用同一套公开 API，通过 SSE 读取每轮事件。[OpenCode v2 官方仓库中的客户端说明](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/plugin/skill/opencode.md)
@@ -116,13 +116,13 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 
 在 **设置 → 工作区** 启用 Workspace Feature，可添加多个目录。新增工作区默认可用于会话。新建 Research 或 Coding 会话时可选择一个工作区，绑定随会话保存。Research 只允许列出目录、搜索内容和读取文件。内置 Coding 预设允许调用 `workspace_edit`，编辑仍要求提供读取结果中的版本哈希。Agent 可通过 `workspace_check` 选择 .NET 或 npm 的构建或测试，并传入工作区内的目标路径。检查进程继承服务权限，可执行项目自己的构建逻辑。停用工作区或关闭 Feature 后，新一轮将无法调用相应工具。
 
-服务器也可通过依赖注入注册扩展工具。嵌入宿主可通过 `AgentRuntime` 的 `tools` 和 `presets` 参数提供工具和预设，通过 `CreateAsync(modelId, title, presetId, ct)` 创建会话。预设按注册名限制工具，工具结果继续写入结构化运行记录。
+服务器也可通过依赖注入注册扩展工具。嵌入宿主可通过 `AgentRuntime` 的 `tools` 和 `harnesses` 参数提供工具和预设，通过 `CreateAsync(modelId, title, harnessId, ct: ct)` 创建会话。预设按注册名限制工具，工具结果继续写入结构化运行记录。
 
 ### 阶段编排
 
-`HarnessPreset.Stages` 按声明顺序执行。每个阶段有自己的指令、工具白名单和轮数上限，所有阶段沿用会话的模型。阶段工具须属于预设白名单，阶段轮数之和须在预设上限内。此前阶段的文本作为参考材料交给后续阶段，最后一个阶段流式返回答复并写入对话历史。Research Brief 使用「收集证据 → 撰写简报」两阶段。
+`HarnessDefinition.Stages` 按声明顺序执行。每个阶段有自己的指令、工具白名单和轮数上限，所有阶段沿用会话的模型。阶段工具须属于预设白名单，阶段轮数之和须在预设上限内。此前阶段的文本作为参考材料交给后续阶段，最后一个阶段流式返回答复并写入对话历史。Research Brief 使用「收集证据 → 撰写简报」两阶段。
 
-`GET /api/presets` 返回阶段定义，SSE 通过 `stage_start` 和 `stage_done` 报告进度。运行详情保存阶段状态、时间以及模型和工具调用对应的 `stageId`。取消或中断会结束本轮并保留已记录的执行信息。
+`GET /api/harnesses` 返回阶段定义，SSE 通过 `stage_start` 和 `stage_done` 报告进度。运行详情保存阶段状态、时间以及模型和工具调用对应的 `stageId`。取消或中断会结束本轮并保留已记录的执行信息。
 
 ## HTTP API
 
@@ -134,8 +134,8 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 | `PUT /api/settings/providers/{id}/credential` | 保存或移除提供商密钥 |
 | `GET /api/models` | 列出可选模型 |
 | `GET /api/sessions` | 按更新时间返回会话摘要 |
-| `GET /api/presets` | 查看预设和未注册的工具 |
-| `POST /api/sessions` | 根据 `{ modelId, title?, presetId? }` 创建会话 |
+| `GET /api/harnesses` | 列出 Harness、默认项及声明的工具范围 |
+| `POST /api/sessions` | 根据 `{ modelId, harnessId, title?, workspaceId? }` 创建会话 |
 | `GET /api/sessions/{id}` | 读取会话及已提交消息 |
 | `PATCH /api/sessions/{id}` | 根据 `{ title }` 重命名 |
 | `DELETE /api/sessions/{id}` | 删除会话 |

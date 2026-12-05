@@ -12,7 +12,7 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }));
 builder.Services.AddSingleton<ISessionStore>(_ => new FileSessionStore(Path.GetFullPath(
-    builder.Configuration["Agent:SessionDirectory"] ?? "data/sessions", builder.Environment.ContentRootPath)));
+    builder.Configuration["Agent:SessionDirectory"] ?? "data/harness-sessions", builder.Environment.ContentRootPath)));
 var dataProtection = builder.Services.AddDataProtection().SetApplicationName("MinGo.Agents");
 if (OperatingSystem.IsWindows())
 {
@@ -40,7 +40,7 @@ builder.Services.AddSingleton(sp =>
         rates.GroupBy(rate => (rate.Provider, rate.Model, rate.EffectiveFrom)).Any(group => group.Count() > 1))
         throw new InvalidOperationException("Invalid or conflicting Agent:UsageRates.");
     return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission,
-        sp.GetRequiredService<ToolSettings>().Build(), presets: ApplicationPresets.BuiltIn,
+        sp.GetRequiredService<ToolSettings>().Build(), harnesses: ApplicationHarnesses.BuiltIn,
         workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
         price: call => UsageRate.Estimate(rates, call),
         requiresApproval: call => call.Name == "workspace_edit" &&
@@ -66,6 +66,8 @@ app.MapFallbackToFile("/settings/usage", "index.html");
 app.MapFallbackToFile("/settings/usage/sessions/{session:guid}/runs/{run:guid}", "index.html");
 app.MapFallbackToFile("/", "index.html");
 app.MapFallbackToFile("/sessions/{id:guid}", "index.html");
+app.MapFallbackToFile("/h/{harnessId}", "index.html");
+app.MapFallbackToFile("/h/{harnessId}/sessions/{id:guid}", "index.html");
 app.MapFallbackToFile("/settings/providers", "index.html");
 app.MapFallbackToFile("/settings/tools", "index.html");
 app.MapFallbackToFile("/settings/workspaces", "index.html");

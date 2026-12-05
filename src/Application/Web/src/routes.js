@@ -13,13 +13,17 @@ export function usageRunPath(session, run) {
   return usagePath + "/sessions/" + encodeURIComponent(session) + "/runs/" + encodeURIComponent(run);
 }
 
-export function sessionPath(id) {
-  return "/sessions/" + encodeURIComponent(id);
+export function harnessPath(id) { return "/h/" + encodeURIComponent(id); }
+
+export function sessionPath(id, harnessId) {
+  return (harnessId ? harnessPath(harnessId) : "") + "/sessions/" + encodeURIComponent(id);
 }
 
 export function resolvePage(pathname) {
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { kind: "chat" };
+  const scoped = /^\/h\/([a-z0-9-]+)(?:\/sessions\/([0-9a-f-]{36}))?$/i.exec(path);
+  if (scoped) return { kind: "chat", harnessId: scoped[1], id: scoped[2]?.toLowerCase() };
   const session = /^\/sessions\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(path);
   if (session) return { kind: "chat", id: session[1].toLowerCase() };
   if (path === "/settings" || path === "/settings.html") return { kind: "redirect" };

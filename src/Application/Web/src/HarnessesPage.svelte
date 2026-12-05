@@ -19,7 +19,7 @@ const purposes = {
     void attempt;
     return untrack(() => {
     const controller = new AbortController();
-    json("/presets", "GET", undefined, controller.signal)
+    json("/harnesses", "GET", undefined, controller.signal)
       .then(setPresets)
       .catch(error => {
         if (!controller.signal.aborted) setError(error.message);
@@ -27,7 +27,7 @@ const purposes = {
     return () => controller.abort();
   });
   });
-  const selected = $derived(presets?.find(preset => preset.id === selectedId) ?? presets?.[0]);
+  const selected = $derived(presets?.find(preset => preset.harnessId === selectedId) ?? presets?.[0]);
 </script>
 
 <main id="settings">
@@ -44,16 +44,16 @@ const purposes = {
         {/if}
         {#if selected}<label class="tool-search">
           选择 Harness
-          <select value={selected.id} onchange={event => setSelectedId(event.currentTarget.value)}>
-            {#each presets as preset (preset.id)}<option value={preset.id}>{preset.name}</option>{/each}
+          <select value={selected.harnessId} onchange={event => setSelectedId(event.currentTarget.value)}>
+            {#each presets as preset (preset.harnessId)}<option value={preset.harnessId}>{preset.name}</option>{/each}
           </select>
         </label>{/if}
       </section>
       {#if selected}<section class="tool-details" aria-labelledby="harness-detail-title">
         <h2 id="harness-detail-title">{selected.name}</h2>
-        {#if purposes[selected.id]}<p>{purposes[selected.id]}</p>{/if}
+        {#if purposes[selected.harnessId]}<p>{purposes[selected.harnessId]}</p>{/if}
         <dl>
-          <dt>预设 ID</dt><dd><code>{selected.id}</code></dd>
+          <dt>Harness ID</dt><dd><code>{selected.harnessId}</code></dd>
           <dt>每轮对话的工具轮数上限</dt><dd>{selected.maxToolRounds}</dd>
         </dl>
         {#if selected.stages?.length > 0}
