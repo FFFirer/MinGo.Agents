@@ -339,10 +339,10 @@ el("prompt").addEventListener("keydown", event => {
   }
 });
 
-async function generate(id, state, submittedDraft) {
-  const prompt = submittedDraft.trim();
+async function generate(id, state, submittedDraft, approval = null) {
+  const prompt = approval?.run.input ?? submittedDraft.trim();
   const turn = {
-    prompt, text: "", tools: [], controller: new AbortController(),
+    prompt, text: "", tools: [], runId: approval?.run.id, controller: new AbortController(),
     status: "running", position: state.session.messages.length
   };
   turn.key = "attempt-" + turn.position + "-" + state.attempts.length;
@@ -381,7 +381,7 @@ async function generate(id, state, submittedDraft) {
     show(state);
   } catch (error) {
     const stopped = turn.controller.signal.aborted;
-    restoreDraft = !stopped && !response;
+    restoreDraft = !approval && !stopped && !response;
     turn.status = stopped ? "stopped" : "failed";
     turn.error = stopped ? null : error.message;
     turn.tools = turn.tools.map(tool => tool.status === "running" ? { ...tool, status: "unknown" } : tool);
@@ -411,6 +411,17 @@ async function generate(id, state, submittedDraft) {
   show(state);
   void refreshSessions().catch(() => {});
 }
+
+function decideApproval(buttonId, approved) {
+  if (el(buttonId).disabled) return;
+  const id = activeId;
+  const state = view(id);
+  const run = pendingApproval(state);
+  if (run) void generate(id, state, "", { run, approved });
+}
+
+el("approve-tool").onclick = () => decideApproval("approve-tool", true);
+el("deny-tool").onclick = () => decideApproval("deny-tool", false);
 
 el("composer").onsubmit = async event => {
   event.preventDefault();
