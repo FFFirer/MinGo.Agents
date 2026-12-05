@@ -1,6 +1,7 @@
 <script>
   import Icon from "./Icon.svelte";
   import { untrack } from "svelte";
+  import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
   let { items, selectedId, disabled, onSelect, kind, label, searchLabel, describedBy, onAdd,
     selectedValue = "", selectionLabel } = $props();
   let expandedItemId = $state(null);
@@ -11,6 +12,7 @@
   function setQuery(value) { query = typeof value === "function" ? value(query) : value; }
   let root = $state(null);
   let trigger = $state(null);
+  let panel = $state(null);
   let search = $state(null);
   const selected = $derived(items.find(item => item.id === selectedId));
   const expanded = $derived(open && !disabled);
@@ -47,6 +49,33 @@
   });
   });
   $effect(() => {
+    if (!expanded || !trigger || !panel) return;
+    const anchor = trigger;
+    const popup = panel;
+    const padding = 8;
+    return autoUpdate(anchor, popup, async () => {
+      const { x, y } = await computePosition(anchor, popup, {
+        strategy: "fixed",
+        placement: "top-end",
+        middleware: [
+          offset(6),
+          flip({ padding }),
+          shift({ padding }),
+          size({
+            padding,
+            apply({ availableWidth, availableHeight, rects }) {
+              popup.style.setProperty("--picker-available-width", `${Math.max(0, availableWidth)}px`);
+              popup.style.setProperty("--picker-available-height", `${Math.max(0, availableHeight)}px`);
+              popup.style.setProperty("--picker-trigger-width", `${rects.reference.width}px`);
+            }
+          })
+        ]
+      });
+      popup.style.left = `${x}px`;
+      popup.style.top = `${y}px`;
+    });
+  });
+  $effect(() => {
     void expanded;
     void search;
     void root;
@@ -56,7 +85,7 @@
     const initialFocus = search
       ?? root?.querySelector('.model-picker-option[aria-pressed="true"]')
       ?? root?.querySelector(".model-picker-option");
-    initialFocus?.focus();
+    initialFocus?.focus({ preventScroll: true });
     function closeOutside(event) {
       if (!root?.contains(event.target)) close();
     }
@@ -102,7 +131,7 @@
       {#if selected?.provider}<small>{selected.provider}</small>{/if}
       <Icon name="chevron" />
     </button>
-    <div class="model-picker-panel" id={panelId} role="group" aria-label={`${label}列表`} hidden={!expanded}>
+    <div class="model-picker-panel" id={panelId} role="group" aria-label={`${label}列表`} bind:this={panel} hidden={!expanded}>
       {#if expandedItem}
         <button type="button" class="model-picker-option" onclick={() => expandedItemId = null}>← 返回模型</button>
         <div class="model-picker-results" role="group" aria-label={`${expandedItem.name}的推理强度`}>

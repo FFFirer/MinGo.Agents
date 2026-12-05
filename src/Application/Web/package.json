@@ -9,6 +9,7 @@
     "preview": "vite preview --configLoader native"
   },
   "dependencies": {
+    "@floating-ui/dom": "^1.8.0",
     "bits-ui": "^2.22.0",
     "markdown-it": "^15.0.3",
     "svelte": "^5.60.2",

@@ -13,7 +13,7 @@
 };
 </script>
 
-<details class="tool-activity">
+<details class="tool-activity" open>
     <summary>
       <span>{tools.length} 次工具调用</span>
       {#if running}<span class="tool-current">{running.call.name} 执行中</span>{/if}
@@ -21,9 +21,18 @@
     </summary>
     <ul>
       {#each tools as tool ((tool.sourceModelCallId ?? tool.round) + ":" + tool.call.id)}<li>
-        <span class="tool-name">{tool.call.name}</span>
-        <span class={tool.status === "failed" ? "activity-error" : ""}>{toolStatuses[tool.status]}</span>
-        {#if tool.result}<pre>{tool.result}</pre>{/if}
+        <details class="tool-call">
+          <summary>
+            <span class="tool-name">{tool.call.name}</span>
+            <span class={tool.status === "failed" ? "activity-error" : ""}>{toolStatuses[tool.status]}</span>
+          </summary>
+          <div class="tool-call-details">
+            <div>参数</div>
+            <pre>{tool.call.arguments || "—"}</pre>
+            <div>结果</div>
+            <pre>{tool.result || "—"}</pre>
+          </div>
+        </details>
       </li>{/each}
     </ul>
   </details>
