@@ -1,7 +1,7 @@
 <script>
   import { json } from "./api.js";
   import Icon from "./Icon.svelte";
-  import DirectoryPicker from "./DirectoryPicker.svelte";
+  import DirectoryPickerDialog from "./DirectoryPickerDialog.svelte";
   import { untrack } from "svelte";
   let config = $state.raw(null);
   function setConfig(value) { config = typeof value === "function" ? value(config) : value; }
@@ -129,9 +129,11 @@
               <label for="workspace-root">目录</label>
               <div class="workspace-path-field">
                 <input id="workspace-root" value={selected.root} readOnly={!selected.isNew} oninput={event => change(selected.id, { root: event.currentTarget.value })} />
-                {#if selected.isNew}<button type="button" aria-expanded={picking} aria-controls="workspace-directory-picker" onclick={() => setPicking(true)}>浏览</button>{/if}
+                {#if selected.isNew}
+                  <button type="button" aria-haspopup="dialog" onclick={() => setPicking(true)}>浏览</button>
+                  <button type="button" disabled={!selected.root.trim()} onclick={validateDirectory}>校验路径</button>
+                {/if}
               </div>
-              {#if selected.isNew}<button type="button" disabled={!selected.root.trim()} onclick={validateDirectory}>校验路径</button>{/if}
             </div>
         </fieldset>
         <div class="provider-actions">
@@ -140,11 +142,11 @@
         </div>
       </form>
     </section>{/if}
-    {#if picking && selected?.isNew}<section id="workspace-directory-picker" class="workspace-dialog inline-directory" aria-label="目录选择">
-        <h2 id="workspace-directory-title">选择文件夹</h2>
-        <DirectoryPicker onCancel={() => setPicking(false)} onSelect={root => {
-          change(selected.id, { root });
-          setPicking(false);
-        }} />
-      </section>{/if}
+    {#if picking && selected?.isNew}
+      <DirectoryPickerDialog title="选择文件夹" onCancel={() => setPicking(false)} onSelect={root => {
+        change(selected.id, { root });
+        setNotice(null);
+        setPicking(false);
+      }} />
+    {/if}
   </main>

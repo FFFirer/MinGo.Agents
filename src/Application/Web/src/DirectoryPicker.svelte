@@ -1,6 +1,7 @@
 <script>
   import { json } from "./api.js";
   import { untrack } from "svelte";
+  import Icon from "./Icon.svelte";
   let { onSelect, onCancel, busy = false, confirmLabel = "选择此目录" } = $props();
   let request = $state.raw({ path: null, fill: true });
   function setRequest(value) { request = typeof value === "function" ? value(request) : value; }
@@ -14,6 +15,12 @@
   function setError(value) { error = typeof value === "function" ? value(error) : value; }
   let list = $state(null);
   let searchBox = $state(null);
+  function withTrailingSeparator(path) {
+    const windowsPath = /^[a-z]:/i.test(path) || path.startsWith("\\\\");
+    const separator = windowsPath ? "\\" : "/";
+    if (path.endsWith(separator) || (windowsPath && path.endsWith("/"))) return path;
+    return path + separator;
+  }
   $effect(() => {
     void request;
     return untrack(() => {
@@ -25,7 +32,7 @@
       .then(result => {
         if (controller.signal.aborted) return;
         setListing(result);
-        if (request.fill) setTypedPath(result.path);
+        if (request.fill) setTypedPath(withTrailingSeparator(result.path));
       }).catch(error => { if (!controller.signal.aborted) setError(error.message); }), request.fill ? 0 : 150);
     return () => { clearTimeout(timer); controller.abort(); };
   });
@@ -43,7 +50,7 @@
     });
   }) ?? []);
   function navigate(next) {
-    setTypedPath(next);
+    setTypedPath(withTrailingSeparator(next));
     setQuery("");
     setRequest({ path: next, fill: true });
   }
@@ -58,13 +65,13 @@
   async function confirm() {
     const value = typedPath.trim();
     if (!value) return;
-    if (listing?.path === value) {
-      onSelect(listing.path);
+    if (listing && (listing.path === value || withTrailingSeparator(listing.path) === value)) {
+      onSelect(withTrailingSeparator(listing.path));
       return;
     }
     try {
       const result = await json("/settings/workspaces/validate-directory?path=" + encodeURIComponent(value));
-      onSelect(result.path);
+      onSelect(withTrailingSeparator(result.path));
     } catch (error) {
       setError(error.message);
     }
@@ -95,7 +102,9 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Keyboard events delegate from the interactive descendants.) -->
 <div role="group" aria-label="目录选择" class="host-directory-picker" onkeydown={handleKey}>
     <div class="host-directory-row">
-      <button class="directory-up" type="button" aria-label="上一级" title="上一级 (Alt+↑)" disabled={busy || listing?.parent == null} onclick={() => { searchBox?.focus(); navigate(listing.parent); }}>↑</button>
+      <button class="directory-up" type="button" aria-label="上一级" title="上一级 (Alt+↑)" disabled={busy || listing?.parent == null} onclick={() => { searchBox?.focus(); navigate(listing.parent); }}>
+        <Icon name="folderUp" />
+      </button>
       <input bind:this={searchBox} aria-label="目录路径或筛选词" value={typedPath} placeholder="输入路径或筛选目录" autocomplete="off" oninput={event => input(event.currentTarget.value)} onkeydown={event => {
         if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.isComposing) return;
         event.preventDefault();

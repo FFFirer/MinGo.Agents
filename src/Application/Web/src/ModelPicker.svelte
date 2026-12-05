@@ -13,10 +13,14 @@
       })) : undefined
     };
   }));
-  const selectedModel = $derived(models.find(model => model.id === selectedId));
-  const effort = $derived(selectedEffort === "" ? selectedModel?.defaultReasoningEffort ?? "" : selectedEffort ?? "");
-  const selectionLabel = $derived(selectedModel && effort ? `${selectedModel.name} · ${effort}` : undefined);
+  const selectedModel = $derived(items.find(model => model.id === selectedId));
+  const effort = $derived(selectedEffort || selectedModel?.defaultReasoningEffort || "");
+  const effortLabel = $derived(selectedModel?.options?.find(option => option.id === effort)?.name
+    ?? (effort || (selectedModel?.options?.length ? "默认" : "不适用")));
+  const selectionParts = $derived(selectedModel
+    ? [selectedModel.name, effortLabel]
+    : undefined);
 </script>
 
-<ComposerPicker {items} {selectedId} {selectionLabel} selectedValue={effort} {disabled}
+<ComposerPicker {items} {selectedId} {selectionParts} selectedValue={effort} {disabled}
   onSelect={(id, level = "") => onSelect(id, level)} kind="model" label="模型与推理强度" searchLabel="搜索模型或提供商" />

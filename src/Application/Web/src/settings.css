@@ -35,15 +35,18 @@
 .workspace-form .provider-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .workspace-form textarea { width: 100%; min-height: 5rem; padding: .5rem; border: 1px solid #d1ded6; border-radius: .45rem; font: inherit; }
 .workspace-directory { grid-column: 1 / -1; min-width: 0; }
-.workspace-path-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem; margin: .25rem 0; }
+.workspace-path-field { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; margin-top: .25rem; }
+#settings-form .workspace-path-field input { flex: 1 1 12rem; width: auto; }
 .workspace-directory > section { padding: .85rem; border: 1px solid #dce7e0; border-radius: .65rem; }
 .workspace-directory code { overflow-wrap: anywhere; }
 .workspace-directory .tool-list { max-height: 14rem; overflow: auto; }
 .host-directory-picker { display: grid; gap: .5rem; font-size: .875rem; }
 .host-directory-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: .375rem; }
-.host-directory-row .directory-up,
 .host-directory-row input { min-width: 0; height: 2rem; border: 1px solid #d1ded6; border-radius: .3rem; background: white; }
-.host-directory-row .directory-up { padding: 0; font-size: 1.125rem; }
+.host-directory-row .directory-up { display: grid; place-items: center; height: 2rem; padding: 0; border: 0; border-radius: .3rem; background: transparent; }
+.host-directory-row .directory-up:enabled:hover { background: #e7f1eb; }
+.host-directory-row .directory-up:focus-visible { outline: 2px solid #205f4e; outline-offset: -2px; }
+.directory-up .icon { width: 1.125rem; height: 1.125rem; margin: 0; }
 .host-directory-row input { width: 100%; padding: 0 .5rem; font: inherit; }
 .directory-pane { display: flex; flex-direction: column; height: clamp(7rem, 45dvh, 15rem); overflow: hidden; border: 1px solid #d1ded6; border-radius: .3rem; background: white; }
 .directory-column { padding: .2rem .5rem; border-bottom: 1px solid #d1ded6; background: #f3f7f4; }

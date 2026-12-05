@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
   let { items, selectedId, disabled, onSelect, kind, label, searchLabel, describedBy, onAdd,
-    selectedValue = "", selectionLabel } = $props();
+    selectedValue = "", selectionParts } = $props();
   let expandedItemId = $state(null);
   const expandedItem = $derived(items.find(item => item.id === expandedItemId));
   let open = $state.raw(false);
@@ -16,6 +16,7 @@
   let search = $state(null);
   const selected = $derived(items.find(item => item.id === selectedId));
   const expanded = $derived(open && !disabled);
+  const showDisclosure = $derived(kind !== "model" || !disabled);
   const terms = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean));
   const groups = $derived.by(() => {
     const groups = new Map();
@@ -120,16 +121,22 @@
     else if (index === 0) (search ?? options[0]).focus();
     else options.at(-1).focus();
   }
-  const selection = $derived(selectionLabel ?? selected?.name ?? (selectedId ? selectedId + "（不可用）" : `选择${label}`));
+  const selection = $derived(selectionParts?.join("，") ?? selected?.name ?? (selectedId ? selectedId + "（不可用）" : `选择${label}`));
   const panelId = $derived(`${kind}-picker-panel`);
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Keyboard events delegate from the interactive descendants.) -->
 <div class="model-picker" role="group" aria-label={label} bind:this={root} onkeydown={handleKey}>
-    <button class="model-picker-trigger" type="button" bind:this={trigger} disabled={disabled} aria-label={`${label}：${selection}`} aria-expanded={expanded} aria-controls={panelId} aria-describedby={describedBy} onclick={() => expanded ? close() : setOpen(true)}>
-      <span>{selection}</span>
-      {#if selected?.provider}<small>{selected.provider}</small>{/if}
-      <Icon name="chevron" />
+    <button class="model-picker-trigger" type="button" bind:this={trigger} disabled={disabled} aria-label={`${label}：${selection}`} aria-expanded={showDisclosure ? expanded : undefined} aria-controls={showDisclosure ? panelId : undefined} aria-describedby={describedBy} onclick={() => expanded ? close() : setOpen(true)}>
+      {#if selectionParts}
+        <span class="model-picker-selection">
+          {#each selectionParts as part}<span>{part}</span>{/each}
+        </span>
+      {:else}
+        <span>{selection}</span>
+        {#if selected?.provider}<small>{selected.provider}</small>{/if}
+      {/if}
+      {#if showDisclosure}<Icon name="chevron" />{/if}
     </button>
     <div class="model-picker-panel" id={panelId} role="group" aria-label={`${label}列表`} bind:this={panel} hidden={!expanded}>
       {#if expandedItem}
