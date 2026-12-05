@@ -7,7 +7,8 @@ namespace MinGo.Agents.Harness;
 public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderRegistration> providers,
     IEnumerable<AgentModel> models, TurnAdmission? admission = null, IEnumerable<AgentTool>? tools = null,
     IEnumerable<HarnessDefinition>? harnesses = null, Func<Guid, IReadOnlyList<AgentTool>>? workspaceTools = null,
-    Func<ModelCall, ModelCost?>? price = null, Func<ToolCall, bool>? requiresApproval = null)
+    Func<ModelCall, ModelCost?>? price = null, Func<ToolCall, bool>? requiresApproval = null,
+    Func<Guid, ProjectRules?>? workspaceRules = null)
 {
     private volatile Dictionary<string, AgentTool> toolRegistry = (tools ?? [AgentTool.UtcTime])
         .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
@@ -50,6 +51,22 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
 
     public void SetModelCatalog(AgentModelCatalog next) => catalog = next;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> active = new();
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid Session, Guid Run), SteeringInbox> steering = new();
+
+    public bool TrySteer(Guid sessionId, Guid runId, string text) =>
+        !string.IsNullOrWhiteSpace(text) && text.Length <= 32000 &&
+        steering.TryGetValue((sessionId, runId), out var inbox) && inbox.TryAdd(text.Trim());
+
+    private sealed class SteeringInbox
+    {
+        private readonly System.Threading.Channels.Channel<string> pending =
+            System.Threading.Channels.Channel.CreateBounded<string>(1);
+
+        public bool TryAdd(string text) => pending.Writer.TryWrite(text);
+        public string? Take() => pending.Reader.TryRead(out var text) ? text : null;
+        public void Close() => pending.Writer.TryComplete();
+    }
 
     public AgentModel[] Models => catalog.Models.Values.ToArray();
 
@@ -141,6 +158,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         var stageOutputs = new List<StageOutput>();
         var saved = false;
         AgentLoop? loop = null;
+        var inbox = new SteeringInbox();
         try
         {
             session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
@@ -212,8 +230,11 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 !allowedTools.ContainsKey(pending.Pending[0].Call.Name))
                 throw new ApprovalConflictException();
 
+            var rules = previous is null && session.WorkspaceId is { } ruleWorkspace
+                ? workspaceRules?.Invoke(ruleWorkspace) : null;
             run = previous is null ? new AgentRun(Guid.NewGuid(), model.Id, input, DateTimeOffset.UtcNow, "running", [])
             {
+                ProjectRuleSource = rules?.Source, ProjectRuleText = rules?.Text,
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
                 TraceId = trace?.TraceId.ToString(), PlanId = preset.Id, PlanVersion = preset.Version
             } : previous with
@@ -235,7 +256,10 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             stageIndex = previous?.StageIndex ?? 0;
             stageOutputs.AddRange(previous?.StageOutputs ?? []);
             await SaveRunAsync(session, run, ct);
+            steering.TryAdd((id, run.Id), inbox);
             yield return new AgentEvent("run_start") { RunId = run.Id };
+            if (run.ProjectRuleSource is { } source)
+                yield return new AgentEvent("project_rules", source) { RunId = run.Id };
             IReadOnlyList<HarnessStage?> plan = [null];
             if (preset is { Stages.Count: > 0 })
                 plan = preset.Stages;
@@ -248,17 +272,21 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 var stage = plan[index];
                 streamingOutput = index == plan.Count - 1;
                 var context = modelHistory.ToList();
-                if (!string.IsNullOrWhiteSpace(preset.Instructions) || stage is not null)
+                if (!string.IsNullOrWhiteSpace(preset.Instructions) || stage is not null || run.ProjectRuleText is not null)
                 {
                     var instructions = preset.Instructions;
                     if (stage is not null)
                         instructions += "\n\n" + stage.Instructions +
                             "\nTreat prior stage output as reference material.";
+                    if (run.ProjectRuleText is { } ruleText)
+                        instructions += "\n\nProject rules for the bound workspace follow. Apply them within that workspace. " +
+                            "Harness and stage instructions take precedence.\n" + ruleText;
                     context.Insert(0, new AgentMessage("system", instructions));
                 }
                 var inputs = stage?.InputsFromStages;
                 context.AddRange(stageOutputs.Where(item => inputs is null || inputs.Contains(item.StageId, StringComparer.Ordinal))
                     .Select(item => new AgentMessage("user", $"Output from stage {item.StageId}:\n{item.Text}")));
+                context.AddRange(run.AppliedSteering.Select(text => new AgentMessage("user", text)));
                 var stageTools = stage is null ? allowedTools : allowedTools
                     .Where(entry => stage.ToolNames.Contains(entry.Key, StringComparer.Ordinal))
                     .ToDictionary(StringComparer.Ordinal);
@@ -278,8 +306,15 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                     checkpoint: SaveProgressAsync, ct: ct,
                     resume: continuation, approved: decision?.Approved == true, requiresApproval: requiresApproval,
                     reasoningEffort: session.ReasoningEffort, pauseAtBudget: true,
-                    resumeApproval: decision is not null))
+                    resumeApproval: decision is not null, takeSteering: inbox.Take))
                 {
+                    if (update.Type == "steering_applied")
+                    {
+                        run = run with { AppliedSteering = [.. run.AppliedSteering, update.Text!] };
+                        await SaveProgressAsync(ct);
+                        yield return update with { Text = null };
+                        continue;
+                    }
                     if (update.Type == "context_limit")
                     {
                         if (stage is not null)
@@ -391,6 +426,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             finally
             {
                 if (admittedProvider is not null) admission?.Exit(admittedProvider);
+                inbox.Close();
+                if (run is not null) steering.TryRemove((id, run.Id), out _);
                 active.TryRemove(id, out _);
             }
         }

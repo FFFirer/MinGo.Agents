@@ -88,6 +88,12 @@
           </details>
         {/each}
       </section>
+      {#if run.projectRuleSource}<p>项目规则 <code>{run.projectRuleSource}</code></p>{/if}
+      {#if run.appliedSteering?.length}
+        <details><summary>已生效纠偏（{run.appliedSteering.length}）</summary>
+          {#each run.appliedSteering as correction}<pre>{correction}</pre>{/each}
+        </details>
+      {/if}
       <details><summary>用户输入</summary><pre>{run.input}</pre></details>
       {#each run.modelCalls ?? [] as call (call.id)}<section>
         <details open={target.round === call.round}>

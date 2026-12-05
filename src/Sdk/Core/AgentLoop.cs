@@ -32,7 +32,8 @@ public sealed class AgentLoop
         Func<CancellationToken, Task>? checkpoint = null, Func<ModelCall, ModelCost?>? price = null,
         [EnumeratorCancellation] CancellationToken ct = default, ToolContinuation? resume = null,
         bool approved = false, Func<ToolCall, bool>? requiresApproval = null, string? reasoningEffort = null,
-        bool pauseAtBudget = false, bool resumeApproval = true)
+        bool pauseAtBudget = false, bool resumeApproval = true,
+        Func<string?>? takeSteering = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maxToolRounds);
         if (Interlocked.Exchange(ref started, 1) != 0)
@@ -43,7 +44,7 @@ public sealed class AgentLoop
         {
             await using var stream = ExecuteLoopAsync(conversationId, runId, provider, model, messages, allowedTools,
                 maxToolRounds, finishWithoutTools, stageId, checkpoint, price, ct, resume, approved, requiresApproval,
-                reasoningEffort, pauseAtBudget, resumeApproval).GetAsyncEnumerator();
+                reasoningEffort, pauseAtBudget, resumeApproval, takeSteering).GetAsyncEnumerator();
             while (true)
             {
                 bool hasNext;
@@ -94,7 +95,7 @@ public sealed class AgentLoop
         int maxToolRounds, bool finishWithoutTools, string? stageId, Func<CancellationToken, Task>? checkpoint,
         Func<ModelCall, ModelCost?>? price, [EnumeratorCancellation] CancellationToken ct, ToolContinuation? resume,
         bool approved, Func<ToolCall, bool>? requiresApproval, string? reasoningEffort,
-        bool pauseAtBudget, bool resumeApproval)
+        bool pauseAtBudget, bool resumeApproval, Func<string?>? takeSteering)
     {
         checkpoint ??= _ => Task.CompletedTask;
         var context = (resume?.Context ?? messages).ToList();
@@ -120,6 +121,9 @@ public sealed class AgentLoop
             }
             else
             {
+                var steering = takeSteering?.Invoke();
+                var repeated = steering is null && ToolProgress.RepeatedRound(context, originalCount);
+                if (steering is not null) context.Add(new AgentMessage("user", steering));
                 AgentMessage assistant;
                 var roundTools = finishWithoutTools && round >= maxToolRounds ? [] : definitions;
                 var systemIndex = context.FindIndex(message => message.Role == "system");
@@ -127,7 +131,6 @@ public sealed class AgentLoop
                     context.Where((_, index) => index != systemIndex).ToArray(), roundTools)
                     { ReasoningEffort = reasoningEffort };
                 var budget = (provider.ContextLimits ?? ModelContextLimits.Default).Measure(request);
-                var repeated = ToolProgress.RepeatedRound(context, originalCount);
                 var modelCall = new ModelCall(Guid.NewGuid(), round, model.Provider, model.Name, DateTimeOffset.UtcNow)
                 {
                     StageId = stageId,
@@ -142,6 +145,11 @@ public sealed class AgentLoop
                     Progress = null;
                     yield return new AgentEvent("context_limit") { RunId = runId, StageId = stageId };
                     yield break;
+                }
+                if (steering is not null)
+                {
+                    Progress = new(round, originalCount, context.ToArray(), []);
+                    yield return new AgentEvent("steering_applied", steering) { RunId = runId, StageId = stageId };
                 }
                 if (repeated)
                     yield return new AgentEvent("no_progress") { RunId = runId, StageId = stageId };
@@ -230,7 +238,7 @@ public sealed class AgentLoop
                 {
                     Progress = null;
                     response.Append(assistant.Text);
-                    ToolMessages = context.Skip(originalCount).ToArray();
+                    ToolMessages = context.Skip(originalCount).Where(message => message.Role != "user").ToArray();
                     break;
                 }
                 if (round >= maxToolRounds)

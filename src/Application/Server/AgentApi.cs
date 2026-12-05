@@ -226,6 +226,14 @@ internal static class AgentApi
         api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/continue", StartContinuation);
         api.MapGet("/sessions/{id:guid}/execution", (Guid id, TurnExecutions turns) => new { execution = turns.Current(id) });
         api.MapGet("/sessions/{id:guid}/executions/{executionId:guid}/events", StreamExecutionAsync);
+        api.MapPost("/sessions/{id:guid}/executions/{executionId:guid}/steer",
+            (Guid id, Guid executionId, SteeringRequest request, TurnExecutions turns, AgentRuntime agent) =>
+            {
+                if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 32000)
+                    return Results.BadRequest(new { message = "纠偏消息需要 1–32000 字。" });
+                return turns.TrySteer(id, executionId, request.RunId, request.Text, agent)
+                    ? Results.Accepted() : Results.Conflict(new { message = "运行已变更或已有待生效的纠偏。" });
+            });
         api.MapPost("/sessions/{id:guid}/executions/{executionId:guid}/stop",
             (Guid id, Guid executionId, TurnExecutions turns) =>
                 turns.Stop(id, executionId) ? Results.NoContent() : Results.NotFound());
@@ -235,7 +243,7 @@ internal static class AgentApi
 
     private static AgentSession PublicSession(AgentSession session) => session with
     {
-        Runs = session.Runs.Select(run => run with { Continuation = null, ToolMessages = [] }).ToArray()
+        Runs = session.Runs.Select(run => run with { Continuation = null, ToolMessages = [], ProjectRuleText = null }).ToArray()
     };
 
     private static object ProviderView(ProviderSetting provider, ProviderSettings store) => new
@@ -375,6 +383,7 @@ internal static class AgentApi
             .Select(item => new { item.Id, item.Name, item.Root }).ToArray() };
     }
     internal sealed record RenameSession(string? Title);
+    internal sealed record SteeringRequest(Guid RunId, string? Text);
     internal sealed record ContinueRequest(int Revision, Guid ExecutionId);
     internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved, Guid ExecutionId);
     internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default);

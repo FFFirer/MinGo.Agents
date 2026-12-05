@@ -43,6 +43,7 @@ builder.Services.AddSingleton(sp =>
     return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission,
         sp.GetRequiredService<ToolSettings>().Build(), harnesses: ApplicationHarnesses.BuiltIn,
         workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
+        workspaceRules: sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
         price: call => UsageRate.Estimate(rates, call),
         requiresApproval: call => call.Name == "workspace_edit" &&
             builder.Configuration.GetValue("Agent:Approval:RequireWorkspaceEdit", true));

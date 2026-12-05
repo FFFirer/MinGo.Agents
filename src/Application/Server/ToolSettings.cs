@@ -109,6 +109,24 @@ internal sealed class ToolSettings(IConfiguration configuration, IWebHostEnviron
         return item is null ? [] : AvailableTools(item);
     }
 
+    public ProjectRules? ResolveWorkspaceRules(Guid id)
+    {
+        var view = Workspaces();
+        var item = view.Enabled ? view.Items.FirstOrDefault(item => item.Id == id && item.Active) : null;
+        if (item is null) return null;
+        var source = Path.Combine(NormalizeDirectory(item.Root), "AGENTS.md");
+        var file = new FileInfo(source);
+        if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+        using var stream = file.OpenRead();
+        using var reader = new StreamReader(stream);
+        var buffer = new char[32001];
+        var count = reader.ReadBlock(buffer);
+        if (count == buffer.Length)
+            throw new InvalidOperationException("AGENTS.md exceeds 32000 characters.");
+        var rules = new string(buffer, 0, count).Trim();
+        return rules.Length == 0 ? null : new(source, rules);
+    }
+
     public AgentToolDefinition[] WorkspaceInventory()
     {
         var view = Workspaces();

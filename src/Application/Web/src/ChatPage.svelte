@@ -54,8 +54,10 @@
               <div id="workspace-select" hidden></div>
             </div>
             <button id="stop" type="button" hidden>停止</button>
-            <button id="send" type="submit" disabled>发送<Icon name="send" /></button>
+            <button id="send" type="submit" disabled><span id="send-label">发送</span><Icon name="send" /></button>
           </div>
+          <div id="run-rules" hidden></div>
+          <div id="steering-status" role="status" hidden></div>
           <div id="harness-status" role="status"></div>
         </form>
       </footer>

@@ -89,7 +89,16 @@ function syncControls() {
     ? "工作区不可用"
     : !existing && harnessError ? harnessError
     : harness?.missingTools.some(name => !name.startsWith("workspace_")) ? "部分 Harness 工具未配置" : "";
-  el("prompt").readOnly = busy;
+  const steering = state.turn?.status === "running" && Boolean(state.turn.runId);
+  el("prompt").readOnly = busy && !steering;
+  el("send-label").textContent = steering ? "提交纠偏" : "发送";
+  const latestRun = state.session?.runs?.at(-1);
+  const ruleSource = state.turn ? state.turn.ruleSource : latestRun?.projectRuleSource;
+  el("run-rules").hidden = !ruleSource;
+  el("run-rules").textContent = ruleSource ? "项目规则 · " + ruleSource : "";
+  const steeringStatus = state.turn?.steeringStatus ?? state.steeringStatus;
+  el("steering-status").hidden = !steeringStatus;
+  el("steering-status").textContent = steeringStatus ?? "";
   const modelMissing = modelsLoaded && (existing
     ? Boolean(state.session && !models.some(model => model.id === state.session.modelId))
     : models.length === 0);
@@ -115,7 +124,7 @@ function syncControls() {
     : "";
   el("continue-run").textContent = unknown.length ? "已核对，继续运行" : "继续运行";
   el("continue-run").disabled = busy || modelMissing;
-  el("send").disabled = busy || Boolean(approval || paused) || modelMissing || (existing ? !state.session : !selectedModelId || !harness);
+  el("send").disabled = steering ? Boolean(state.turn.sendingSteering || state.turn.pendingSteering) : busy || Boolean(approval || paused) || modelMissing || (existing ? !state.session : !selectedModelId || !harness);
   el("session-actions").hidden = !existing;
   el("session-actions-trigger").disabled = busy || !state.session;
   if (el("session-actions-trigger").disabled) setSessionActionsOpen(false);
@@ -406,6 +415,7 @@ async function followExecution(id, state, { execution, path, body, createdAt }) 
   };
   turn.key = "attempt-" + execution.id;
   state.turn = turn;
+  state.steeringStatus = null;
   state.feedback = null;
   show(state);
 
@@ -442,6 +452,12 @@ async function followExecution(id, state, { execution, path, body, createdAt }) 
       const response = await request(executionPath(id, execution.id) + "/events?offset=" + offset);
       turn.status = await readTurn(response, update => {
         offset++;
+        if (update.type === "project_rules") turn.ruleSource = update.text;
+        if (update.type === "steering_applied") {
+          turn.pendingSteering = false;
+          turn.appliedCount = (turn.appliedCount ?? 0) + 1;
+          turn.steeringStatus = "纠偏已纳入模型请求。";
+        }
         if (update.type === "no_progress") {
           state.feedback = { text: "连续两轮工具操作及结果相同，运行仍在继续。", level: "warning" };
         }
@@ -480,6 +496,7 @@ async function followExecution(id, state, { execution, path, body, createdAt }) 
     turn.tools = turn.tools.map(tool => tool.status === "running" ? { ...tool, status: "unknown" } : tool);
     state.attempts.push(turn);
   }
+  state.steeringStatus = turn.pendingSteering ? "本次执行结束，待生效的纠偏已失效。" : turn.steeringStatus;
   state.turn = null;
   show(state);
   void refreshSessions().catch(() => {});
@@ -510,6 +527,28 @@ el("composer").onsubmit = async event => {
   const submittedDraft = state.draft;
   const prompt = submittedDraft.trim();
   if (!prompt) return;
+  if (state.turn) {
+    const turn = state.turn;
+    const appliedCount = turn.appliedCount ?? 0;
+    turn.sendingSteering = true;
+    state.draft = "";
+    show(state);
+    try {
+      await request(executionPath(id, turn.executionId) + "/steer", "POST", { runId: turn.runId, text: prompt });
+      if ((turn.appliedCount ?? 0) === appliedCount) {
+        turn.pendingSteering = true;
+        turn.steeringStatus = "已接收，等待下一次模型请求。";
+        if (state.turn !== turn) state.steeringStatus = "本次执行结束，待生效的纠偏已失效。";
+      }
+    } catch (error) {
+      if (!state.draft) state.draft = submittedDraft;
+      turn.steeringStatus = state.steeringStatus = error.message;
+    } finally {
+      turn.sendingSteering = false;
+      show(state);
+    }
+    return;
+  }
   state.draft = "";
   if (!id) {
     const draft = state;

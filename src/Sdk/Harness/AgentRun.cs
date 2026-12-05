@@ -20,6 +20,9 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public string? TaskId { get; init; }
     public string? TraceId { get; init; }
     public IReadOnlyList<ModelCall> ModelCalls { get; init; } = [];
+    public string? ProjectRuleSource { get; init; }
+    public string? ProjectRuleText { get; init; }
+    public IReadOnlyList<string> AppliedSteering { get; init; } = [];
     public int? AssistantMessageIndex { get; init; }
 }
 
@@ -27,6 +30,8 @@ public sealed record HarnessStageRun(string Id, string Name, string Status, Date
 {
     public DateTimeOffset? EndedAt { get; init; }
 }
+
+public sealed record ProjectRules(string Source, string Text);
 
 public sealed record ApprovalDecision(Guid Id, int Revision, bool Approved);
 public sealed record StageOutput(string StageId, string Text);

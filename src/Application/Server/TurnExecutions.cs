@@ -43,6 +43,13 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
             return executions.GetValueOrDefault((sessionId, executionId));
     }
 
+    public bool TrySteer(Guid sessionId, Guid executionId, Guid runId, string text, AgentRuntime agent)
+    {
+        lock (gate)
+            return active.TryGetValue(sessionId, out var execution) && execution.Id == executionId &&
+                !execution.Token.IsCancellationRequested && agent.TrySteer(sessionId, runId, text);
+    }
+
     public bool Stop(Guid sessionId, Guid executionId)
     {
         lock (gate)
