@@ -1,10 +1,12 @@
+export class StreamDisconnected extends Error {}
+
 export async function readTurn(response, onEvent) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) throw new Error("事件流已断开，请重新打开会话查看历史。");
+      if (done) throw new StreamDisconnected("事件流已断开。");
       pending += value;
       let end;
       while ((end = pending.indexOf("\n\n")) !== -1) {
@@ -12,10 +14,11 @@ export async function readTurn(response, onEvent) {
         pending = pending.slice(end + 2);
         if (!frame.startsWith("data: ")) continue;
         const event = JSON.parse(frame.slice(6));
-        if (event.type === "done") return;
+        if (event.type === "done") return "completed";
+        if (event.type === "stopped") return "stopped";
         if (event.type === "error") throw new Error(event.text);
         onEvent(event);
-        if (event.type === "approval_required") return;
+        if (event.type === "approval_required") return "waiting_for_human";
       }
     }
   } finally {

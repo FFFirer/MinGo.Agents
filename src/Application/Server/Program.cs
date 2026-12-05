@@ -21,6 +21,7 @@ if (OperatingSystem.IsWindows())
     dataProtection.ProtectKeysWithDpapi();
 }
 builder.Services.AddSingleton<ProviderCredentials>();
+builder.Services.AddSingleton<TurnExecutions>();
 builder.Services.AddSingleton(ProviderDirectory.Suppliers);
 builder.Services.AddSingleton(ProtocolModelProvider.DefaultProtocols);
 builder.Services.AddSingleton<ProviderSettings>();

@@ -7,7 +7,7 @@ import { loadSessionLinks } from "./session-links.js";
 import { resolvePage, sessionPath } from "./routes.js";
 import { confirmAction, notifySuccess } from "./notifications.js";
 import { setFeedback } from "./feedback.js";
-import { readTurn } from "./turn-stream.js";
+import { readTurn, StreamDisconnected } from "./turn-stream.js";
 
 const views = new Map();
 let activeId = null;
@@ -107,7 +107,7 @@ function syncControls() {
   el("session-actions-trigger").disabled = busy || !state.session;
   if (el("session-actions-trigger").disabled) setSessionActionsOpen(false);
   el("stop").hidden = !state.turn || state.turn.status !== "running";
-  el("stop").disabled = state.turn?.controller.signal.aborted ?? false;
+  el("stop").disabled = !state.turn?.accepted;
   setFeedback(el("status"), state.feedback?.text ?? "", state.feedback?.level);
   syncSidebar();
 }
@@ -202,7 +202,7 @@ async function navigate(id, push = false) {
   activeId = id;
   if (push) history.pushState(null, "", path);
   const state = view(id);
-  if (!id || state.session) {
+  if (!id || state.turn || state.action) {
     show(state);
     return;
   }
@@ -210,10 +210,19 @@ async function navigate(id, push = false) {
   state.feedback = { text: "正在加载会话…", level: "loading" };
   show(state);
   try {
+    const { execution } = await json("/sessions/" + id + "/execution");
     const session = await json("/sessions/" + id);
     if (sequence !== navigation) return;
     state.session = session;
     state.feedback = null;
+    const pending = JSON.parse(sessionStorage.getItem(executionKey(id)) ?? "null");
+    if (pending && Date.now() - pending.createdAt > submissionRetryWindow) {
+      sessionStorage.removeItem(executionKey(id));
+      if (pending.body.text && !state.draft) state.draft = pending.body.text;
+      if (execution) void followExecution(id, state, { execution });
+      return;
+    }
+    if (pending || execution) void followExecution(id, state, pending ?? { execution });
   } catch (error) {
     if (sequence === navigation) state.feedback = { text: error.message, level: "error" };
   } finally {
@@ -325,12 +334,21 @@ el("delete").onclick = async () => {
 };
 
 el("prompt").oninput = () => { view(activeId).draft = el("prompt").value; };
-el("stop").onclick = () => {
-  const state = view(activeId);
-  if (state.turn?.status !== "running") return;
-  state.turn.status = "stopping";
-  state.turn.controller.abort();
+el("stop").onclick = async () => {
+  const id = activeId;
+  const state = view(id);
+  const turn = state.turn;
+  if (turn?.status !== "running" || !turn.accepted) return;
+  turn.status = "stopping";
   show(state);
+  try {
+    await request(executionPath(id, turn.executionId) + "/stop", "POST");
+  } catch (error) {
+    if (state.turn !== turn) return;
+    turn.status = "running";
+    state.feedback = { text: error.message, level: "error" };
+    show(state);
+  }
 };
 el("prompt").addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -339,74 +357,113 @@ el("prompt").addEventListener("keydown", event => {
   }
 });
 
-async function generate(id, state, submittedDraft, approval = null) {
+const submissionRetryWindow = 5 * 60_000;
+const executionKey = id => "mingo.pendingExecution." + id;
+const executionPath = (id, executionId) => "/sessions/" + id + "/executions/" + executionId;
+
+function createExecutionId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+function generate(id, state, submittedDraft, approval = null) {
+  const executionId = createExecutionId();
+  const base = "/sessions/" + id;
   const prompt = approval?.run.input ?? submittedDraft.trim();
-  const turn = {
-    prompt, text: "", tools: [], runId: approval?.run.id, controller: new AbortController(),
-    status: "running", position: state.session.messages.length
+  const pending = {
+    createdAt: Date.now(),
+    execution: { id: executionId, prompt },
+    path: approval ? base + "/runs/" + approval.run.id + "/decision" : base + "/turns",
+    body: approval
+      ? { executionId, id: approval.run.approvalId, revision: approval.run.revision, approved: approval.approved }
+      : { executionId, text: prompt }
   };
-  turn.key = "attempt-" + turn.position + "-" + state.attempts.length;
+  sessionStorage.setItem(executionKey(id), JSON.stringify(pending));
+  return followExecution(id, state, pending);
+}
+
+async function followExecution(id, state, { execution, path, body, createdAt }) {
+  const turn = {
+    executionId: execution.id, prompt: execution.prompt ?? "",
+    text: "", tools: [], accepted: !path, status: "running", position: state.session.messages.length
+  };
+  turn.key = "attempt-" + execution.id;
   state.turn = turn;
   state.feedback = null;
   show(state);
-  let response;
-  let refreshHistory = false;
-  let restoreDraft = false;
-  try {
-    const base = "/sessions/" + id;
-    const path = approval ? base + "/runs/" + approval.run.id + "/decision" : base + "/turns";
-    const body = approval
-      ? { id: approval.run.approvalId, revision: approval.run.revision, approved: approval.approved }
-      : { text: prompt };
-    response = await request(path, "POST", body, turn.controller.signal);
-    await readTurn(response, update => {
-      if (state.turn !== turn) return;
-      if (update.type === "stage_start") turn.stageName = update.text;
-      if (update.type === "stage_done") turn.stageName = null;
-      if (update.type === "delta") turn.text += update.text;
-      if (update.type === "final") turn.text = update.text;
-      if (update.type === "approval_required") turn.status = "waiting_for_human";
-      if (update.runId) turn.runId = update.runId;
-      if (update.execution) {
-        const index = turn.tools.findIndex(tool =>
-          tool.sourceModelCallId === update.execution.sourceModelCallId && tool.call.id === update.execution.call.id);
-        if (index === -1) turn.tools.push(update.execution);
-        else turn.tools[index] = update.execution;
-      }
-      if (activeId === id) show(state);
-    });
-    if (turn.status !== "waiting_for_human") turn.status = "completed";
-    state.feedback = null;
-    refreshHistory = true;
-    show(state);
-  } catch (error) {
-    const stopped = turn.controller.signal.aborted;
-    restoreDraft = !approval && !stopped && !response;
-    turn.status = stopped ? "stopped" : "failed";
-    turn.error = stopped ? null : error.message;
-    turn.tools = turn.tools.map(tool => tool.status === "running" ? { ...tool, status: "unknown" } : tool);
-    show(state);
-    refreshHistory = Boolean(approval || response) || stopped || error instanceof TypeError;
-  }
 
-  if (refreshHistory) {
-    const previousCount = state.session.messages.length;
-    try {
-      state.session = await json("/sessions/" + id);
-      if (state.session.messages.length > previousCount) {
-        restoreDraft = false;
-        state.feedback = null;
+  let delay = 500;
+  async function retryConnection(action) {
+    while (true) {
+      try {
+        const result = await action();
+        delay = 500;
+        return result;
+      } catch (error) {
+        if (!(error instanceof StreamDisconnected || error instanceof TypeError)) throw error;
+        state.feedback = { text: "连接中断，正在重新连接…", level: "loading" };
+        show(state);
+        await new Promise(resolve => setTimeout(resolve, delay));
+        delay = Math.min(delay * 2, 5000);
       }
-    } catch {
-      if (turn.status === "completed") {
-        state.session.messages.push({ role: "user", text: prompt },
-          { role: "assistant", text: turn.text, tools: turn.tools });
-      }
-      state.feedback = { text: "暂时无法确认最新历史，请刷新会话。", level: "error" };
     }
   }
-  if (restoreDraft && !state.draft) state.draft = submittedDraft;
-  if (turn.status === "failed" || turn.status === "stopped") state.attempts.push(turn);
+
+  try {
+    if (path) {
+      await retryConnection(() => {
+        if (Date.now() - createdAt > submissionRetryWindow)
+          throw new Error("无法确认消息是否已提交，已停止自动重试。");
+        return request(path, "POST", body);
+      });
+      sessionStorage.removeItem(executionKey(id));
+      turn.accepted = true;
+      show(state);
+    }
+    let offset = 0;
+    await retryConnection(async () => {
+      const response = await request(executionPath(id, execution.id) + "/events?offset=" + offset);
+      turn.status = await readTurn(response, update => {
+        offset++;
+        state.feedback = null;
+        if (update.type === "stage_start") turn.stageName = update.text;
+        if (update.type === "stage_done") turn.stageName = null;
+        if (update.type === "delta") turn.text += update.text;
+        if (update.type === "final") turn.text = update.text;
+        if (update.runId) {
+          turn.runId = update.runId;
+          turn.prompt ||= state.session.runs?.find(run => run.id === update.runId)?.input ?? "";
+        }
+        if (update.execution) {
+          const index = turn.tools.findIndex(tool =>
+            tool.sourceModelCallId === update.execution.sourceModelCallId && tool.call.id === update.execution.call.id);
+          if (index === -1) turn.tools.push(update.execution);
+          else turn.tools[index] = update.execution;
+        }
+        if (activeId === id) show(state);
+      });
+    });
+    state.feedback = null;
+  } catch (error) {
+    sessionStorage.removeItem(executionKey(id));
+    if (!turn.accepted && body?.text && !state.draft) state.draft = body.text;
+    turn.status = "failed";
+    turn.error = error.message;
+  }
+
+  try {
+    state.session = await retryConnection(() => json("/sessions/" + id));
+    state.feedback = null;
+  } catch {
+    state.feedback = { text: "暂时无法确认最新历史，请刷新会话。", level: "error" };
+  }
+  if (turn.status === "failed" || turn.status === "stopped") {
+    turn.tools = turn.tools.map(tool => tool.status === "running" ? { ...tool, status: "unknown" } : tool);
+    state.attempts.push(turn);
+  }
   state.turn = null;
   show(state);
   void refreshSessions().catch(() => {});
@@ -473,6 +530,9 @@ export async function startChat(page) {
     if (!document.hidden) void refreshSessions().catch(() => {});
   }, 5000);
   const menu = el("new-harnesses");
+  window.addEventListener("online", () => {
+    if (activeId && !view(activeId).turn) void navigate(activeId);
+  });
   window.addEventListener("popstate", () => {
     const target = resolvePage(location.pathname);
     void navigate(target.id ?? null);

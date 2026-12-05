@@ -221,8 +221,13 @@ internal static class AgentApi
             catch (SessionBusyException) { return Busy(); }
         });
 
-        api.MapPost("/sessions/{id:guid}/turns", StreamAsync);
-        api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/decision", StreamDecisionAsync);
+        api.MapPost("/sessions/{id:guid}/turns", StartTurn);
+        api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/decision", StartDecision);
+        api.MapGet("/sessions/{id:guid}/execution", (Guid id, TurnExecutions turns) => new { execution = turns.Current(id) });
+        api.MapGet("/sessions/{id:guid}/executions/{executionId:guid}/events", StreamExecutionAsync);
+        api.MapPost("/sessions/{id:guid}/executions/{executionId:guid}/stop",
+            (Guid id, Guid executionId, TurnExecutions turns) =>
+                turns.Stop(id, executionId) ? Results.NoContent() : Results.NotFound());
     }
 
     private static bool IsWorkspaceTool(string name) => MinGo.Agents.Tools.WorkspaceTools.Definitions.Any(tool => tool.Name == name);
@@ -281,72 +286,57 @@ internal static class AgentApi
         }
     }
 
-    private static async Task StreamAsync(Guid id, SendTurn request, AgentRuntime agent,
-        HttpContext context, ILogger<AgentRuntime> logger, CancellationToken disconnected)
+    private static IResult StartTurn(Guid id, SendTurn request, AgentRuntime agent, TurnExecutions turns)
     {
         if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 32000)
-        {
-            await Results.BadRequest(new { message = "消息需要 1–32000 字。" }).ExecuteAsync(context);
-            return;
-        }
-
+            return Results.BadRequest(new { message = "消息需要 1–32000 字。" });
         if (request.TaskId?.Trim().Length > 120 || request.TaskId?.Trim() == "~unassigned")
-        {
-            await Results.BadRequest(new { message = "请输入有效任务标识，最多 120 字。" }).ExecuteAsync(context);
-            return;
-        }
-        await StreamRunAsync(id, context, logger, disconnected,
+            return Results.BadRequest(new { message = "请输入有效任务标识，最多 120 字。" });
+
+        return StartExecution(id, request.ExecutionId, request.Text.Trim(), turns,
             ct => agent.RunAsync(id, request.Text, request.TaskId?.Trim(), ct));
     }
 
-    private static Task StreamDecisionAsync(Guid id, Guid runId, ApprovalRequest request, AgentRuntime agent,
-        HttpContext context, ILogger<AgentRuntime> logger, CancellationToken disconnected)
+    private static IResult StartDecision(Guid id, Guid runId, ApprovalRequest request, AgentRuntime agent,
+        TurnExecutions turns)
     {
         if (request.Id == Guid.Empty || request.Revision <= 0 || request.Approved is not { } approved)
-            return Results.BadRequest(new { message = "请提供有效的审批标识、修订号和批准或拒绝决定。" })
-                .ExecuteAsync(context);
+            return Results.BadRequest(new { message = "请提供有效的审批标识、修订号和批准或拒绝决定。" });
 
         var decision = new ApprovalDecision(request.Id, request.Revision, approved);
-        return StreamRunAsync(id, context, logger, disconnected, ct => agent.DecideAsync(id, runId, decision, ct));
+        return StartExecution(id, request.ExecutionId, null, turns,
+            ct => agent.DecideAsync(id, runId, decision, ct));
     }
 
-    private static async Task StreamRunAsync(Guid id, HttpContext context,
-        ILogger<AgentRuntime> logger, CancellationToken disconnected,
+    private static IResult StartExecution(Guid id, Guid executionId, string? prompt, TurnExecutions turns,
         Func<CancellationToken, IAsyncEnumerable<AgentEvent>> execute)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(disconnected);
-        deadline.CancelAfter(TimeSpan.FromMinutes(3));
+        if (executionId == Guid.Empty)
+            return Results.BadRequest(new { message = "请提供执行标识。" });
+        return turns.Start(id, executionId, prompt, execute)
+            ? Results.Accepted(value: new { executionId })
+            : Busy();
+    }
+
+    private static async Task StreamExecutionAsync(Guid id, Guid executionId, HttpContext context,
+        TurnExecutions turns, CancellationToken disconnected, int offset = 0)
+    {
+        var execution = turns.Find(id, executionId);
+        if (execution is null)
+        {
+            await Results.NotFound().ExecuteAsync(context);
+            return;
+        }
+
         try
         {
-            await foreach (var update in execute(deadline.Token))
-                await WriteAsync(context, update, deadline.Token);
+            await foreach (var update in execution.ReadAsync(offset, disconnected))
+                await WriteAsync(context, update, disconnected);
         }
         catch (OperationCanceledException) when (disconnected.IsCancellationRequested) { }
-        catch (ApprovalConflictException) when (!context.Response.HasStarted)
-        {
-            await Results.Conflict(new { message = "审批已经变更或待执行工具已不可用，请刷新会话。" }).ExecuteAsync(context);
-        }
-        catch (SessionBusyException) when (!context.Response.HasStarted) { await Busy().ExecuteAsync(context); }
-        catch (TurnCapacityException exception) when (!context.Response.HasStarted)
-        {
-            logger.LogInformation("Turn rejected for session {SessionId} ({CapacityCode})", id, exception.Code);
-            var message = exception.Code == "provider_capacity"
-                ? "此模型提供商正在处理较多请求，请稍后重试。"
-                : "服务正在处理较多请求，请稍后重试。";
-            await Results.Json(new { code = exception.Code, message }, statusCode: 429).ExecuteAsync(context);
-        }
-        catch (KeyNotFoundException) when (!context.Response.HasStarted) { await Results.NotFound().ExecuteAsync(context); }
-        catch (Exception exception)
-        {
-            logger.LogWarning("Turn failed for session {SessionId} ({ErrorType})", id, exception.GetType().Name);
-            var message = deadline.IsCancellationRequested ? "生成超时。" : "生成失败，请检查模型配置后重试。";
-            if (context.Response.HasStarted)
-                await WriteAsync(context, new AgentEvent("error", message), disconnected);
-            else
-                await Results.Problem(detail: message, statusCode: deadline.IsCancellationRequested ? 504 : 502)
-                    .ExecuteAsync(context);
-        }
+        catch (IOException) when (disconnected.IsCancellationRequested) { }
     }
+
 
     private static async Task WriteAsync(HttpContext context, AgentEvent update, CancellationToken ct)
     {
@@ -375,6 +365,6 @@ internal static class AgentApi
             .Select(item => new { item.Id, item.Name, item.Root }).ToArray() };
     }
     internal sealed record RenameSession(string? Title);
-    internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved);
-    internal sealed record SendTurn(string? Text, string? TaskId = null);
+    internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved, Guid ExecutionId);
+    internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default);
 }

@@ -2,7 +2,7 @@
 
 ## 当前运行路径
 
-Web 的 `turn-stream.js` 通过 `POST /api/sessions/{id}/turns` 读取本次请求的 SSE。Server 的 `AgentApi.StreamAsync` 接入 Harness，Embedded 则直接使用 `AgentRuntime`。两者共享会话准入、预设和 Core 的 `AgentLoop.RunAsync`。模型和工具产生事件，应用保存会话及运行记录。JSON 存储支持重新打开历史会话，以及从已保存的人工审批点继续。工具副作用可能已发生时保留待核对状态。
+Web 提交消息或审批后，通过 `turn-stream.js` 订阅执行事件。Server 的 `TurnExecutions` 独立驱动 Harness，SSE 断开后继续执行，刷新时可以重新订阅。执行和事件回放依赖当前服务进程。Embedded 直接使用 `AgentRuntime`。两者共享会话准入、预设和 Core 的 `AgentLoop.RunAsync`。模型和工具产生事件，应用保存会话及运行记录。JSON 存储支持重新打开历史会话，以及从已保存的人工审批点继续。工具副作用可能已发生时保留待核对状态。
 
 Server 引用 Harness、Providers 和 Tools。Embedded 引用 Harness 和 Providers。这三个库均引用 Core。Web 通过 HTTP 和 SSE 接入 Server。Web 单独使用 Vite 构建，Server 发布时收集其静态产物。截图中的 AgentResearch 提供目标职责划分，下面的路径以 MinGo 仓库为起点。
 

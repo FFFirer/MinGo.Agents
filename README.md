@@ -139,7 +139,11 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 | `GET /api/sessions/{id}` | 读取会话及已提交消息 |
 | `PATCH /api/sessions/{id}` | 根据 `{ title }` 重命名 |
 | `DELETE /api/sessions/{id}` | 删除会话 |
-| `POST /api/sessions/{id}/turns` | 根据 `{ text }` 生成并返回 SSE |
+| `POST /api/sessions/{id}/turns` | 提交 `{ text, executionId }`，接受后返回 202 |
+| `POST /api/sessions/{id}/runs/{runId}/decision` | 提交 `{ id, revision, approved, executionId }` 继续审批后的执行 |
+| `GET /api/sessions/{id}/execution` | 查询正在执行的任务 |
+| `GET /api/sessions/{id}/executions/{executionId}/events?offset=0` | 订阅 SSE，可从已处理事件数继续 |
+| `POST /api/sessions/{id}/executions/{executionId}/stop` | 显式停止指定执行 |
 
 事件保留 `type` 和 `text`，运行时事件包含 `runId`。新增 `run_start` 和 `tool_start`，工具开始及结果事件带结构化 `execution`。同一会话只接受一个正在执行的生成或修改操作，冲突时返回 HTTP 409。浏览器停止或断开连接时，服务取消尚在运行的生成。成功的用户消息和助手回复一起写入会话文件。失败时本轮不进入后续模型的对话上下文，运行记录仍可通过会话详情的 `runs` 查询。
 
