@@ -14,15 +14,16 @@ using var http = new HttpClient();
 var enableTools = Environment.GetEnvironmentVariable("MINGO_ENABLE_TOOLS") == "1";
 var provider = new OpenAiCompatibleProvider(model, http, endpoint,
     Environment.GetEnvironmentVariable("MINGO_MODEL_API_KEY")) { EnableTools = enableTools };
-var store = new FileSessionStore(Path.Combine(AppContext.BaseDirectory, "sessions"));
+var store = new FileSessionStore(Path.Combine(AppContext.BaseDirectory, "harness-sessions"));
 var hostTool = new AgentTool(
     new("host_name", "Get the display name of the embedding application.",
         JsonSerializer.SerializeToElement(new { type = "object", properties = new Dictionary<string, object>() })),
     (_, _) => ValueTask.FromResult("MinGo Embedded"));
 var agent = new AgentRuntime(store, [new ModelProviderRegistration("compatible", provider)],
     [new AgentModel(model, "compatible", model)],
-    tools: [AgentTool.UtcTime, hostTool]);
-var session = await agent.CreateAsync(model, "Embedded sample");
+    tools: [AgentTool.UtcTime, hostTool],
+    harnesses: [new HarnessDefinition("embedded", "Embedded", "", ["utc_time", "host_name"], 8)]);
+var session = await agent.CreateAsync(model, "Embedded sample", "embedded");
 
 using var stop = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };

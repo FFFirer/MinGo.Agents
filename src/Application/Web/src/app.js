@@ -1,11 +1,10 @@
 import { renderComponent } from "./render-component.js";
-import ComposerPicker from "./ComposerPicker.svelte";
 import ModelPicker from "./ModelPicker.svelte";
 import WorkspacePicker from "./WorkspacePicker.svelte";
 import Transcript from "./Transcript.svelte";
 import { el, json, request } from "./api.js";
 import { loadSessionLinks } from "./session-links.js";
-import { resolvePage, sessionPath } from "./routes.js";
+import { harnessPath, resolvePage, sessionPath } from "./routes.js";
 import { confirmAction, notifySuccess } from "./notifications.js";
 import { setFeedback } from "./feedback.js";
 import { readTurn } from "./turn-stream.js";
@@ -15,15 +14,17 @@ let activeId = null;
 let models = [];
 let modelsLoaded = false;
 let selectedModelId = "";
-let presets = [];
+let harnesses = [];
+let harnessId;
+const lastSessions = new Map();
 let workspaces = { enabled: false, items: [] };
-let selectedWorkspaceId = "";
-let selectedPresetId = "";
+
 let navigation = 0;
 let displayedId;
 
-function view(id) {
-  if (!views.has(id)) views.set(id, { session: null, draft: "", attempts: [] });
+function view(id, scope = harnessId) {
+  id = id ? scope + ":" + id : "draft:" + scope;
+  if (!views.has(id)) views.set(id, { session: null, draft: "", attempts: [], workspaceId: "" });
   return views.get(id);
 }
 
@@ -34,7 +35,7 @@ function syncSidebar() {
     else link.removeAttribute("aria-current");
     const title = link.dataset.title;
     if (!id) continue;
-    const status = views.get(id)?.turn?.status ?? (link.dataset.running === "true" ? "running" : null);
+    const status = views.get(harnessId + ":" + id)?.turn?.status ?? (link.dataset.running === "true" ? "running" : null);
     const indicator = link.querySelector(".session-activity");
     const label = status === "stopping" ? "正在停止" : "执行中";
     indicator.hidden = status !== "running" && status !== "stopping";
@@ -59,33 +60,23 @@ function syncControls() {
     disabled: busy || existing,
     onSelect: id => { selectedModelId = id; syncControls(); }
   });
-  const presetId = existing ? state.session?.presetId ?? "" : selectedPresetId;
-  const preset = presets.find(item => item.id === presetId);
-  renderComponent(el("harness-preset"), ComposerPicker, {
-    items: [{ id: "", name: "通用" }, ...presets],
-    selectedId: presetId,
-    disabled: busy || existing,
-    kind: "harness",
-    label: "Harness",
-    describedBy: "harness-status",
-    onSelect: id => { selectedPresetId = id; syncControls(); }
-  });
+  const harness = harnesses.find(item => item.harnessId === harnessId);
   const workspaceSelect = el("workspace-select");
-  const workspaceId = existing ? state.session?.workspaceId ?? "" : selectedWorkspaceId;
+  const workspaceId = existing ? state.session?.workspaceId ?? "" : state.workspaceId;
   const workspace = workspaces.items.find(item => item.id === workspaceId);
-  workspaceSelect.hidden = !preset?.toolNames.includes("workspace_read");
+  workspaceSelect.hidden = !(existing ? state.session?.plan?.toolNames.some(name => name.startsWith("workspace_")) : harness?.supportsWorkspace);
   renderComponent(workspaceSelect, workspaceSelect.hidden ? null : WorkspacePicker, {
     workspaces, selectedId: workspaceId, disabled: existing || busy,
-    onSelect: id => { selectedWorkspaceId = id; syncControls(); },
+    onSelect: id => { state.workspaceId = id; syncControls(); },
     onAdded: result => {
       workspaces = result.workspaces;
-      selectedWorkspaceId = result.selectedId;
+      state.workspaceId = result.selectedId;
       syncControls();
     }
   });
   el("harness-status").textContent = !workspaceSelect.hidden && workspaceId && !workspace
     ? "工作区不可用"
-    : preset?.missingTools.some(name => !name.startsWith("workspace_")) ? "部分预设工具未配置" : "";
+    : harness?.missingTools.some(name => !name.startsWith("workspace_")) ? "部分 Harness 工具未配置" : "";
   el("prompt").readOnly = busy;
   const modelMissing = modelsLoaded && (existing
     ? Boolean(state.session && !models.some(model => model.id === state.session.modelId))
@@ -99,7 +90,7 @@ function syncControls() {
   el("approval").hidden = !tool;
   el("approval-tool").textContent = tool ? tool.call.name + "\n" + tool.call.arguments : "";
   el("approve-tool").disabled = el("deny-tool").disabled = busy || modelMissing;
-  el("send").disabled = busy || Boolean(approval) || modelMissing || (existing ? !state.session : !selectedModelId);
+  el("send").disabled = busy || Boolean(approval) || modelMissing || (existing ? !state.session : !selectedModelId || !harness);
   el("session-actions").hidden = !existing;
   el("session-actions-trigger").disabled = busy || !state.session;
   if (el("session-actions-trigger").disabled) setSessionActionsOpen(false);
@@ -182,17 +173,28 @@ function transcriptMessages(state) {
 }
 
 async function refreshSessions() {
-  await loadSessionLinks();
+  if (!harnesses.some(item => item.harnessId === harnessId)) return;
+  await loadSessionLinks(harnessId);
   syncSidebar();
 }
 
-async function navigate(id, push = false) {
+async function navigate(id, push = false, nextHarnessId = harnessId) {
+  const changed = nextHarnessId !== harnessId;
+  if (changed) el("sessions").replaceChildren();
+  harnessId = nextHarnessId;
+  const path = id ? sessionPath(id, harnessId) : harnessPath(harnessId);
+  el("harness-selector").value = harnessId;
+  el("new").href = harnessPath(harnessId);
+  sessionStorage.setItem("mingo.chatPath", path);
+  if (id) lastSessions.set(harnessId, id);
+  else lastSessions.delete(harnessId);
+  if (changed) void refreshSessions().catch(() => {});
   setSessionActionsOpen(false);
   const sequence = ++navigation;
   activeId = id;
-  if (push) history.pushState(null, "", id ? sessionPath(id) : "/");
+  if (push) history.pushState(null, "", path);
   const state = view(id);
-  if (!id || state.session || state.action || state.turn) {
+  if (!id || state.session?.harnessId === harnessId) {
     show(state);
     return;
   }
@@ -202,6 +204,7 @@ async function navigate(id, push = false) {
   try {
     const session = await json("/sessions/" + id);
     if (sequence !== navigation) return;
+    if (session.harnessId !== harnessId) throw new Error("此会话不属于当前 Harness。");
     state.session = session;
     state.feedback = null;
   } catch (error) {
@@ -302,11 +305,14 @@ el("delete").onclick = async () => {
   const session = view(idToDelete).session;
   if (!session || !await confirmAction(`删除会话「${session.title}」？`, "会话及其消息将被永久删除。", "删除会话") || activeId !== idToDelete) return;
   void mutate("正在删除会话…", async id => {
+    const scope = session.harnessId;
     await request("/sessions/" + id, "DELETE");
-    views.delete(id);
+    views.delete(scope + ":" + id);
+    if (lastSessions.get(scope) === id) lastSessions.delete(scope);
     notifySuccess("会话已删除。");
-    if (activeId === id) {
-      history.replaceState(null, "", "/");
+    if (activeId === id && harnessId === scope) {
+      history.replaceState(null, "", harnessPath(harnessId));
+      sessionStorage.setItem("mingo.chatPath", harnessPath(harnessId));
       await navigate(null);
     }
   });
@@ -412,22 +418,26 @@ el("composer").onsubmit = async event => {
   if (!id) {
     const draft = state;
     const sequence = navigation;
+    const submittedHarnessId = harnessId;
     draft.action = true;
     draft.feedback = { text: "正在创建会话…", level: "loading" };
     show(draft);
     try {
       const session = await json("/sessions", "POST", {
-        modelId: selectedModelId, presetId: selectedPresetId || null,
-        workspaceId: !el("workspace-select").hidden && workspaces.enabled ? selectedWorkspaceId || null : null,
+        modelId: selectedModelId, harnessId: submittedHarnessId,
+        workspaceId: !el("workspace-select").hidden && workspaces.enabled ? state.workspaceId || null : null,
         title: Array.from(prompt).slice(0, 48).join("")
       });
       id = session.id;
-      state = view(id);
+      state = view(id, submittedHarnessId);
       state.session = session;
       draft.feedback = null;
       if (activeId === null && sequence === navigation) {
         activeId = id;
-        history.pushState(null, "", sessionPath(id));
+        const path = sessionPath(id, submittedHarnessId);
+        history.pushState(null, "", path);
+        sessionStorage.setItem("mingo.chatPath", path);
+        lastSessions.set(submittedHarnessId, id);
       }
       void refreshSessions().catch(() => {});
     } catch (error) {
@@ -442,21 +452,42 @@ el("composer").onsubmit = async event => {
   await generate(id, state, submittedDraft);
 };
 
-export function startChat(id) {
+export async function startChat(page) {
   window.setInterval(() => {
     if (!document.hidden) void refreshSessions().catch(() => {});
   }, 5000);
-  window.addEventListener("popstate", () => {
-    void navigate(resolvePage(location.pathname).id ?? null);
-  });
-  void navigate(id ?? null);
-  void refreshSessions().catch(() => {});
-  void json("/presets").then(items => {
-    presets = items;
-    syncControls();
-  }).catch(() => {
-    el("harness-status").textContent = "无法加载会话预设";
-  });
+  try {
+    harnesses = await json("/harnesses");
+    const selector = el("harness-selector");
+    selector.replaceChildren(...harnesses.map(item => new Option(item.name, item.harnessId)));
+    const preferred = localStorage.getItem("mingo.harnessId");
+    const defaultId = harnesses.find(item => item.isDefault)?.harnessId;
+    if (!defaultId) throw new Error("服务端未配置默认 Harness。");
+    let initialId = page.harnessId ?? (page.id
+      ? (await json("/sessions/" + page.id)).harnessId
+      : harnesses.find(item => item.harnessId === preferred)?.harnessId ?? defaultId);
+    selector.onchange = () => {
+      const next = selector.value;
+      localStorage.setItem("mingo.harnessId", next);
+      void navigate(lastSessions.get(next) ?? null, true, next);
+    };
+    selector.disabled = false;
+    if (!harnesses.some(item => item.harnessId === initialId)) {
+      initialId = defaultId;
+      page = { kind: "chat" };
+      view(null, initialId).feedback = { text: "找不到此 Harness，已打开默认 Harness。", level: "error" };
+    }
+    window.addEventListener("popstate", () => {
+      const target = resolvePage(location.pathname);
+      void navigate(target.id ?? null, false, target.harnessId ?? initialId);
+    });
+    history.replaceState(null, "", page.id ? sessionPath(page.id, initialId) : harnessPath(initialId));
+    void navigate(page.id ?? null, false, initialId);
+  } catch (error) {
+    el("harness-status").textContent = error.message;
+    el("send").disabled = true;
+    return;
+  }
   void json("/workspaces").then(items => {
     workspaces = items;
     syncControls();

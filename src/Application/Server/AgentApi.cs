@@ -30,12 +30,13 @@ internal static class AgentApi
             var registered = agent.ListTools().Concat(store.WorkspaceInventory())
                 .DistinctBy(tool => tool.Name).ToDictionary(tool => tool.Name, StringComparer.Ordinal);
             var workspaceEnabled = store.Workspaces().Enabled;
-            var names = registered.Keys.Concat(agent.ListPresets().SelectMany(preset => preset.ToolNames));
+            var names = registered.Keys.Concat(MinGo.Agents.Tools.WorkspaceTools.Definitions.Select(tool => tool.Name));
             return names.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(name =>
             {
-                var definition = registered.GetValueOrDefault(name);
+                var definition = registered.GetValueOrDefault(name) ??
+                    MinGo.Agents.Tools.WorkspaceTools.Definitions.FirstOrDefault(tool => tool.Name == name);
                 return new { name, description = definition?.Description, parameters = definition?.Parameters,
-                    configured = definition is not null, featureDisabled = !workspaceEnabled && name.StartsWith("workspace_", StringComparison.Ordinal) };
+                    configured = registered.ContainsKey(name), featureDisabled = !workspaceEnabled && name.StartsWith("workspace_", StringComparison.Ordinal) };
             });
         });
         settings.MapGet("/workspaces", (ToolSettings store) => store.Workspaces());
@@ -159,19 +160,21 @@ internal static class AgentApi
             catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
         });
         api.MapGet("/models", (AgentRuntime agent) => agent.Models);
-        api.MapGet("/presets", (AgentRuntime agent, ToolSettings store) =>
+        api.MapGet("/harnesses", (AgentRuntime agent, ToolSettings store) =>
         {
             var registered = agent.ListTools().Concat(store.WorkspaceInventory())
                 .Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
-            return agent.ListPresets().Select(preset => new
+            return agent.ListHarnesses().Select(preset => new
             {
-                preset.Id, preset.Name, preset.Version, preset.Instructions, preset.ToolNames, preset.RequiredTools, preset.MaxToolRounds,
+                harnessId = preset.Id, isDefault = preset.Id == ApplicationHarnesses.DefaultId,
+                supportsWorkspace = preset.ToolNames.Any(IsWorkspaceTool), preset.Name, preset.Version, preset.Instructions, preset.ToolNames, preset.RequiredTools, preset.MaxToolRounds,
                 stages = preset.Stages.Select(stage => new { stage.Id, stage.Name, stage.ToolNames, stage.MaxToolRounds }),
                 missingTools = preset.ToolNames.Where(name => !registered.Contains(name)).ToArray()
             });
         });
-        api.MapGet("/sessions", async (AgentRuntime agent, CancellationToken ct) =>
-            (await agent.ListAsync(ct)).Select(s => new { s.Id, s.Title, s.ModelId, s.UpdatedAt, IsRunning = agent.IsRunning(s.Id) }));
+        api.MapGet("/sessions", async (string? harnessId, AgentRuntime agent, CancellationToken ct) =>
+            (await agent.ListAsync(ct)).Where(s => harnessId is null || s.HarnessId == harnessId)
+                .Select(s => new { s.Id, s.HarnessId, s.Title, s.ModelId, s.UpdatedAt, IsRunning = agent.IsRunning(s.Id) }));
         api.MapGet("/sessions/{id:guid}", async (Guid id, AgentRuntime agent, CancellationToken ct) =>
             await agent.GetAsync(id, ct) is { } session ? Results.Ok(PublicSession(session)) : Results.NotFound());
 
@@ -180,13 +183,14 @@ internal static class AgentApi
             if (!agent.Models.Any(model => model.Id == request.ModelId) || request.Title?.Length > 120)
                 return Results.BadRequest(new { message = "请选择可用模型，会话名称最多 120 字。" });
 
-            if (request.PresetId is not null && !agent.ListPresets().Any(preset => preset.Id == request.PresetId))
-                return Results.BadRequest(new { message = "请选择可用的预设。" });
+            var harness = agent.ListHarnesses().FirstOrDefault(item => item.Id == request.HarnessId);
+            if (harness is null)
+                return Results.BadRequest(new { message = "请选择可用的 Harness。" });
 
             var workspaces = store.Workspaces();
-            if (request.WorkspaceId is { } id && (!workspaces.Enabled || !workspaces.Items.Any(item => item.Id == id && item.Active)))
+            if (request.WorkspaceId is { } id && (!harness.ToolNames.Any(IsWorkspaceTool) || !workspaces.Enabled || !workspaces.Items.Any(item => item.Id == id && item.Active)))
                 return Results.BadRequest(new { message = "请选择可用的工作区。" });
-            var session = await agent.CreateAsync(request.ModelId!, request.Title, request.PresetId, request.WorkspaceId, ct);
+            var session = await agent.CreateAsync(request.ModelId!, request.Title, harness.Id, request.WorkspaceId, ct);
             return Results.Created($"/api/sessions/{session.Id}", session);
         });
 
@@ -212,6 +216,8 @@ internal static class AgentApi
         api.MapPost("/sessions/{id:guid}/turns", StreamAsync);
         api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/decision", StreamDecisionAsync);
     }
+
+    private static bool IsWorkspaceTool(string name) => MinGo.Agents.Tools.WorkspaceTools.Definitions.Any(tool => tool.Name == name);
 
     private static AgentSession PublicSession(AgentSession session) => session with
     {
@@ -350,7 +356,7 @@ internal static class AgentApi
 
     internal sealed record ProviderEdit(ProviderSetting? Provider, string? ApiKey, bool ClearCredential, ModelSetting? TestModel);
     internal sealed record Credential(string? ApiKey);
-    internal sealed record CreateSession(string? ModelId, string? Title, string? PresetId, Guid? WorkspaceId);
+    internal sealed record CreateSession(string? ModelId, string? Title, string? HarnessId, Guid? WorkspaceId);
     internal sealed record AddWorkspace(string? Path, bool Enable);
 
     private static object WorkspaceChoices(ToolSettings store)

@@ -42,11 +42,10 @@
           <div class="composer-actions">
             <div class="composer-selectors">
               <div id="models"></div>
-              <div id="harness-preset"></div>
               <div id="workspace-select" hidden></div>
             </div>
             <button id="stop" type="button" hidden>停止</button>
-            <button id="send" type="submit">发送<Icon name="send" /></button>
+            <button id="send" type="submit" disabled>发送<Icon name="send" /></button>
           </div>
           <div id="harness-status" role="status"></div>
         </form>

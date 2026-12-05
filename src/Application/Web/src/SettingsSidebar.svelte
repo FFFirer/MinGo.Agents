@@ -5,7 +5,7 @@
 
 </script>
 
-<SidebarHome>返回会话</SidebarHome>
+<SidebarHome href={sessionStorage.getItem("mingo.chatPath") ?? "/"}>返回会话</SidebarHome>
     <nav class="primary-nav" aria-label="设置项">
       <a class="sidebar-link" href={providersPath} aria-current={page.kind === "provider-list" ? "page" : page.kind.startsWith("provider-") ? "location" : undefined}>模型提供商</a>
       <a class="sidebar-link" href={toolsPath} aria-current={page.kind === "tools" ? "page" : undefined}>工具清单</a>

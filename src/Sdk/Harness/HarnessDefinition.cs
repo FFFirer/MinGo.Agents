@@ -1,6 +1,6 @@
 namespace MinGo.Agents.Harness;
 
-public sealed record HarnessPreset(string Id, string Name, string Instructions,
+public sealed record HarnessDefinition(string Id, string Name, string Instructions,
     IReadOnlyList<string> ToolNames, int MaxToolRounds)
 {
     public bool ReplayToolMessages { get; init; }

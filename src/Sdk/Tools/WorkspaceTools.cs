@@ -22,28 +22,38 @@ public sealed class WorkspaceTools
                 throw new InvalidOperationException("The coding workspace must be an existing directory without symbolic links.");
     }
 
-    public IEnumerable<AgentTool> Create()
+    public static IReadOnlyList<AgentToolDefinition> Definitions { get; } = Array.AsReadOnly(
+        Create(() => throw new InvalidOperationException("A workspace must be bound."))
+            .Select(tool => tool.Definition).ToArray());
+
+    public IEnumerable<AgentTool> Create() => Create(() => this);
+
+    private static IEnumerable<AgentTool> Create(Func<WorkspaceTools> workspace)
     {
         yield return Tool("workspace_list", "List names in a workspace directory. Use . for its root.",
-            (args, ct) => ValueTask.FromResult(JsonSerializer.Serialize(
-                Entries(Resolve(Arg(args, "path"))).Take(200).Select(path => new
-                {
-                    path = Path.GetRelativePath(root, path), directory = Directory.Exists(path)
-                }))), "path");
+            (args, ct) =>
+            {
+                var bound = workspace();
+                return ValueTask.FromResult(JsonSerializer.Serialize(
+                    Entries(bound.Resolve(Arg(args, "path"))).Take(200).Select(path => new
+                    {
+                        path = Path.GetRelativePath(bound.root, path), directory = Directory.Exists(path)
+                    })));
+            }, "path");
         yield return Tool("workspace_read", "Read a small UTF-8 file and get its revision hash.",
             async (args, ct) =>
             {
                 var path = Arg(args, "path");
-                var bytes = await ReadAsync(Resolve(path), ct);
+                var bytes = await ReadAsync(workspace().Resolve(path), ct);
                 return JsonSerializer.Serialize(new { path, revision = Revision(bytes), text = Decode(bytes) });
             }, "path");
         yield return Tool("workspace_search", "Search small UTF-8 files for literal text. Use . for the workspace root.",
-            SearchAsync, "path", "query");
+            (args, ct) => workspace().SearchAsync(args, ct), "path", "query");
         yield return Tool("workspace_edit", "Replace one exact occurrence in an existing UTF-8 file. Use the revision from workspace_read.",
-            EditAsync, "path", "revision", "before", "after");
+            (args, ct) => workspace().EditAsync(args, ct), "path", "revision", "before", "after");
         yield return Tool("workspace_check",
             "Choose dotnet-build or dotnet-test with a relative project/solution path, or npm-build or npm-test with a relative directory containing package.json (use . for the root).",
-            RunCheckAsync, "kind", "path");
+            (args, ct) => workspace().RunCheckAsync(args, ct), "kind", "path");
     }
 
     private ValueTask<string> RunCheckAsync(JsonElement args, CancellationToken ct)

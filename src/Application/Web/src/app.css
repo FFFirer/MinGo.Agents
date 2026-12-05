@@ -164,3 +164,5 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
 
 #approval { margin-bottom: .75rem; }
 #approval pre { max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#harness-selector { min-width: 0; max-width: 100%; min-height: 2.5rem; border: 1px solid #d1ded6; border-radius: .6rem; background: transparent; color: inherit; padding: .35rem .5rem; font: inherit; }

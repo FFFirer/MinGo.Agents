@@ -1,7 +1,7 @@
 <script>
 
-  let { children } = $props();
+  let { children, href = "/" } = $props();
 
 </script>
 
-<a class="brand" href="/"><span class="mark">M</span> {@render children?.()}</a>
+<a class="brand" {href}><span class="mark">M</span> {@render children?.()}</a>

@@ -6,17 +6,17 @@ namespace MinGo.Agents.Harness;
 
 public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderRegistration> providers,
     IEnumerable<AgentModel> models, TurnAdmission? admission = null, IEnumerable<AgentTool>? tools = null,
-    IEnumerable<HarnessPreset>? presets = null, Func<Guid, IReadOnlyList<AgentTool>>? workspaceTools = null,
+    IEnumerable<HarnessDefinition>? harnesses = null, Func<Guid, IReadOnlyList<AgentTool>>? workspaceTools = null,
     Func<ModelCall, ModelCost?>? price = null, Func<ToolCall, bool>? requiresApproval = null)
 {
     private volatile Dictionary<string, AgentTool> toolRegistry = (tools ?? [AgentTool.UtcTime])
         .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
 
     private volatile AgentModelCatalog catalog = new(providers, models);
-    private readonly Dictionary<string, HarnessPreset> presetRegistry = (presets ?? Array.Empty<HarnessPreset>())
-        .Select(FreezePreset).ToDictionary(preset => preset.Id, StringComparer.Ordinal);
+    private readonly Dictionary<string, HarnessDefinition> harnessRegistry = (harnesses ?? Array.Empty<HarnessDefinition>())
+        .Select(FreezeHarness).ToDictionary(preset => preset.Id, StringComparer.Ordinal);
 
-    private static HarnessPreset FreezePreset(HarnessPreset preset)
+    private static HarnessDefinition FreezeHarness(HarnessDefinition preset)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(preset.Id);
         ArgumentOutOfRangeException.ThrowIfNegative(preset.MaxToolRounds);
@@ -59,7 +59,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
     public void SetTools(IEnumerable<AgentTool> tools) =>
         toolRegistry = tools.ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
 
-    public HarnessPreset[] ListPresets() => presetRegistry.Values.ToArray();
+    public HarnessDefinition[] ListHarnesses() => harnessRegistry.Values.ToArray();
 
     public bool IsRunning(Guid id) => active.TryGetValue(id, out var running) && running;
 
@@ -71,21 +71,15 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             ? session with { Runs = session.Runs.Select(RecoverInterrupted).ToArray() } : session;
     }
 
-    public Task<AgentSession> CreateAsync(string modelId, string? title = null, CancellationToken ct = default) =>
-        CreateAsync(modelId, title, null, ct);
-
-    public Task<AgentSession> CreateAsync(string modelId, string? title, string? presetId, CancellationToken ct) =>
-        CreateAsync(modelId, title, presetId, null, ct);
-
-    public async Task<AgentSession> CreateAsync(string modelId, string? title, string? presetId, Guid? workspaceId, CancellationToken ct)
+    public async Task<AgentSession> CreateAsync(string modelId, string? title, string harnessId, Guid? workspaceId = null, CancellationToken ct = default)
     {
         if (!catalog.Models.ContainsKey(modelId))
             throw new ArgumentException("Unknown model.");
-        if (presetId is not null && !presetRegistry.ContainsKey(presetId))
-            throw new ArgumentException("Unknown harness preset.", nameof(presetId));
+        if (string.IsNullOrWhiteSpace(harnessId) || !harnessRegistry.TryGetValue(harnessId, out var plan))
+            throw new ArgumentException("Unknown harness.", nameof(harnessId));
 
         var session = new AgentSession(Guid.NewGuid(), string.IsNullOrWhiteSpace(title) ? "新会话" : title.Trim(),
-            modelId, DateTimeOffset.UtcNow, []) { PresetId = presetId, Plan = presetId is null ? null : presetRegistry[presetId], WorkspaceId = workspaceId };
+            modelId, DateTimeOffset.UtcNow, []) { HarnessId = harnessId, Plan = plan, WorkspaceId = workspaceId };
         await store.SaveAsync(session, ct);
         return session;
     }
@@ -174,19 +168,15 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             admittedProvider = model.Provider;
             var history = session.Messages.ToList();
             history.Add(new AgentMessage("user", input));
-            var preset = session.Plan ?? (session.PresetId is { } presetId
-                ? presetRegistry.GetValueOrDefault(presetId)
-                    ?? throw new InvalidOperationException("The session harness preset is no longer configured.")
-                : null);
-            session = session with { Plan = preset };
+            var preset = session.Plan;
             var registered = toolRegistry;
-            if (preset is not null && session.WorkspaceId is { } workspace && workspaceTools is not null)
+            if (session.WorkspaceId is { } workspace && workspaceTools is not null)
                 registered = registered.Values.Concat(workspaceTools(workspace))
                     .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
-            var allowedTools = preset is null ? registered : registered
+            var allowedTools = registered
                 .Where(entry => preset.ToolNames.Contains(entry.Key, StringComparer.Ordinal))
                 .ToDictionary(StringComparer.Ordinal);
-            if (preset?.RequiredTools.Any(name => !allowedTools.ContainsKey(name)) == true)
+            if (preset.RequiredTools.Any(name => !allowedTools.ContainsKey(name)))
                 throw new InvalidOperationException("A required harness tool is unavailable.");
             if (registration.Resolver is { } routable)
             {
@@ -206,7 +196,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             run = previous is null ? new AgentRun(Guid.NewGuid(), model.Id, input, DateTimeOffset.UtcNow, "running", [])
             {
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
-                TraceId = trace?.TraceId.ToString(), PlanId = preset?.Id, PlanVersion = preset?.Version
+                TraceId = trace?.TraceId.ToString(), PlanId = preset.Id, PlanVersion = preset.Version
             } : previous with
             {
                 Status = "running", ApprovalId = null, Continuation = null,
@@ -227,14 +217,14 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 plan = preset.Stages;
             var stageOutputs = previous?.StageOutputs.ToList() ?? [];
             IReadOnlyList<AgentMessage> toolMessages = [];
-            var modelHistory = BuildModelHistory(session, history, preset?.ReplayToolMessages == true);
+            var modelHistory = BuildModelHistory(session, history, preset.ReplayToolMessages);
             for (var index = previous?.StageIndex ?? 0; index < plan.Count; index++)
             {
                 ct.ThrowIfCancellationRequested();
                 var stage = plan[index];
                 streamingOutput = index == plan.Count - 1;
                 var context = modelHistory.ToList();
-                if (preset is not null)
+                if (!string.IsNullOrWhiteSpace(preset.Instructions) || stage is not null)
                 {
                     var instructions = preset.Instructions;
                     if (stage is not null)
@@ -259,7 +249,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 }
 
                 await foreach (var update in currentLoop.RunAsync(id, run.Id, provider!, model, context, stageTools,
-                    stage?.MaxToolRounds ?? preset?.MaxToolRounds ?? 3, stageId: stage?.Id,
+                    stage?.MaxToolRounds ?? preset.MaxToolRounds, stageId: stage?.Id,
                     checkpoint: SaveProgressAsync, ct: ct,
                     resume: continuation, approved: decision?.Approved == true, requiresApproval: requiresApproval))
                 {
@@ -291,7 +281,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 if (streamingOutput)
                 {
                     output = currentLoop.Output;
-                    if (preset?.ReplayToolMessages == true)
+                    if (preset.ReplayToolMessages)
                         toolMessages = currentLoop.ToolMessages;
                 }
                 else
