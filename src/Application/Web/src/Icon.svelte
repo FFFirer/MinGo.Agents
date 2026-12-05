@@ -3,6 +3,8 @@
   let { name } = $props();
   const paths = {
   plus: "M12 5v14M5 12h14",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  close: "m6 6 12 12M18 6 6 18",
   back: "m12 5-7 7 7 7M5 12h14",
   folderUp: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 17v-7m-3 3 3-3 3 3",
   chevron: "m6 9 6 6 6-6",
