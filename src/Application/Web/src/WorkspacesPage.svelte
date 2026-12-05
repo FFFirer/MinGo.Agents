@@ -90,11 +90,12 @@
       setValidating(false);
     }
   }
+  let { navigationToggle } = $props();
 </script>
 
 <main id="settings">
     <div class="settings-heading">
-      <h1>{selected ? selected.isNew ? "新增工作区" : "编辑工作区" : "工作区"}</h1>
+      <div class="page-title">{@render navigationToggle?.()}<h1>{selected ? selected.isNew ? "新增工作区" : "编辑工作区" : "工作区"}</h1></div>
       {#if selected}<button type="button" disabled={saving || validating} onclick={back}><Icon name="back" />返回列表</button>{:else}{#if config?.enabled}<button type="button" disabled={saving} onclick={add}><Icon name="plus" />添加工作区</button>{/if}{/if}
     </div>
     <div id="settings-status" class="feedback">

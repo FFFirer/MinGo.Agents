@@ -63,10 +63,11 @@
       setSaving(false);
     }
   }
+  let { navigationToggle } = $props();
 </script>
 
 <main id="settings">
-    <div class="settings-heading"><h1>工具清单</h1></div>
+    <div class="settings-heading"><div class="page-title">{@render navigationToggle?.()}<h1>工具清单</h1></div></div>
     <p>模型能否调用这些工具，取决于提供商的工具调用设置和模型协议支持。</p>
     <div class="tool-browser">
       <section class="tool-list-panel" aria-label="工具列表" aria-busy={!tools && !error}>

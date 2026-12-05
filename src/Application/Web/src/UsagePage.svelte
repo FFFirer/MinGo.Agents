@@ -106,12 +106,13 @@
     href: sessionPath(id),
     label: sessionTitles.get(id) || id
   });
+  let { navigationToggle } = $props();
 </script>
 
 <svelte:window onpopstate={() => { target = readTarget(); }} />
 
 <main class="usage-page">
-    <h1>用量分析</h1>
+    <div class="page-title">{@render navigationToggle?.()}<h1>用量分析</h1></div>
     <div class="usage-controls">
       {#each [["24 小时", 24], ["7 天", 168], ["30 天", 720], ["90 天", 2160]] as [label, hours] (hours)}<button onclick={() => range(hours)}>{label}</button>{/each}
     </div>

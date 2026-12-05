@@ -97,7 +97,8 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
 #new, #send { color: white; background: #205f4e; }
 #new:hover:enabled, #send:hover:enabled { background: #194c3e; }
 [hidden] { display: none !important; }
-.mobile-navigation, .drawer-close { display: none; }
+.page-title { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.drawer-toggle, .drawer-close { display: none; }
 .navigation-button { width: 2.5rem; height: 2.5rem; padding: 0; place-items: center; }
 .navigation-button .icon { margin: 0; }
 @media (max-width: 760px) {
@@ -107,8 +108,7 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
   body:has(.app-navigation:modal) { overflow: hidden; }
   .app-sidebar > .brand { min-height: 2.5rem; padding-inline-end: 2.75rem; }
   .drawer-close { display: grid; position: absolute; inset: .75rem .75rem auto auto; }
-  .mobile-navigation { display: flex; align-items: center; gap: .45rem; padding: .2rem .65rem; border-bottom: 1px solid #dce7e0; font-weight: 700; }
-  .mobile-navigation button { display: grid; }
+  .drawer-toggle { display: grid; flex: none; }
 }
 .button-link { display: inline-block; color: inherit; text-decoration: none; }
 

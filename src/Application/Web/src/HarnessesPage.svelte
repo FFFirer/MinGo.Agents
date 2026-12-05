@@ -28,10 +28,11 @@ const purposes = {
   });
   });
   const selected = $derived(presets?.find(preset => preset.harnessId === selectedId) ?? presets?.[0]);
+  let { navigationToggle } = $props();
 </script>
 
 <main id="settings">
-    <div class="settings-heading"><h1>Harness 清单</h1></div>
+    <div class="settings-heading"><div class="page-title">{@render navigationToggle?.()}<h1>Harness 清单</h1></div></div>
     <div class="tool-browser">
       <section class="tool-list-panel" aria-label="Harness 列表" aria-busy={!presets && !error}>
         <div class="tool-list-status" role="status">

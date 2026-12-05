@@ -32,6 +32,11 @@
   }
 </script>
 
+{#snippet navigationToggle()}
+  <button class="drawer-toggle navigation-button" type="button" aria-label="打开侧边栏" aria-haspopup="dialog"
+    aria-controls="app-navigation" aria-expanded={drawerOpen} onclick={openDrawer}><Icon name="menu" /></button>
+{/snippet}
+
 <dialog id="app-navigation" class="app-navigation" aria-label="侧边栏" bind:this={drawer}
   onclick={handleDrawerClick} onclose={() => { drawerOpen = drawer.matches(":modal"); }}
   oncancel={(event) => { if (!narrow) event.preventDefault(); }}>
@@ -41,13 +46,8 @@
   </aside>
 </dialog>
 <div class:chat-content={page.kind === "chat"} class="app-content">
-  <header class="mobile-navigation">
-    <button class="navigation-button" type="button" aria-label="打开侧边栏" aria-haspopup="dialog"
-      aria-controls="app-navigation" aria-expanded={drawerOpen} onclick={openDrawer}><Icon name="menu" /></button>
-    <span>MinGo Agent</span>
-  </header>
   {#if !online}<p class="offline-banner" role="alert">当前处于离线状态。连接后可继续访问会话和设置数据。</p>{/if}
-  <Content {page} />
+  <Content {page} {navigationToggle} />
 </div>
 <svelte:window ononline={() => { online = true; }} onoffline={() => { online = false; }} />
 <FeedbackHost />

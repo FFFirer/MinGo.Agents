@@ -2,11 +2,13 @@
   import Icon from "./Icon.svelte";
   import { providersPath } from "./routes.js";
 
+  let { navigationToggle } = $props();
 </script>
 
 <main class="chat-page">
       <header>
-        <div>
+        <div class="page-title">
+          {@render navigationToggle?.()}
           <div class="chat-heading"><span id="session-harness" hidden></span><h1 id="title">新会话</h1></div>
           <small id="provider"></small>
         </div>
