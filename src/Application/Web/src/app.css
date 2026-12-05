@@ -30,9 +30,7 @@ button:disabled { cursor: default; opacity: .55; }
   border-top-color: #2f765e;
   border-right-color: #2f765e;
   border-radius: 50%;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .session-activity { animation: session-activity-spin .85s linear infinite; }
+  animation: session-activity-spin .85s linear infinite;
 }
 @keyframes session-activity-spin {
   to { transform: rotate(1turn); }
