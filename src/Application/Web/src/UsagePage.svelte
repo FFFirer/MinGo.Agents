@@ -103,7 +103,7 @@
   const count = $derived(tab === "tools" ? data?.toolCount : data?.callCount);
   const sessionTitles = $derived(new Map(data?.sessions.map(row => [row.id, row.title])));
   const sessionLink = id => ({
-    href: sessionPath(id, data?.sessions.find(row => row.id === id)?.harnessId),
+    href: sessionPath(id),
     label: sessionTitles.get(id) || id
   });
 </script>

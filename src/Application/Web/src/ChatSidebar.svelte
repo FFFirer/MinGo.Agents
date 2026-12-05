@@ -1,13 +1,12 @@
 <script>
   import Icon from "./Icon.svelte";
   import { providersPath } from "./routes.js";
-  let { sessionId } = $props();
-
 </script>
 
-<div class="brand"><span class="mark">M</span><select id="harness-selector" aria-label="切换 Harness" disabled><option>正在加载 Harness…</option></select></div>
+<div class="brand"><span class="mark">M</span>MinGo Agent</div>
     <nav class="primary-nav" aria-label="会话导航">
-      <a class="sidebar-link" id="new" href="/" aria-current={!sessionId ? "page" : undefined}><Icon name="plus" />新会话</a>
+      <button class="sidebar-link" id="new" type="button" popovertarget="new-harnesses" disabled><Icon name="plus" />新会话</button>
+      <div id="new-harnesses" popover aria-label="选择 Harness" role="group"></div>
     </nav>
     <nav aria-label="会话列表" id="sessions"></nav>
     <div class="sidebar-footer">

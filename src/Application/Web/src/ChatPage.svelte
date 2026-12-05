@@ -6,7 +6,10 @@
 
 <main class="chat-page">
       <header>
-        <div><h1 id="title">新会话</h1><small id="provider"></small></div>
+        <div>
+          <div class="chat-heading"><span id="session-harness" hidden></span><h1 id="title">新会话</h1></div>
+          <small id="provider"></small>
+        </div>
         <div id="session-actions" class="session-actions" hidden>
           <button id="session-actions-trigger" type="button" aria-label="更多操作" title="更多操作" aria-expanded="false" aria-controls="session-actions-panel">⋯</button>
           <div id="session-actions-panel" class="session-actions-panel" hidden>
@@ -24,7 +27,7 @@
       <section id="transcript" aria-label="对话内容" tabIndex={0}>
         <div id="empty">
           <span class="mark">M</span>
-          <h2>今天想聊什么？</h2>
+          <h2 id="empty-title">从侧栏新建会话</h2>
         </div>
         <div id="messages"></div>
       </section>
@@ -38,7 +41,7 @@
           <button id="deny-tool" type="button">拒绝执行</button>
         </section>
         <form id="composer">
-          <textarea name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required></textarea>
+          <textarea disabled name="text" id="prompt" aria-label="消息" placeholder="输入消息，Enter 发送，Shift + Enter 换行" maxLength={32000} rows={3} required></textarea>
           <div class="composer-actions">
             <div class="composer-selectors">
               <div id="models"></div>

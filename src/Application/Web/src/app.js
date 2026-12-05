@@ -4,7 +4,7 @@ import WorkspacePicker from "./WorkspacePicker.svelte";
 import Transcript from "./Transcript.svelte";
 import { el, json, request } from "./api.js";
 import { loadSessionLinks } from "./session-links.js";
-import { harnessPath, resolvePage, sessionPath } from "./routes.js";
+import { resolvePage, sessionPath } from "./routes.js";
 import { confirmAction, notifySuccess } from "./notifications.js";
 import { setFeedback } from "./feedback.js";
 import { readTurn } from "./turn-stream.js";
@@ -16,27 +16,29 @@ let modelsLoaded = false;
 let selectedModelId = "";
 let selectedReasoningEffort = "";
 let harnesses = [];
-let harnessId;
-const lastSessions = new Map();
+let harnessError = "";
 let workspaces = { enabled: false, items: [] };
 
 let navigation = 0;
 let displayedId;
 
-function view(id, scope = harnessId) {
-  id = id ? scope + ":" + id : "draft:" + scope;
+function view(id) {
   if (!views.has(id)) views.set(id, { session: null, draft: "", attempts: [], workspaceId: "" });
   return views.get(id);
 }
 
+function harnessName(id) {
+  return harnesses.find(item => item.harnessId === id)?.name ?? id;
+}
+
 function syncSidebar() {
-  for (const link of [el("new"), ...el("sessions").querySelectorAll("a")]) {
+  for (const link of el("sessions").querySelectorAll("a")) {
     const id = link.dataset.id ?? null;
     if (id === activeId) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
     const title = link.dataset.title;
     if (!id) continue;
-    const status = views.get(harnessId + ":" + id)?.turn?.status ?? (link.dataset.running === "true" ? "running" : null);
+    const status = views.get(id)?.turn?.status ?? (link.dataset.running === "true" ? "running" : null);
     const indicator = link.querySelector(".session-activity");
     const label = status === "stopping" ? "正在停止" : "执行中";
     indicator.hidden = status !== "running" && status !== "stopping";
@@ -66,7 +68,10 @@ function syncControls() {
       syncControls();
     }
   });
+  const harnessId = existing ? state.session?.harnessId : state.harnessId;
   const harness = harnesses.find(item => item.harnessId === harnessId);
+  el("prompt").disabled = !existing && !harness;
+  el("empty-title").textContent = existing || harness ? "今天想聊什么？" : "从侧栏新建会话";
   const workspaceSelect = el("workspace-select");
   const workspaceId = existing ? state.session?.workspaceId ?? "" : state.workspaceId;
   const workspace = workspaces.items.find(item => item.id === workspaceId);
@@ -82,6 +87,7 @@ function syncControls() {
   });
   el("harness-status").textContent = !workspaceSelect.hidden && workspaceId && !workspace
     ? "工作区不可用"
+    : !existing && harnessError ? harnessError
     : harness?.missingTools.some(name => !name.startsWith("workspace_")) ? "部分 Harness 工具未配置" : "";
   el("prompt").readOnly = busy;
   const modelMissing = modelsLoaded && (existing
@@ -113,6 +119,11 @@ function show(state) {
   }
   el("title").textContent = state.session?.title ?? (activeId ? "会话" : "新会话");
   const route = state.session?.route;
+  const harnessId = state.session?.harnessId ?? state.harnessId;
+  const tag = el("session-harness");
+  tag.textContent = harnessName(harnessId) ?? "";
+  tag.title = tag.textContent;
+  tag.hidden = !tag.textContent;
   el("provider").textContent = [state.session?.modelId, route?.protocol].filter(Boolean).join(" · ");
   el("prompt").value = state.draft;
   const transcript = el("transcript");
@@ -179,28 +190,19 @@ function transcriptMessages(state) {
 }
 
 async function refreshSessions() {
-  if (!harnesses.some(item => item.harnessId === harnessId)) return;
-  await loadSessionLinks(harnessId);
+  await loadSessionLinks();
   syncSidebar();
 }
 
-async function navigate(id, push = false, nextHarnessId = harnessId) {
-  const changed = nextHarnessId !== harnessId;
-  if (changed) el("sessions").replaceChildren();
-  harnessId = nextHarnessId;
-  const path = id ? sessionPath(id, harnessId) : harnessPath(harnessId);
-  el("harness-selector").value = harnessId;
-  el("new").href = harnessPath(harnessId);
+async function navigate(id, push = false) {
+  const path = id ? sessionPath(id) : "/";
   sessionStorage.setItem("mingo.chatPath", path);
-  if (id) lastSessions.set(harnessId, id);
-  else lastSessions.delete(harnessId);
-  if (changed) void refreshSessions().catch(() => {});
   setSessionActionsOpen(false);
   const sequence = ++navigation;
   activeId = id;
   if (push) history.pushState(null, "", path);
   const state = view(id);
-  if (!id || state.session?.harnessId === harnessId) {
+  if (!id || state.session) {
     show(state);
     return;
   }
@@ -210,7 +212,6 @@ async function navigate(id, push = false, nextHarnessId = harnessId) {
   try {
     const session = await json("/sessions/" + id);
     if (sequence !== navigation) return;
-    if (session.harnessId !== harnessId) throw new Error("此会话不属于当前 Harness。");
     state.session = session;
     state.feedback = null;
   } catch (error) {
@@ -226,10 +227,11 @@ function ordinaryClick(event) {
 }
 
 el("new").onclick = event => {
-  if (!ordinaryClick(event)) return;
-  event.preventDefault();
-  if (activeId !== null) void navigate(null, true);
-  el("prompt").focus();
+  const bounds = event.currentTarget.getBoundingClientRect();
+  const menu = el("new-harnesses");
+  menu.style.left = bounds.left + "px";
+  menu.style.top = bounds.bottom + "px";
+  menu.style.width = bounds.width + "px";
 };
 el("sessions").onclick = event => {
   const link = event.target.closest("a[data-id]");
@@ -311,14 +313,12 @@ el("delete").onclick = async () => {
   const session = view(idToDelete).session;
   if (!session || !await confirmAction(`删除会话「${session.title}」？`, "会话及其消息将被永久删除。", "删除会话") || activeId !== idToDelete) return;
   void mutate("正在删除会话…", async id => {
-    const scope = session.harnessId;
     await request("/sessions/" + id, "DELETE");
-    views.delete(scope + ":" + id);
-    if (lastSessions.get(scope) === id) lastSessions.delete(scope);
+    views.delete(id);
     notifySuccess("会话已删除。");
-    if (activeId === id && harnessId === scope) {
-      history.replaceState(null, "", harnessPath(harnessId));
-      sessionStorage.setItem("mingo.chatPath", harnessPath(harnessId));
+    if (activeId === id) {
+      views.delete(null);
+      history.replaceState(null, "", "/");
       await navigate(null);
     }
   });
@@ -435,27 +435,25 @@ el("composer").onsubmit = async event => {
   if (!id) {
     const draft = state;
     const sequence = navigation;
-    const submittedHarnessId = harnessId;
     draft.action = true;
     draft.feedback = { text: "正在创建会话…", level: "loading" };
     show(draft);
     try {
       const session = await json("/sessions", "POST", {
-        modelId: selectedModelId, harnessId: submittedHarnessId,
+        modelId: selectedModelId, harnessId: draft.harnessId,
         reasoningEffort: selectedReasoningEffort || null,
         workspaceId: !el("workspace-select").hidden && workspaces.enabled ? state.workspaceId || null : null,
         title: Array.from(prompt).slice(0, 48).join("")
       });
       id = session.id;
-      state = view(id, submittedHarnessId);
+      state = view(id);
       state.session = session;
-      draft.feedback = null;
+      if (views.get(null) === draft) views.delete(null);
       if (activeId === null && sequence === navigation) {
         activeId = id;
-        const path = sessionPath(id, submittedHarnessId);
+        const path = sessionPath(id);
         history.pushState(null, "", path);
         sessionStorage.setItem("mingo.chatPath", path);
-        lastSessions.set(submittedHarnessId, id);
       }
       void refreshSessions().catch(() => {});
     } catch (error) {
@@ -474,38 +472,37 @@ export async function startChat(page) {
   window.setInterval(() => {
     if (!document.hidden) void refreshSessions().catch(() => {});
   }, 5000);
-  try {
-    harnesses = await json("/harnesses");
-    const selector = el("harness-selector");
-    selector.replaceChildren(...harnesses.map(item => new Option(item.name, item.harnessId)));
-    const preferred = localStorage.getItem("mingo.harnessId");
-    const defaultId = harnesses.find(item => item.isDefault)?.harnessId;
-    if (!defaultId) throw new Error("服务端未配置默认 Harness。");
-    let initialId = page.harnessId ?? (page.id
-      ? (await json("/sessions/" + page.id)).harnessId
-      : harnesses.find(item => item.harnessId === preferred)?.harnessId ?? defaultId);
-    selector.onchange = () => {
-      const next = selector.value;
-      localStorage.setItem("mingo.harnessId", next);
-      void navigate(lastSessions.get(next) ?? null, true, next);
-    };
-    selector.disabled = false;
-    if (!harnesses.some(item => item.harnessId === initialId)) {
-      initialId = defaultId;
-      page = { kind: "chat" };
-      view(null, initialId).feedback = { text: "找不到此 Harness，已打开默认 Harness。", level: "error" };
-    }
-    window.addEventListener("popstate", () => {
-      const target = resolvePage(location.pathname);
-      void navigate(target.id ?? null, false, target.harnessId ?? initialId);
-    });
-    history.replaceState(null, "", page.id ? sessionPath(page.id, initialId) : harnessPath(initialId));
-    void navigate(page.id ?? null, false, initialId);
-  } catch (error) {
-    el("harness-status").textContent = error.message;
-    el("send").disabled = true;
-    return;
-  }
+  const menu = el("new-harnesses");
+  window.addEventListener("popstate", () => {
+    const target = resolvePage(location.pathname);
+    void navigate(target.id ?? null);
+  });
+  history.replaceState(null, "", (page.id ? sessionPath(page.id) : "/") + location.search + location.hash);
+  void navigate(page.id ?? null);
+  void refreshSessions().catch(() => {});
+  void json("/harnesses").then(items => {
+    harnesses = items;
+    menu.replaceChildren(...items.map((item, index) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.textContent = item.name;
+      option.autofocus = index === 0;
+      option.onclick = () => {
+        menu.hidePopover();
+        views.delete(null);
+        view(null).harnessId = item.harnessId;
+        void navigate(null, activeId !== null);
+        el("prompt").focus();
+      };
+      return option;
+    }));
+    el("new").disabled = items.length === 0;
+    if (!items.length) harnessError = "当前没有可用的 Harness。";
+    show(view(activeId));
+  }).catch(error => {
+    harnessError = error.message;
+    syncControls();
+  });
   void json("/workspaces").then(items => {
     workspaces = items;
     syncControls();

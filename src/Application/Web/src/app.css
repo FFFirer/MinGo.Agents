@@ -19,6 +19,8 @@ button:disabled { cursor: default; opacity: .55; }
 .sidebar-link, #sessions a { color: inherit; text-decoration: none; border: 1px solid transparent; border-radius: .6rem; padding: .5rem .75rem; background: transparent; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #sessions a { display: flex; align-items: center; gap: .5rem; }
 .session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-heading { display: flex; align-items: baseline; gap: .5rem; }
+#session-harness { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: .1rem .35rem; border-radius: .35rem; background: #dceae2; color: #205f4e; font-size: .75rem; }
 .session-activity { flex: none; width: .55rem; height: .55rem; border-radius: 50%; background: #2f765e; }
 @media (prefers-reduced-motion: no-preference) {
   .session-activity { animation: run-pulse 1.3s ease-in-out infinite alternate; }
@@ -78,7 +80,7 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
 #harness-status { color: #49665e; font-size: .85rem; text-align: end; }
 #harness-status:not(:empty) { margin-top: .4rem; }
 #models { margin-right: auto; min-width: 0; max-width: 75%; }
-#send { color: white; background: #205f4e; }
+#new, #send { color: white; background: #205f4e; }
 [hidden] { display: none !important; }
 @media (max-width: 650px) {
   body { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -165,4 +167,6 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
 #approval { margin-bottom: .75rem; }
 #approval pre { max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-#harness-selector { min-width: 0; max-width: 100%; min-height: 2.5rem; border: 1px solid #d1ded6; border-radius: .6rem; background: transparent; color: inherit; padding: .35rem .5rem; font: inherit; }
+#new-harnesses { position: fixed; inset: auto; margin: .25rem 0 0; max-height: 50dvh; overflow: auto; padding: .35rem; border: 1px solid #d1ded6; border-radius: .6rem; background: white; color: inherit; box-shadow: 0 .35rem 1rem #182b2820; }
+#new-harnesses button { display: block; width: 100%; text-align: start; border-color: transparent; overflow-wrap: anywhere; }
+#new-harnesses button:hover, #new-harnesses button:focus-visible { background: #eaf1ed; }

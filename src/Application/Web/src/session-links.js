@@ -3,9 +3,9 @@ import { sessionPath } from "./routes.js";
 
 let linkRequest = 0;
 
-export async function loadSessionLinks(harnessId) {
+export async function loadSessionLinks() {
   const sequence = ++linkRequest;
-  const items = await json("/sessions?harnessId=" + encodeURIComponent(harnessId));
+  const items = await json("/sessions");
   if (sequence !== linkRequest) return;
   const container = el("sessions");
   const existing = [...container.children];
@@ -16,7 +16,7 @@ export async function loadSessionLinks(harnessId) {
   }
   const links = items.map(item => {
     const link = document.createElement("a");
-    link.href = sessionPath(item.id, harnessId);
+    link.href = sessionPath(item.id);
     const title = document.createElement("span");
     title.className = "session-title";
     title.textContent = item.title;
