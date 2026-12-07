@@ -236,13 +236,13 @@ async function navigate(id, push = false) {
     state.session = session;
     state.feedback = null;
     const pending = JSON.parse(sessionStorage.getItem(executionKey(id)) ?? "null");
-    if (pending && Date.now() - pending.createdAt > submissionRetryWindow) {
+    if (pending?.path && Date.now() - pending.createdAt > submissionRetryWindow) {
       sessionStorage.removeItem(executionKey(id));
-      if (pending.body.text && !state.draft) state.draft = pending.body.text;
+      if (pending.body?.text && !state.draft) state.draft = pending.body.text;
       if (execution) void followExecution(id, state, { execution });
       return;
     }
-    if (pending || execution) void followExecution(id, state, pending ?? { execution });
+    if (!state.turn && (pending || execution)) void followExecution(id, state, pending ?? { execution });
   } catch (error) {
     if (sequence === navigation) state.feedback = { text: error.message, level: "error" };
   } finally {
@@ -438,18 +438,37 @@ async function followExecution(id, state, { execution, path, body, createdAt }) 
 
   try {
     if (path) {
-      await retryConnection(() => {
+      await retryConnection(async () => {
+        try {
+          await json(executionPath(id, execution.id));
+          return;
+        } catch (error) {
+          if (error.status !== 404) throw error;
+        }
         if (Date.now() - createdAt > submissionRetryWindow)
           throw new Error("无法确认消息是否已提交，已停止自动重试。");
         return request(path, "POST", body);
       });
-      sessionStorage.removeItem(executionKey(id));
       turn.accepted = true;
       show(state);
     }
+    sessionStorage.setItem(executionKey(id), JSON.stringify({ execution }));
     let offset = 0;
     await retryConnection(async () => {
-      const response = await request(executionPath(id, execution.id) + "/events?offset=" + offset);
+      const url = executionPath(id, execution.id);
+      const status = await json(url);
+      if (offset < status.firstOffset) {
+        offset = status.firstOffset;
+        turn.text = "";
+        turn.tools = [];
+      }
+      let response;
+      try {
+        response = await request(url + "/events?offset=" + offset);
+      } catch (error) {
+        if (error.status === 410) throw new StreamDisconnected("事件游标已过期。");
+        throw error;
+      }
       turn.status = await readTurn(response, update => {
         offset++;
         if (update.type === "project_rules") turn.ruleSource = update.text;
@@ -478,6 +497,7 @@ async function followExecution(id, state, { execution, path, body, createdAt }) 
         if (activeId === id) show(state);
       });
     });
+    sessionStorage.removeItem(executionKey(id));
     state.feedback = null;
   } catch (error) {
     sessionStorage.removeItem(executionKey(id));

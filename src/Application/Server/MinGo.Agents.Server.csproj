@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
-    <ProjectReference Include="../../Sdk/Harness/MinGo.Agents.Harness.csproj" />
+    <ProjectReference Include="../../Sdk/Hosting/MinGo.Agents.Hosting.csproj" />
     <ProjectReference Include="../../Sdk/Providers/MinGo.Agents.Providers.csproj" />
     <ProjectReference Include="../../Sdk/Tools/MinGo.Agents.Tools.csproj" />
   </ItemGroup>

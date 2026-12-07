@@ -8,7 +8,7 @@ export async function request(path, method = "GET", body, signal) {
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(error.message || error.detail || `请求失败 (${response.status})`);
+    throw Object.assign(new Error(error.message || error.detail || `请求失败 (${response.status})`), { status: response.status });
   }
   return response;
 }

@@ -1,3 +1,4 @@
+using MinGo.Agents.Hosting;
 using MinGo.Agents.Harness;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.FileProviders;
@@ -27,7 +28,10 @@ if (OperatingSystem.IsWindows())
     dataProtection.ProtectKeysWithDpapi();
 }
 builder.Services.AddSingleton<ProviderCredentials>();
-builder.Services.AddSingleton<TurnExecutions>();
+builder.Services.AddSingleton(sp => new RunHost(sp.GetRequiredService<AgentRuntime>(),
+    sp.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping,
+    reportError: (sessionId, errorType) => sp.GetRequiredService<ILogger<RunHost>>()
+        .LogDebug("Execution ended for session {SessionId} ({ErrorType})", sessionId, errorType)));
 builder.Services.AddSingleton(ProviderDirectory.Suppliers);
 builder.Services.AddSingleton(ProtocolModelProvider.DefaultProtocols);
 builder.Services.AddSingleton<ProviderSettings>();

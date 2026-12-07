@@ -1,4 +1,5 @@
 using MinGo.Agents.Core;
+using MinGo.Agents.Hosting;
 using MinGo.Agents.Harness;
 
 var tool = new ToolCall("one", "missing", "{}");
@@ -36,12 +37,89 @@ try
     await VerifyHarnessContracts("JSON", () => new FileSessionStore(directory));
     await VerifyLegacyJson();
     await VerifyComposition();
+    await VerifyHosting();
 }
 finally
 {
     if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
 }
 
+async Task VerifyHosting()
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    var provider = new BlockingProvider();
+    var runtime = new AgentRuntime(new InMemorySessionStore(), [new("fake", provider), new("other", provider)],
+        [new("fake", "fake", "fake"), new("other", "other", "other")], new(2, 1, new Dictionary<string, int>()),
+        harnesses: [new("general", "General", "", [], 2)]);
+    var host = new RunHost(runtime, timeout.Token);
+    var session = await host.CreateAsync("fake", "Hosting", "general");
+    var other = await host.CreateAsync("fake", "Provider limit", "general");
+    var independent = await host.CreateAsync("other", "Other provider", "general");
+    var global = await host.CreateAsync("other", "Global limit", "general");
+
+    var id = Guid.NewGuid();
+    Require(host.Submit(session.Id, id, "first"), "First execution should be admitted.");
+    var execution = host.Find(session.Id, id)!;
+    await provider.Entered.Task.WaitAsync(timeout.Token);
+    using (var disconnected = new CancellationTokenSource())
+    {
+        await using var stream = execution.ReadAsync(0, disconnected.Token).GetAsyncEnumerator();
+        Require(await stream.MoveNextAsync() && stream.Current.Type == "run_start", "Initial cursor should return run_start.");
+        disconnected.Cancel();
+        await Reject<OperationCanceledException>(async () => { await stream.MoveNextAsync(); });
+    }
+    Require(execution.Status().Terminal is null && host.Submit(session.Id, id, "first") &&
+        !host.Submit(session.Id, Guid.NewGuid(), "concurrent"), "Disconnect must preserve the run and session admission.");
+
+    var otherId = Guid.NewGuid();
+    Require(host.Submit(other.Id, otherId, "provider full"), "Admission failure must be queryable.");
+    var providerError = (await Collect(host.Find(other.Id, otherId)!.ReadAsync(0, timeout.Token))).Last();
+    Require(providerError.Text?.Contains("模型提供商") == true, "Provider limit should apply across sessions.");
+
+    var independentId = Guid.NewGuid();
+    Require(host.Submit(independent.Id, independentId, "second provider"), "Other provider should be admitted.");
+    var independentRun = host.Find(independent.Id, independentId)!;
+    await provider.SecondEntered.Task.WaitAsync(timeout.Token);
+    var globalId = Guid.NewGuid();
+    Require(host.Submit(global.Id, globalId, "global full"), "Global failure must be queryable.");
+    var globalError = (await Collect(host.Find(global.Id, globalId)!.ReadAsync(0, timeout.Token))).Last();
+    Require(globalError.Text?.StartsWith("服务正在处理") == true, "Global limit should apply across providers.");
+
+    Require(host.Stop(independent.Id, independentId), "Cancellation should find the background run.");
+    Require((await Collect(independentRun.ReadAsync(0, timeout.Token))).Last().Type == "stopped" &&
+        independentRun.Status().Terminal?.Type == "stopped", "Cancellation must publish a queryable terminal.");
+    provider.Release.TrySetResult();
+    var replay = await Collect(execution.ReadAsync(1, timeout.Token));
+    Require(replay.All(item => item.Type != "run_start") && replay.Last().Type == "done" &&
+        (await host.GetAsync(session.Id))!.Runs.Count == 1, "Reconnection should replay only remaining events.");
+
+    var capped = new RunHost(runtime, timeout.Token, eventCapacity: 2);
+    var cappedId = Guid.NewGuid();
+    Require(capped.Submit(independent.Id, cappedId, "after cancellation"), "Cancellation should release both admission slots.");
+    var bounded = capped.Find(independent.Id, cappedId)!;
+    while (bounded.Status().Terminal is null) await Task.Delay(10, timeout.Token);
+    await Reject<RunCursorException>(() => Collect(bounded.ReadAsync(0, timeout.Token)));
+    var status = bounded.Status();
+    Require(status.FirstOffset > 0 && status.NextOffset - status.FirstOffset == 2 && status.Terminal?.Type == "done",
+        "Terminal status and retained cursor range must survive event eviction.");
+    Require((await Collect(bounded.ReadAsync(status.FirstOffset, timeout.Token))).Count == 2,
+        "Replay should resume at the first retained offset.");
+
+    var approvalRuntime = CreateRuntime(new InMemorySessionStore(),
+        new ScriptedProvider([approvalCall, text]), AgentTool.UtcTime);
+    var approvalHost = new RunHost(approvalRuntime, timeout.Token);
+    var approvalSession = await approvalHost.CreateAsync("fake", "Approval", "general");
+    var before = Guid.NewGuid();
+    Require(approvalHost.Submit(approvalSession.Id, before, "approval"), "Approval run should be accepted.");
+    var suspended = (await Collect(approvalHost.Find(approvalSession.Id, before)!.ReadAsync(0, timeout.Token))).Last();
+    var waiting = (await approvalHost.GetAsync(approvalSession.Id))!.Runs.Single();
+    var after = Guid.NewGuid();
+    Require(suspended.Type == "approval_required" && approvalHost.Decide(approvalSession.Id, after, waiting.Id,
+        new(waiting.ApprovalId!.Value, waiting.Revision, true)), "Hosting should accept approval recovery.");
+    Require((await Collect(approvalHost.Find(approvalSession.Id, after)!.ReadAsync(0, timeout.Token))).Last().Type == "done" &&
+        (await approvalHost.GetAsync(approvalSession.Id))!.Runs.Single().Id == waiting.Id, "Recovery must preserve the Harness Run ID.");
+    Console.WriteLine("Hosting: disconnect, replay, cursor expiry, cancellation, provider/global admission, approval recovery");
+}
 async Task VerifyHarnessContracts(string name, Func<ISessionStore> openStore)
 {
     await AtomicCommitAndRevisionConflict(openStore);
@@ -347,5 +425,23 @@ sealed class ScriptedProvider(AgentMessage[] replies) : IModelProvider
         var reply = replies[next++];
         if (onDelta is not null && reply.Text.Length > 0) await onDelta(reply.Text);
         return reply;
+    }
+}
+
+sealed class BlockingProvider : IModelProvider
+{
+    private int calls;
+    public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource SecondEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta,
+        CancellationToken cancellationToken)
+    {
+        var signal = Interlocked.Increment(ref calls) == 1 ? Entered : SecondEntered;
+        signal.TrySetResult();
+        await Release.Task.WaitAsync(cancellationToken);
+        if (onDelta is not null) await onDelta("done");
+        return new("assistant", "done");
     }
 }

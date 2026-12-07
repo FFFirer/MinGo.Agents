@@ -1,9 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
-<ItemGroup><ProjectReference Include="../../src/Sdk/Core/MinGo.Agents.Core.csproj" /><ProjectReference Include="../../src/Sdk/Harness/MinGo.Agents.Harness.csproj" /></ItemGroup>
+<ItemGroup><ProjectReference Include="../../src/Sdk/Core/MinGo.Agents.Core.csproj" /><ProjectReference Include="../../src/Sdk/Hosting/MinGo.Agents.Hosting.csproj" /></ItemGroup>
 <ItemGroup>
   <ProjectReference Include="../../src/Sdk/Tools/MinGo.Agents.Tools.csproj" />
   <Compile Include="../../src/Application/Server/ApplicationHarnesses.cs" Link="ApplicationHarnesses.cs" />
 </ItemGroup>
 </Project>
-

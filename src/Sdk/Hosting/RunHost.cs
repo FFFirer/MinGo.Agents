@@ -2,26 +2,62 @@ using System.Runtime.CompilerServices;
 using MinGo.Agents.Core;
 using MinGo.Agents.Harness;
 
-internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<TurnExecutions> logger)
+namespace MinGo.Agents.Hosting;
+
+public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = default,
+    int eventCapacity = 2048, Action<Guid, string>? reportError = null, TimeProvider? timeProvider = null)
 {
     private readonly object gate = new();
     private readonly Dictionary<(Guid Session, Guid Execution), Execution> executions = [];
     private readonly Dictionary<Guid, Execution> active = [];
 
-    public bool Start(Guid sessionId, Guid executionId, string? prompt,
+    private readonly int capacity = eventCapacity > 0 ? eventCapacity : throw new ArgumentOutOfRangeException(nameof(eventCapacity));
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+
+    public AgentToolDefinition[] ListTools() => agent.ListTools();
+    public AgentModel[] Models => agent.Models;
+    public HarnessDefinition[] ListHarnesses() => agent.ListHarnesses();
+    public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => agent.ListAsync(ct);
+    public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => agent.GetAsync(id, ct);
+    public Task<AgentSession> CreateAsync(string model, string? title, string harness,
+        Guid? workspace = null, string? reasoning = null, CancellationToken ct = default) =>
+        agent.CreateAsync(model, title, harness, workspace, reasoning, ct);
+    public Task<AgentSession?> RenameAsync(Guid id, string title, CancellationToken ct = default) =>
+        agent.RenameAsync(id, title, ct);
+    public Task<bool> DeleteAsync(Guid id, CancellationToken ct = default) => agent.DeleteAsync(id, ct);
+    public bool IsRunning(Guid id)
+    {
+        lock (gate) return active.ContainsKey(id) || agent.IsRunning(id);
+    }
+
+    public bool Submit(Guid sessionId, Guid executionId, string prompt, string? taskId = null) =>
+        Start(sessionId, executionId, prompt.Trim(), ct => agent.RunAsync(sessionId, prompt, taskId, ct));
+
+    public bool Decide(Guid sessionId, Guid executionId, Guid runId, ApprovalDecision decision) =>
+        Start(sessionId, executionId, null, ct => agent.DecideAsync(sessionId, runId, decision, ct));
+
+    public bool Resume(Guid sessionId, Guid executionId, Guid runId, int revision) =>
+        Start(sessionId, executionId, null, ct => agent.ContinueAsync(sessionId, runId, revision, ct));
+
+    private void Prune()
+    {
+        var cutoff = clock.GetUtcNow().AddMinutes(-10);
+        foreach (var key in executions.Where(item => item.Value.EndedAt < cutoff).Select(item => item.Key).ToArray())
+            executions.Remove(key);
+    }
+
+    private bool Start(Guid sessionId, Guid executionId, string? prompt,
         Func<CancellationToken, IAsyncEnumerable<AgentEvent>> execute)
     {
         lock (gate)
         {
-            var cutoff = DateTimeOffset.UtcNow.AddMinutes(-10);
-            foreach (var key in executions.Where(item => item.Value.EndedAt < cutoff).Select(item => item.Key).ToArray())
-                executions.Remove(key);
+            Prune();
 
             var keyForExecution = (sessionId, executionId);
             if (executions.ContainsKey(keyForExecution)) return true;
-            if (active.ContainsKey(sessionId)) return false;
+            if (shutdown.IsCancellationRequested || active.ContainsKey(sessionId)) return false;
 
-            var execution = new Execution(executionId, prompt, lifetime.ApplicationStopping);
+            var execution = new Execution(executionId, prompt, shutdown, capacity);
             executions.Add(keyForExecution, execution);
             active.Add(sessionId, execution);
             _ = Task.Run(() => RunAsync(sessionId, execution, execute));
@@ -43,7 +79,7 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
             return executions.GetValueOrDefault((sessionId, executionId));
     }
 
-    public bool TrySteer(Guid sessionId, Guid executionId, Guid runId, string text, AgentRuntime agent)
+    public bool TrySteer(Guid sessionId, Guid executionId, Guid runId, string text)
     {
         lock (gate)
             return active.TryGetValue(sessionId, out var execution) && execution.Id == executionId &&
@@ -54,6 +90,7 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
     {
         lock (gate)
         {
+            Prune();
             if (!executions.TryGetValue((sessionId, executionId), out var execution)) return false;
             if (execution.EndedAt is null) execution.Stop();
             return true;
@@ -87,31 +124,34 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
                 TurnCapacityException => new("error", "服务正在处理较多请求，请稍后重试。"),
                 _ => new("error", "生成失败，请检查模型配置后重试。")
             };
-            logger.LogDebug("Execution ended for session {SessionId} ({ErrorType})", sessionId, exception.GetType().Name);
+            try { reportError?.Invoke(sessionId, exception.GetType().Name); } catch { /* Diagnostics must not interrupt completion. */ }
         }
 
         lock (gate)
         {
             active.Remove(sessionId);
-            execution.EndedAt = DateTimeOffset.UtcNow;
+            execution.EndedAt = clock.GetUtcNow();
             execution.Publish(terminal, terminal: true);
         }
 
         await execution.DisposeAsync();
     }
 
-    internal sealed class Execution
+    public sealed class Execution
     {
         private readonly object gate = new();
         private readonly List<AgentEvent> events = [];
         private readonly CancellationTokenSource cancellation;
         private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private Task? stopping;
-        private bool finished;
+        private AgentEvent? terminalEvent;
+        private int firstOffset;
+        private readonly int capacity;
         private volatile bool stopped;
 
-        public Execution(Guid id, string? prompt, CancellationToken shutdown)
+        internal Execution(Guid id, string? prompt, CancellationToken shutdown, int capacity)
         {
+            this.capacity = capacity;
             Id = id;
             Prompt = prompt;
             cancellation = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
@@ -120,17 +160,17 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
 
         public Guid Id { get; }
         public string? Prompt { get; }
-        public DateTimeOffset? EndedAt { get; set; }
-        public CancellationToken Token => cancellation.Token;
-        public bool Stopped => stopped;
+        internal DateTimeOffset? EndedAt { get; set; }
+        internal CancellationToken Token => cancellation.Token;
+        internal bool Stopped => stopped;
 
-        public void Stop()
+        internal void Stop()
         {
             stopped = true;
             stopping ??= cancellation.CancelAsync();
         }
 
-        public async Task DisposeAsync()
+        internal async Task DisposeAsync()
         {
             try
             {
@@ -139,20 +179,31 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
             finally { cancellation.Dispose(); }
         }
 
-        public void Publish(AgentEvent update, bool terminal = false)
+        internal void Publish(AgentEvent update, bool terminal = false)
         {
             lock (gate)
             {
+                if (events.Count == capacity)
+                {
+                    events.RemoveAt(0);
+                    firstOffset++;
+                }
                 events.Add(update);
-                finished = terminal;
+                if (terminal) terminalEvent = update;
                 changed.TrySetResult();
                 changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
             }
         }
 
+        public RunStatus Status()
+        {
+            lock (gate)
+                return new(Id, Prompt, firstOffset, firstOffset + events.Count, terminalEvent);
+        }
+
         public async IAsyncEnumerable<AgentEvent> ReadAsync(int offset, [EnumeratorCancellation] CancellationToken disconnected)
         {
-            var index = Math.Max(0, offset);
+            var index = offset;
             while (true)
             {
                 AgentEvent[] batch;
@@ -160,11 +211,13 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
                 bool complete;
                 lock (gate)
                 {
-                    index = Math.Min(index, finished ? events.Count - 1 : events.Count);
-                    batch = [.. events.GetRange(index, Math.Min(128, events.Count - index))];
+                    var end = firstOffset + events.Count;
+                    if (index < firstOffset || index > end)
+                        throw new RunCursorException(firstOffset, end);
+                    batch = [.. events.GetRange(index - firstOffset, Math.Min(128, end - index))];
                     index += batch.Length;
                     next = changed.Task;
-                    complete = finished && index == events.Count;
+                    complete = terminalEvent is not null && index == end;
                 }
                 foreach (var update in batch)
                 {
@@ -176,4 +229,12 @@ internal sealed class TurnExecutions(IHostApplicationLifetime lifetime, ILogger<
             }
         }
     }
+}
+
+public sealed record RunStatus(Guid Id, string? Prompt, int FirstOffset, int NextOffset, AgentEvent? Terminal);
+
+public sealed class RunCursorException(int firstOffset, int nextOffset) : Exception("Run event cursor is outside the retained window.")
+{
+    public int FirstOffset { get; } = firstOffset;
+    public int NextOffset { get; } = nextOffset;
 }

@@ -14,6 +14,7 @@ export async function readTurn(response, onEvent) {
         pending = pending.slice(end + 2);
         if (!frame.startsWith("data: ")) continue;
         const event = JSON.parse(frame.slice(6));
+        if (event.type === "cursor_expired") throw new StreamDisconnected("事件游标已过期。");
         if (event.type === "done") return "completed";
         if (event.type === "stopped") return "stopped";
         if (event.type === "error") throw new Error(event.text);
