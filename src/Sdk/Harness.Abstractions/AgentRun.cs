@@ -17,6 +17,7 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public int StageIndex { get; init; }
     public IReadOnlyList<StageOutput> StageOutputs { get; init; } = [];
     public IReadOnlyList<ApprovalDecision> Decisions { get; init; } = [];
+    public IReadOnlyList<Guid> InvocationIds { get; init; } = [];
     public string? TaskId { get; init; }
     public string? TraceId { get; init; }
     public IReadOnlyList<ModelCall> ModelCalls { get; init; } = [];

@@ -32,6 +32,13 @@ public sealed class FileSessionStore : ISessionStore
 
     public async Task<AgentSession?> GetAsync(Guid id, CancellationToken ct)
     {
+        await gate.WaitAsync(ct);
+        try { return await ReadAsync(id, ct); }
+        finally { gate.Release(); }
+    }
+
+    private async Task<AgentSession?> ReadAsync(Guid id, CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
         try
         {
@@ -48,7 +55,7 @@ public sealed class FileSessionStore : ISessionStore
         var temporary = Path.Combine(directory, Guid.NewGuid() + ".tmp");
         try
         {
-            var current = await GetAsync(session.Id, ct);
+            var current = await ReadAsync(session.Id, ct);
             session = SessionCommit.Next(session, expectedRevision, current?.Revision);
             await using (var stream = File.Create(temporary))
             {

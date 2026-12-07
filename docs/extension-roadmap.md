@@ -94,9 +94,14 @@ dotnet run --project src/Application/Server -c Release
 
 Invocation 统一提交、查询、取消和恢复，提供本地 Harness 与远端 HTTP 适配。持久关联调用标识与后端 Run 标识，声明各后端的拦截和幂等能力。
 
-- [ ] 本地、远端运行同组调用契约测试，覆盖取消和恢复。
-- [ ] 模拟服务端受理后响应超时，进入待确认并按稳定标识查询。
-- [ ] 重复请求与无幂等保证的后端均验证副作用执行次数。
+- [x] 本地、远端运行同组调用契约测试，覆盖取消和恢复。
+- [x] 模拟服务端受理后响应超时，进入待确认并按稳定标识查询。
+- [x] 重复请求与无幂等保证的后端均验证副作用执行次数。
+
+- `IAgentInvocation` 提供提交、查询、取消和恢复。本地通过 RunHost 进入 Harness，使用会话快照保存 Invocation 与 Run 的关联。HTTP 路径为 `sessions/{sessionId}/invocations/{invocationId}`，提交与查询分别使用 POST 和 GET，恢复和取消分别 POST 到 `/resume` 和 `/cancel`。响应为 `InvocationStatus`，远端能力由接入方声明。
+- 每个后端使用独立日志目录。客户端先落盘占用调用 ID，再发送请求。提交超时或查询暂时无记录时返回 `pending_confirmation`，同 ID 重复调用只查询。进程在落盘后、发出请求前退出时，调用也可能保留在待确认状态，需由调用方核实服务端状态。
+- `dotnet run --project tests/CoreContracts -c Release --no-restore` 通过。共用契约覆盖本地重开、取消、恢复和重复调用。模拟 HTTP 在接受后丢弃响应，首次查询返回 404，后续查询按原 ID 取回 Run。两种远端幂等能力配置均只发出一次提交，三组契约的计数工具均执行一次。
+- `dotnet build MinGo.Agents.slnx -c Release --no-restore` 通过，0 告警、0 错误。真实远端服务和模型端到端未执行。
 
 ## 八 · 跨 Agent 编排与应用接入
 

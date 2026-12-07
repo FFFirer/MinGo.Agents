@@ -112,8 +112,13 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         Pipeline.Run(new(input.SessionId, input.RunId, null),
             token => ExecuteAsync(input.SessionId, null, null, input.RunId, null, token, input.Revision), ct);
 
+    internal IAsyncEnumerable<AgentEvent> InvokeAsync(Guid sessionId, Guid invocationId, string? prompt,
+        Guid? runId, int? revision, CancellationToken ct) =>
+        Pipeline.Run(new(sessionId, runId, prompt),
+            token => ExecuteAsync(sessionId, prompt, null, runId, null, token, revision, invocationId), ct);
+
     private async IAsyncEnumerable<AgentEvent> ExecuteAsync(Guid id, string? prompt, string? taskId,
-        Guid? resumeId, ApprovalDecision? decision, [EnumeratorCancellation] CancellationToken ct, int? revision = null)
+        Guid? resumeId, ApprovalDecision? decision, [EnumeratorCancellation] CancellationToken ct, int? revision = null, Guid? invocationId = null)
     {
         if (resumeId is null) ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         Enter(id, running: true);
@@ -227,7 +232,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
 
             var rules = previous is null && session.WorkspaceId is { } ruleWorkspace
                 ? workspaceRules?.Invoke(ruleWorkspace) : null;
-            run = previous is null ? new AgentRun(Guid.NewGuid(), model.Id, input, DateTimeOffset.UtcNow, "running", [])
+            run = previous is null ? new AgentRun(invocationId ?? Guid.NewGuid(), model.Id, input, DateTimeOffset.UtcNow, "running", [])
             {
                 ProjectRuleSource = rules?.Source, ProjectRuleText = rules?.Text,
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
@@ -250,6 +255,13 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             }
             stageIndex = previous?.StageIndex ?? 0;
             stageOutputs.AddRange(previous?.StageOutputs ?? []);
+            if (invocationId is { } invocation)
+            {
+                if (session.Runs.Any(existing => existing.InvocationIds.Contains(invocation) ||
+                    (previous is null && existing.Id == invocation)))
+                    throw new ApprovalConflictException();
+                run = run with { InvocationIds = [.. run.InvocationIds, invocation] };
+            }
             await SaveRunAsync(session, run, ct);
             steering.TryAdd((id, run.Id), inbox);
             yield return new AgentEvent("run_start") { RunId = run.Id };

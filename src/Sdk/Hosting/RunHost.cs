@@ -39,6 +39,9 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
     public bool Resume(Guid sessionId, Guid executionId, Guid runId, int revision) =>
         Start(sessionId, executionId, null, ct => agent.ContinueAsync(sessionId, runId, revision, ct));
 
+    internal bool Invoke(Guid sessionId, Guid invocationId, string? prompt, Guid? runId, int? revision) =>
+        Start(sessionId, invocationId, prompt, ct => agent.InvokeAsync(sessionId, invocationId, prompt, runId, revision, ct));
+
     private void Prune()
     {
         var cutoff = clock.GetUtcNow().AddMinutes(-10);

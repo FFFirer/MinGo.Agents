@@ -59,6 +59,7 @@ try
     await VerifySqliteImport();
     await VerifyComposition();
     await VerifyHosting();
+    await InvocationContracts.VerifyAsync(directory);
 }
 finally
 {
