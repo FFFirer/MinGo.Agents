@@ -55,7 +55,7 @@ public sealed record McpConnection(Guid Id, string Name, string Transport, strin
                 Name = Name, Command = Target, Arguments = Arguments, InheritEnvironmentVariables = false,
                 EnvironmentVariables = StdioClientTransportOptions.GetDefaultEnvironmentVariables()
             })
-            : new HttpClientTransport(new() { Endpoint = new Uri(Target) }, http);
+            : new HttpClientTransport(new() { Endpoint = new Uri(Target) }, http, ownsHttpClient: false);
         return McpClient.CreateAsync(transport, cancellationToken: ct);
     }
 

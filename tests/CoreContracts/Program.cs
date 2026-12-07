@@ -19,6 +19,8 @@ if (args is ["sqlite-crash", var crashDatabase])
     return;
 }
 
+await ExtensionContracts.VerifyAsync();
+
 var tool = new ToolCall("one", "missing", "{}");
 var second = new ToolCall("two", "missing", "[]");
 var calls = new AgentMessage("assistant", "") { Calls = [tool, second] };
@@ -418,6 +420,31 @@ async Task VerifyComposition()
     var restored = (await runtime.GetAsync(coding.Id))!;
     Require(restored.Plan.Version == 1 && restored.Runs.Single().PlanVersion == 1 && invocations == 1 &&
         log.SequenceEqual(["tool enter", "tool exit"]), "Recovery used the current preset or repeated a side effect.");
+
+    var managed = commandTool with
+    {
+        Definition = commandTool.Definition with { Name = "mcp_managed_contract" }
+    };
+    var managedCall = new AgentMessage("assistant", "") { Calls = [new("mcp", managed.Definition.Name, "{}")] };
+    var registered = true;
+    runtime = Configure(new([managedCall])).AddModule(new ApplicationHarnesses(false))
+        .AddGeneralTools(() => registered ? [managed] : [])
+        .RequireApproval(call => MinGo.Agents.Tools.McpConnection.IsManagedTool(call.Name)).Build(store);
+    var general = await runtime.CreateAsync("fake", null, "general");
+    await Collect(runtime.RunAsync(general.Id, "check MCP"));
+    var mcpWaiting = (await runtime.GetAsync(general.Id))!.Runs.Single();
+    Require(mcpWaiting.Status == "waiting_for_human" && invocations == 1,
+        "Managed MCP was executed without approval.");
+    registered = false;
+    Require(runtime.ListTools().All(tool => tool.Name != managed.Definition.Name), "Removed MCP tool is still listed.");
+    try
+    {
+        await Collect(runtime.DecideAsync(general.Id, mcpWaiting.Id,
+            new(mcpWaiting.ApprovalId!.Value, mcpWaiting.Revision, true)));
+        throw new Exception("Approval accepted a removed MCP tool.");
+    }
+    catch (ApprovalConflictException) { }
+    Require(invocations == 1, "A removed MCP tool ran after approval.");
 
     var failedTool = AgentTool.UtcTime with
     {

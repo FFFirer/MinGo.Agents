@@ -50,8 +50,13 @@ builder.Services.AddSingleton(sp => new RunHost(sp.GetRequiredService<AgentRunti
     sp.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping,
     reportError: (sessionId, errorType) => sp.GetRequiredService<ILogger<RunHost>>()
         .LogDebug("Execution ended for session {SessionId} ({ErrorType})", sessionId, errorType)));
-builder.Services.AddSingleton(ProviderDirectory.Suppliers);
-builder.Services.AddSingleton(ProtocolModelProvider.DefaultProtocols);
+foreach (var supplier in ProviderDirectory.Suppliers.Adapters)
+    builder.Services.AddSingleton(supplier);
+foreach (var protocol in ProtocolModelProvider.DefaultProtocols.Values)
+    builder.Services.AddSingleton(protocol);
+builder.Services.AddSingleton(sp => new SupplierRegistry(sp.GetServices<ISupplierAdapter>()));
+builder.Services.AddSingleton<IReadOnlyDictionary<string, IModelProtocol>>(sp =>
+    sp.GetServices<IModelProtocol>().ToDictionary(protocol => protocol.Id, StringComparer.Ordinal).AsReadOnly());
 builder.Services.AddSingleton<ProviderSettings>();
 builder.Services.AddSingleton<ToolSettings>();
 builder.Services.AddSingleton<McpSettings>();
@@ -88,17 +93,17 @@ builder.Services.AddSingleton(sp =>
     return new HarnessBuilder()
         .AddModels(providers, models)
         .AddTools(sp.GetRequiredService<ToolSettings>().Build())
+        .AddGeneralTools(sp.GetRequiredService<McpSettings>().Tools)
         .AddModule(new ApplicationHarnesses(!string.IsNullOrWhiteSpace(mcpEndpoint)))
         .RequireApproval(call => McpConnection.IsManagedTool(call.Name) || call.Name == WorkspaceTools.CommandToolName ||
             call.Name == WorkspaceTools.EditToolName && options.CurrentValue.Approval.RequireWorkspaceEdit)
         .Build(sp.GetRequiredService<ISessionStore>(), admission,
             workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
             workspaceRules: sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
-            price: call => UsageRate.Estimate(rates, call),
-            generalTools: sp.GetRequiredService<McpSettings>().Tools);
+            price: call => UsageRate.Estimate(rates, call));
 });
 
-var app = builder.Build();
+await using var app = builder.Build();
 _ = app.Services.GetRequiredService<AgentRuntime>();
 app.UseExceptionHandler();
 var frontendDist = Path.GetFullPath("../Web/dist", app.Environment.ContentRootPath);
@@ -127,4 +132,5 @@ app.MapFallbackToFile("/settings/workspaces", IndexFile);
 app.MapFallbackToFile("/settings/harnesses", IndexFile);
 app.MapFallbackToFile("/settings/providers/new", IndexFile);
 app.MapFallbackToFile("/settings/providers/{id}/edit", IndexFile);
-app.Run();
+await app.StartAsync();
+await app.WaitForShutdownAsync();

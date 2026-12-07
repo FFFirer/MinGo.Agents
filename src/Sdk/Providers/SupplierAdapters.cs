@@ -28,6 +28,8 @@ public sealed class SupplierRegistry(IEnumerable<ISupplierAdapter> suppliers)
     private readonly IReadOnlyDictionary<string, ISupplierAdapter> adapters =
         suppliers.ToDictionary(supplier => supplier.Id, StringComparer.Ordinal);
 
+    public IEnumerable<ISupplierAdapter> Adapters => adapters.Values;
+
     public ISupplierAdapter? Find(string? id) => id is null ? null : adapters.GetValueOrDefault(id);
     public ISupplierAdapter Get(string id) => Find(id) ?? throw new ArgumentException($"Unknown supplier '{id}'.", nameof(id));
 

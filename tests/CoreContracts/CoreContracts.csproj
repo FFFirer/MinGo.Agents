@@ -3,6 +3,7 @@
 <ItemGroup><ProjectReference Include="../../src/Sdk/Core/MinGo.Agents.Core.csproj" /><ProjectReference Include="../../src/Sdk/Hosting/MinGo.Agents.Hosting.csproj" /></ItemGroup>
 <ItemGroup>
   <ProjectReference Include="../../src/Sdk/Tools/MinGo.Agents.Tools.csproj" />
+  <ProjectReference Include="../../src/Sdk/Providers/MinGo.Agents.Providers.csproj" />
   <Compile Include="../../src/Application/Server/UsageRate.cs" Link="UsageRate.cs" />
   <Compile Include="../../src/Application/Server/ApplicationHarnesses.cs" Link="ApplicationHarnesses.cs" />
 </ItemGroup>

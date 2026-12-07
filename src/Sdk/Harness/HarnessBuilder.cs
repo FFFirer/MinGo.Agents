@@ -22,6 +22,7 @@ public sealed class HarnessBuilder
     private readonly List<ModelProviderRegistration> providers = [];
     private readonly List<AgentModel> models = [];
     private readonly List<AgentTool> tools = [];
+    private readonly List<Func<IReadOnlyList<AgentTool>>> generalToolSources = [];
     private readonly List<HarnessDefinition> presets = [];
     private readonly List<Func<ToolCall, bool>> approval = [];
     private readonly List<RunMiddleware> runs = [];
@@ -38,6 +39,13 @@ public sealed class HarnessBuilder
     }
 
     public HarnessBuilder AddTools(IEnumerable<AgentTool> entries) { tools.AddRange(entries); return this; }
+    public HarnessBuilder AddGeneralTools(Func<IReadOnlyList<AgentTool>> source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        generalToolSources.Add(source);
+        return this;
+    }
+
     public HarnessBuilder AddPreset(HarnessDefinition definition) { presets.Add(HarnessPlan.Compile(definition)); return this; }
     public HarnessBuilder RequireApproval(Func<ToolCall, bool> policy) { approval.Add(policy); return this; }
     public HarnessBuilder UseRun(RunMiddleware middleware) { runs.Add(middleware); return this; }
@@ -49,8 +57,10 @@ public sealed class HarnessBuilder
         Func<Guid, ProjectRules?>? workspaceRules = null, Func<IReadOnlyList<AgentTool>>? generalTools = null)
     {
         var policies = approval.ToArray();
+        var sources = generalTools is null ? generalToolSources.ToArray() : [.. generalToolSources, generalTools];
         return new AgentRuntime(store, providers, models, admission, tools, presets, workspaceTools,
-            price, call => policies.Any(policy => policy(call)), workspaceRules, generalTools)
+            price, call => policies.Any(policy => policy(call)), workspaceRules,
+            sources.Length == 0 ? null : () => sources.SelectMany(source => source()).ToArray())
         {
             Pipeline = new(runs.ToArray(), modelCalls.ToArray(), toolCalls.ToArray())
         };
