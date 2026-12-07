@@ -34,9 +34,13 @@ Session ID 跨多轮保持稳定，Run ID 标识单轮执行并贯穿恢复。�
 
 Builder 注册模型、工具、指令与策略，Module 封装可复用能力。将 HarnessDefinition 编译为不可变计划，会话保存计划快照或可恢复版本。四类预设迁入新入口，旧入口通过适配调用。
 
-- [ ] 验证 Run、Model、Tool 中间件顺序、异常传播、取消与资源释放。
-- [ ] 验证计划版本、必需工具、阶段输入、白名单以及配置变更后的历史恢复。
-- [ ] 通过注册新增业务预设与策略，回归 Research Brief 阶段输入和 Coding 审批。
+- [x] 验证 Run、Model、Tool 中间件顺序、异常传播、取消与资源释放。
+- [x] 验证计划版本、必需工具、阶段输入、白名单以及配置变更后的历史恢复。
+- [x] 通过注册新增业务预设与策略，回归 Research Brief 阶段输入和 Coding 审批。
+
+- `dotnet run --project tests/CoreContracts -c Release` 通过。覆盖四个预设和自定义预设注册、快照集合隔离、必需工具缺失、Research Brief 阶段输入与白名单、Run/Model/Tool 中间件顺序、异常清理、取消及提前关闭事件流。Coding 待审批运行在预设升级后继续使用 JSON 内的原版本，并仅执行一次已批准工具。
+- `dotnet build MinGo.Agents.slnx -c Release --no-restore` 通过，0 警告、0 错误。Release Server 使用临时目录启动，`GET /api/harnesses` 返回 HTTP 200。
+- 保留旧构造入口与会话 JSON 结构。恢复绑定历史计划定义，模型路由、工具实现、审批策略和中间件由当前宿主注册提供。真实模型及浏览器端到端未执行。
 
 ## 四 · Providers 与 Tools
 

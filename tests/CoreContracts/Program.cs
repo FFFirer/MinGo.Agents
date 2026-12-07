@@ -35,6 +35,7 @@ try
     await VerifyHarnessContracts("memory", () => memory);
     await VerifyHarnessContracts("JSON", () => new FileSessionStore(directory));
     await VerifyLegacyJson();
+    await VerifyComposition();
 }
 finally
 {
@@ -164,6 +165,120 @@ async Task VerifyLegacyJson()
     var legacy = (await store.GetAsync(session.Id, default))!;
     Require(legacy.Revision == 0 && legacy.Plan.Id == session.Plan.Id &&
         (await store.CommitAsync(legacy, 0, default)).Revision == 1, "Legacy snapshot could not be upgraded.");
+}
+
+async Task VerifyComposition()
+{
+    var log = new List<string>();
+    var provider = new ScriptedProvider([new("assistant", "evidence notes"), text]);
+    var store = new FileSessionStore(directory);
+    HarnessBuilder Configure(ScriptedProvider next) => new HarnessBuilder()
+        .AddModels([new("fake", next)], [new("fake", "fake", "fake")]);
+
+    var builder = Configure(provider).AddModule(new ApplicationHarnesses(false));
+    var names = new[] { "utc_time" };
+    builder.AddPreset(new("custom", "Custom", "", names, 2) { RequiredTools = names });
+    names[0] = "changed";
+    foreach (var label in new[] { "outer", "inner" })
+    {
+        builder.UseRun((_, next, ct) => ObserveRun(label, next, ct));
+        builder.UseModel(async (request, next, ct) =>
+        {
+            log.Add("model+" + label);
+            try { return await next(request, ct); }
+            finally { log.Add("model-" + label); }
+        });
+        builder.UseTool(async (tool, input, next, ct) =>
+        {
+            log.Add("tool+" + label);
+            try { return await next(input, ct); }
+            finally { log.Add("tool-" + label); }
+        });
+    }
+
+    var runtime = builder.Build(store);
+    Require(runtime.ListHarnesses().Select(preset => preset.Id)
+        .SequenceEqual(["general", "research", "research-brief", "coding", "custom"]), "Preset registration changed.");
+    Require(runtime.ListHarnesses().Last().ToolNames.Single() == "utc_time", "Plan references mutable input.");
+    var missing = await runtime.CreateAsync("fake", null, "custom");
+    await Reject<InvalidOperationException>(() => Collect(runtime.RunAsync(missing.Id, "missing tool")));
+    Require(!runtime.IsRunning(missing.Id) && log.SequenceEqual(["run+outer", "run+inner", "run-inner", "run-outer"]),
+        "Run middleware did not release after an exception.");
+    log.Clear();
+    var research = await runtime.CreateAsync("fake", null, "research-brief");
+    await Collect(runtime.RunAsync(research.Id, "research"));
+    Require(provider.Last!.Messages.Any(message => message.Text == "Output from stage evidence:\nevidence notes") &&
+        provider.Last.Tools.Count == 0 &&
+        log.SequenceEqual(["run+outer", "run+inner", "model+outer", "model+inner", "model-inner", "model-outer",
+            "model+outer", "model+inner", "model-inner", "model-outer", "run-inner", "run-outer"]),
+        "Research Brief input, whitelist, or middleware order changed.");
+
+    var command = MinGo.Agents.Tools.WorkspaceTools.CommandToolName;
+    var pending = new AgentMessage("assistant", "") { Calls = [new("command", command, "{}")] };
+    var invocations = 0;
+    var commandTool = AgentTool.UtcTime with
+    {
+        Definition = AgentTool.UtcTime.Definition with { Name = command },
+        Execute = (_, _) => { invocations++; return ValueTask.FromResult("verified"); }
+    };
+    runtime = Configure(new([pending])).AddModule(new ApplicationHarnesses(false))
+        .AddTools([commandTool]).RequireApproval(call => call.Name == command).Build(store);
+    var coding = await runtime.CreateAsync("fake", null, "coding");
+    await Collect(runtime.RunAsync(coding.Id, "check"));
+    var waiting = (await runtime.GetAsync(coding.Id))!.Runs.Single();
+    Require(waiting.Status == "waiting_for_human" && invocations == 0, "Coding policy did not suspend.");
+    log.Clear();
+    // Restore with a different catalog and plan version.
+    var resumedProvider = new ScriptedProvider([text]);
+    var changed = new HarnessDefinition("coding", "Changed", "new instructions", [], 0) { Version = 2 };
+    runtime = Configure(resumedProvider).AddPreset(changed).AddTools([commandTool])
+        .UseTool(async (_, input, next, ct) =>
+        {
+            log.Add("tool enter");
+            try { return await next(input, ct); }
+            finally { log.Add("tool exit"); }
+        })
+        .Build(new FileSessionStore(directory));
+    await Collect(runtime.DecideAsync(coding.Id, waiting.Id, new(waiting.ApprovalId!.Value, waiting.Revision, true)));
+    var restored = (await runtime.GetAsync(coding.Id))!;
+    Require(restored.Plan.Version == 1 && restored.Runs.Single().PlanVersion == 1 && invocations == 1 &&
+        log.SequenceEqual(["tool enter", "tool exit"]), "Recovery used the current preset or repeated a side effect.");
+
+    var failedTool = AgentTool.UtcTime with
+    {
+        Execute = (_, _) => throw new InvalidOperationException("tool failure")
+    };
+    log.Clear();
+    var failing = builder.AddTools([failedTool]).Build(store);
+    var custom = await failing.CreateAsync("fake", null, "custom");
+    // Keep the test pipeline and substitute the model via the normal catalog update path.
+    failing.SetModelCatalog(new([new("fake", new ScriptedProvider([approvalCall, text]))],
+        [new("fake", "fake", "fake")]));
+    await Collect(failing.RunAsync(custom.Id, "tool failure"));
+    Require((await failing.GetAsync(custom.Id))!.Runs.Single().Tools.Single().Result == "tool failure" &&
+        log.SequenceEqual(["run+outer", "run+inner", "model+outer", "model+inner", "model-inner", "model-outer",
+            "tool+outer", "tool+inner", "tool-inner", "tool-outer", "model+outer", "model+inner",
+            "model-inner", "model-outer", "run-inner", "run-outer"]), "Tool errors or middleware order changed.");
+
+    log.Clear();
+    await using (var stream = failing.RunAsync(custom.Id, "early stop").GetAsyncEnumerator())
+        Require(await stream.MoveNextAsync() && stream.Current.Type == "run_start", "Run did not start.");
+    Require(!failing.IsRunning(custom.Id) && log.SequenceEqual(["run+outer", "run+inner", "run-inner", "run-outer"]),
+        "Closing the stream leaked middleware or execution state.");
+
+    using var stopped = new CancellationTokenSource();
+    stopped.Cancel();
+    log.Clear();
+    await Reject<OperationCanceledException>(() => Collect(builder.Build(store).RunAsync(research.Id, "cancel", stopped.Token)));
+    Require(log.SequenceEqual(["run+outer", "run+inner", "run-inner", "run-outer"]), "Cancelled stream leaked middleware.");
+
+    async IAsyncEnumerable<AgentEvent> ObserveRun(string label, Func<CancellationToken, IAsyncEnumerable<AgentEvent>> next,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        log.Add("run+" + label);
+        try { await foreach (var item in next(ct).WithCancellation(ct)) yield return item; }
+        finally { log.Add("run-" + label); }
+    }
 }
 
 static AgentSession NewSession() => new(Guid.NewGuid(), "initial", "fake", DateTimeOffset.UtcNow, [])

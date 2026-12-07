@@ -63,14 +63,17 @@ builder.Services.AddSingleton(sp =>
         string.IsNullOrWhiteSpace(rate.Currency) || string.IsNullOrWhiteSpace(rate.Version)) ||
         rates.GroupBy(rate => (rate.Provider, rate.Model, rate.EffectiveFrom)).Any(group => group.Count() > 1))
         throw new InvalidOperationException("Invalid or conflicting Agent:UsageRates.");
-    return new AgentRuntime(sp.GetRequiredService<ISessionStore>(), providers, models, admission,
-        sp.GetRequiredService<ToolSettings>().Build(), harnesses: ApplicationHarnesses.Build(!string.IsNullOrWhiteSpace(mcpEndpoint)),
-        workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
-        workspaceRules: sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
-        price: call => UsageRate.Estimate(rates, call),
-        generalTools: sp.GetRequiredService<McpSettings>().Tools,
-        requiresApproval: call => McpConnection.IsManagedTool(call.Name) || call.Name == WorkspaceTools.CommandToolName || call.Name == WorkspaceTools.EditToolName &&
-            options.CurrentValue.Approval.RequireWorkspaceEdit);
+    return new HarnessBuilder()
+        .AddModels(providers, models)
+        .AddTools(sp.GetRequiredService<ToolSettings>().Build())
+        .AddModule(new ApplicationHarnesses(!string.IsNullOrWhiteSpace(mcpEndpoint)))
+        .RequireApproval(call => McpConnection.IsManagedTool(call.Name) || call.Name == WorkspaceTools.CommandToolName ||
+            call.Name == WorkspaceTools.EditToolName && options.CurrentValue.Approval.RequireWorkspaceEdit)
+        .Build(sp.GetRequiredService<ISessionStore>(), admission,
+            workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
+            workspaceRules: sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
+            price: call => UsageRate.Estimate(rates, call),
+            generalTools: sp.GetRequiredService<McpSettings>().Tools);
 });
 
 var app = builder.Build();

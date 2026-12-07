@@ -16,39 +16,9 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
 
     private volatile AgentModelCatalog catalog = new(providers, models);
     private readonly Dictionary<string, HarnessDefinition> harnessRegistry = (harnesses ?? Array.Empty<HarnessDefinition>())
-        .Select(FreezeHarness).ToDictionary(preset => preset.Id, StringComparer.Ordinal);
+        .Select(HarnessPlan.Compile).ToDictionary(preset => preset.Id, StringComparer.Ordinal);
 
-    private static HarnessDefinition FreezeHarness(HarnessDefinition preset)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(preset.Id);
-        ArgumentOutOfRangeException.ThrowIfNegative(preset.MaxToolRounds);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(preset.Version);
-        if (preset.RequiredTools.Any(name => !preset.ToolNames.Contains(name, StringComparer.Ordinal)))
-            throw new ArgumentException("Required tools must be included in the harness tool list.", nameof(preset));
-        var names = preset.ToolNames.ToHashSet(StringComparer.Ordinal);
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        var remainingRounds = preset.MaxToolRounds;
-        foreach (var stage in preset.Stages)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(stage.Id);
-            if (stage.InputsFromStages?.Any(id => !ids.Contains(id)) == true)
-                throw new ArgumentException($"Stage '{stage.Id}' must consume earlier stages.", nameof(preset));
-            if (!ids.Add(stage.Id) || stage.MaxToolRounds < 0 || stage.MaxToolRounds > remainingRounds ||
-                stage.ToolNames.Any(name => !names.Contains(name)))
-                throw new ArgumentException($"Invalid stage '{stage.Id}' in preset '{preset.Id}'.", nameof(preset));
-            remainingRounds -= stage.MaxToolRounds;
-        }
-        return preset with
-        {
-            ToolNames = Array.AsReadOnly(preset.ToolNames.ToArray()),
-            RequiredTools = Array.AsReadOnly(preset.RequiredTools.ToArray()),
-            Stages = Array.AsReadOnly(preset.Stages.Select(stage => stage with
-            {
-                ToolNames = Array.AsReadOnly(stage.ToolNames.ToArray()),
-                InputsFromStages = stage.InputsFromStages is { } inputs ? Array.AsReadOnly(inputs.ToArray()) : null
-            }).ToArray())
-        };
-    }
+    internal HarnessPipeline Pipeline { get; init; } = new([], [], []);
 
     public void SetModelCatalog(AgentModelCatalog next) => catalog = next;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> active = new();
@@ -130,16 +100,17 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         RunAsync(id, prompt, null, ct);
 
     public IAsyncEnumerable<AgentEvent> RunAsync(Guid id, string prompt, string? taskId,
-        CancellationToken ct = default) => ExecuteAsync(id, prompt, taskId, null, null, ct);
+        CancellationToken ct = default) => Pipeline.Run(new(id, null, prompt), token => ExecuteAsync(id, prompt, taskId, null, null, token), ct);
 
     public IAsyncEnumerable<AgentEvent> DecideAsync(Guid id, Guid runId, ApprovalDecision decision,
-        CancellationToken ct = default) => ExecuteAsync(id, null, null, runId, decision, ct);
+        CancellationToken ct = default) => Pipeline.Run(new(id, runId, null), token => ExecuteAsync(id, null, null, runId, decision, token), ct);
 
     public IAsyncEnumerable<AgentEvent> ContinueAsync(Guid id, Guid runId, int revision,
         CancellationToken ct = default) => ContinueAsync(new RunResumeInput(id, runId, revision), ct);
 
     public IAsyncEnumerable<AgentEvent> ContinueAsync(RunResumeInput input, CancellationToken ct = default) =>
-        ExecuteAsync(input.SessionId, null, null, input.RunId, null, ct, input.Revision);
+        Pipeline.Run(new(input.SessionId, input.RunId, null),
+            token => ExecuteAsync(input.SessionId, null, null, input.RunId, null, token, input.Revision), ct);
 
     private async IAsyncEnumerable<AgentEvent> ExecuteAsync(Guid id, string? prompt, string? taskId,
         Guid? resumeId, ApprovalDecision? decision, [EnumeratorCancellation] CancellationToken ct, int? revision = null)
@@ -221,7 +192,10 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             admittedProvider = model.Provider;
             var history = session.Messages.ToList();
             history.Add(new AgentMessage("user", input));
-            var preset = session.Plan;
+            var preset = HarnessPlan.Compile(session.Plan);
+            if (previous?.PlanId is { } planId && planId != preset.Id ||
+                previous?.PlanVersion is { } planVersion && planVersion != preset.Version)
+                throw new InvalidOperationException("The run does not match the saved harness plan.");
             var registered = toolRegistry;
             if (session.WorkspaceId is { } workspace && workspaceTools is not null)
                 registered = registered.Values.Concat(workspaceTools(workspace))
@@ -247,6 +221,9 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             if (decision?.Approved == true && previous?.Continuation is { } pending &&
                 !allowedTools.ContainsKey(pending.Pending[0].Call.Name))
                 throw new ApprovalConflictException();
+
+            provider = Pipeline.Wrap(provider ?? throw new InvalidOperationException("The model provider is unavailable."));
+            allowedTools = allowedTools.ToDictionary(entry => entry.Key, entry => Pipeline.Wrap(entry.Value), StringComparer.Ordinal);
 
             var rules = previous is null && session.WorkspaceId is { } ruleWorkspace
                 ? workspaceRules?.Invoke(ruleWorkspace) : null;
@@ -319,7 +296,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                     yield return new AgentEvent("stage_start", stage.Name) { RunId = run.Id, StageId = stage.Id };
                 }
 
-                await foreach (var update in currentLoop.RunAsync(id, run.Id, provider!, model, context, stageTools,
+                await foreach (var update in currentLoop.RunAsync(id, run.Id, provider, model, context, stageTools,
                     run.ToolRoundBudget.Value, stageId: stage?.Id,
                     checkpoint: SaveProgressAsync, ct: ct,
                     resume: continuation, approved: decision?.Approved == true, requiresApproval: requiresApproval,
