@@ -8,7 +8,10 @@ namespace MinGo.Agents.Invocation;
 public sealed record InvocationCapabilities(bool HarnessInterception, bool IdempotentSubmission);
 public sealed record InvocationRequest(Guid SessionId, Guid InvocationId, string? Prompt = null,
     Guid? RunId = null, int? Revision = null);
-public sealed record InvocationStatus(Guid InvocationId, Guid? RunId, string State, int? Revision = null);
+public sealed record InvocationStatus(Guid InvocationId, Guid? RunId, string State, int? Revision = null)
+{
+    public string? Output { get; init; }
+}
 
 public interface IAgentInvocation
 {
@@ -165,7 +168,7 @@ public sealed class LocalInvocationBackend(Hosting.RunHost host) : IInvocationBa
             execution?.Terminal?.Type == "stopped" ? "cancelled" :
             execution?.Terminal?.Type == "error" ? "error" :
             run?.Status ?? execution?.Terminal?.Type ?? "running";
-        return new(invocationId, run?.Id, state, run?.Revision);
+        return new(invocationId, run?.Id, state, run?.Revision) { Output = run?.Output };
     }
 
     public Task<InvocationStatus?> CancelAsync(Guid sessionId, Guid invocationId, CancellationToken ct)

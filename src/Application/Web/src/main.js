@@ -12,6 +12,7 @@ const pages = {
   tools: [() => import("./ToolsPage.svelte"), settings, "工具清单"],
   workspaces: [() => import("./WorkspacesPage.svelte"), settings, "工作区"],
   harnesses: [() => import("./HarnessesPage.svelte"), settings, "Harness 清单"],
+  workflows: [() => import("./WorkflowsPage.svelte"), settings, "工作流"],
   usage: [() => import("./UsagePage.svelte"), settings, "用量分析"],
   missing: [() => import("./MissingPage.svelte"), () => import("./SidebarHome.svelte"), "页面不存在"]
 };

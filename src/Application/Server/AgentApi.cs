@@ -27,6 +27,7 @@ internal static class AgentApi
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             return await next(context);
         });
+        settings.MapWorkflows();
         settings.MapGet("/tools", (AgentRuntime agent, ToolSettings store) =>
         {
             var registered = agent.ListTools().Concat(store.WorkspaceInventory())

@@ -60,6 +60,7 @@ try
     await VerifyComposition();
     await VerifyHosting();
     await InvocationContracts.VerifyAsync(directory);
+    await WorkflowContracts.VerifyAsync(Path.Combine(directory, "workflow"));
 }
 finally
 {

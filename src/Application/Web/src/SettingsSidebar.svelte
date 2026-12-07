@@ -1,6 +1,6 @@
 <script>
   import SidebarHome from "./SidebarHome.svelte";
-  import { harnessesPath, newProviderPath, providerEditPath, providersPath, toolsPath, usagePath, workspacesPath } from "./routes.js";
+  import { harnessesPath, newProviderPath, providerEditPath, providersPath, toolsPath, usagePath, workflowsPath, workspacesPath } from "./routes.js";
   let { page } = $props();
 
 </script>
@@ -11,5 +11,6 @@
       <a class="sidebar-link" href={toolsPath} aria-current={page.kind === "tools" ? "page" : undefined}>工具清单</a>
       <a class="sidebar-link" href={workspacesPath} aria-current={page.kind === "workspaces" ? "page" : undefined}>工作区</a>
       <a class="sidebar-link" href={harnessesPath} aria-current={page.kind === "harnesses" ? "page" : undefined}>Harness 清单</a>
+      <a class="sidebar-link" href={workflowsPath} aria-current={page.kind === "workflows" ? "page" : undefined}>工作流</a>
       <a class="sidebar-link" href={usagePath} aria-current={page.kind === "usage" ? "page" : undefined}>用量分析</a>
     </nav>

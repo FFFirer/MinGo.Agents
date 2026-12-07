@@ -1,3 +1,4 @@
+export const workflowsPath = "/settings/workflows";
 export const usagePath = "/settings/usage";
 export const toolsPath = "/settings/tools";
 export const workspacesPath = "/settings/workspaces";
@@ -28,6 +29,7 @@ export function resolvePage(pathname) {
   if (session) return { kind: "chat", id: session[1].toLowerCase() };
   if (path === "/settings" || path === "/settings.html") return { kind: "redirect" };
   if (path === "/usage") return { kind: "redirect", to: usagePath };
+  if (path === workflowsPath) return { kind: "workflows" };
   if (path === usagePath) return { kind: "usage" };
   const usageRun = /^\/settings\/usage\/sessions\/([a-z0-9-]+)\/runs\/([a-z0-9-]+)$/i.exec(path);
   if (usageRun) return { kind: "usage", target: { session: usageRun[1], run: usageRun[2] } };

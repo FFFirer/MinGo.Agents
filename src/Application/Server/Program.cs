@@ -26,6 +26,7 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
     builder.WebHost.UseUrls(DefaultUrl);
 
 builder.Services.AddProblemDetails();
+builder.AddWorkflows();
 builder.Services.AddOptions<AgentOptions>().BindConfiguration(AgentOptions.SectionName);
 builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }));
 builder.Services.AddSingleton<ISessionStore>(sp =>
@@ -130,6 +131,7 @@ app.MapFallbackToFile(ProvidersSettingsRoute, IndexFile);
 app.MapFallbackToFile("/settings/tools", IndexFile);
 app.MapFallbackToFile("/settings/workspaces", IndexFile);
 app.MapFallbackToFile("/settings/harnesses", IndexFile);
+app.MapFallbackToFile("/settings/workflows", IndexFile);
 app.MapFallbackToFile("/settings/providers/new", IndexFile);
 app.MapFallbackToFile("/settings/providers/{id}/edit", IndexFile);
 await app.StartAsync();
