@@ -19,6 +19,7 @@ public sealed record AgentTool(AgentToolDefinition Definition,
 public sealed record ToolExecution(int Round, ToolCall Call, string Status, string? Result = null)
 {
     public string? StageId { get; init; }
+    public ToolExecution ForPublicView() => Call.ThoughtSignature is null ? this : this with { Call = Call with { ThoughtSignature = null } };
     public Guid? SourceModelCallId { get; init; }
     public DateTimeOffset? StartedAt { get; init; }
     public DateTimeOffset? EndedAt { get; init; }

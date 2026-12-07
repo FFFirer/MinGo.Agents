@@ -114,6 +114,7 @@ public sealed class AgentLoop
                 yield break;
             }
             var first = executions.Count;
+            var resumingPendingCalls = resume is not null;
             if (resume is not null)
             {
                 executions.AddRange(resume.Pending);
@@ -256,7 +257,7 @@ public sealed class AgentLoop
             {
                 ct.ThrowIfCancellationRequested();
                 var execution = executions[index];
-                var decided = resumeApproval && round == resumeRound && index == 0;
+                var decided = resumeApproval && resumingPendingCalls && index == first;
                 if (execution.Status == "unknown")
                 {
                     context.Add(new AgentMessage("tool",
@@ -270,7 +271,7 @@ public sealed class AgentLoop
                     HasObjectArguments(execution.Call.Arguments) && requiresApproval?.Invoke(execution.Call) == true)
                 {
                     Continuation = new(round, originalCount, context.ToArray(), executions.Skip(index).ToArray());
-                    yield return new AgentEvent("approval_required") { RunId = runId, StageId = stageId, Execution = execution };
+                    yield return new AgentEvent("approval_required") { RunId = runId, StageId = stageId, Execution = execution.ForPublicView() };
                     yield break;
                 }
 
@@ -281,7 +282,7 @@ public sealed class AgentLoop
                     context.Add(new AgentMessage("tool", execution.Result, execution.Call) { ToolError = true });
                     SaveToolProgress(round, index + 1);
                     await checkpoint(ct);
-                    yield return new AgentEvent("tool") { RunId = runId, StageId = stageId, Execution = execution };
+                    yield return new AgentEvent("tool") { RunId = runId, StageId = stageId, Execution = execution.ForPublicView() };
                     continue;
                 }
 
@@ -289,7 +290,7 @@ public sealed class AgentLoop
                 executions[index] = execution;
                 SaveToolProgress(round, index);
                 await checkpoint(ct);
-                yield return new AgentEvent("tool_start") { RunId = runId, StageId = stageId, Execution = execution };
+                yield return new AgentEvent("tool_start") { RunId = runId, StageId = stageId, Execution = execution.ForPublicView() };
                 using var toolSpan = AgentDiagnostics.Source.StartActivity("execute_tool");
                 toolSpan?.SetTag("gen_ai.tool.name", execution.Call.Name);
                 toolSpan?.SetTag("gen_ai.tool.call.id", execution.Call.Id);
@@ -306,7 +307,7 @@ public sealed class AgentLoop
                 await checkpoint(ct);
                 yield return new AgentEvent("tool", execution.Call.Name + " · " + execution.Result)
                 {
-                    RunId = runId, StageId = stageId, Execution = execution
+                    RunId = runId, StageId = stageId, Execution = execution.ForPublicView()
                 };
             }
         }

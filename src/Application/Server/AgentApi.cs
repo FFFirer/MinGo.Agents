@@ -244,7 +244,7 @@ internal static class AgentApi
 
     private static AgentSession PublicSession(AgentSession session) => session with
     {
-        Runs = session.Runs.Select(run => run with { Continuation = null, ToolMessages = [], ProjectRuleText = null }).ToArray()
+        Runs = session.Runs.Select(run => run with { Continuation = null, ToolMessages = [], ProjectRuleText = null, Tools = run.Tools.Select(tool => tool.ForPublicView()).ToArray() }).ToArray()
     };
 
     private static object ProviderView(ProviderSetting provider, ProviderSettings store) => new
