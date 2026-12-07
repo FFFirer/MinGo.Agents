@@ -5,6 +5,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.13" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
     <ProjectReference Include="../Harness.Abstractions/MinGo.Agents.Harness.Abstractions.csproj" />
   </ItemGroup>
 </Project>

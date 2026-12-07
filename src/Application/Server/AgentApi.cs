@@ -174,11 +174,11 @@ internal static class AgentApi
                 missingTools = preset.ToolNames.Where(name => !registered.Contains(name)).ToArray()
             });
         });
-        api.MapGet("/sessions", async (string? harnessId, RunHost agent, CancellationToken ct) =>
-            (await agent.ListAsync(ct)).Where(s => harnessId is null || s.HarnessId == harnessId)
+        api.MapGet("/sessions", async (string? harnessId, SessionQueries queries, RunHost agent, CancellationToken ct) =>
+            (await queries.ListAsync(harnessId, ct))
                 .Select(s => new { s.Id, s.HarnessId, s.Title, s.ModelId, s.UpdatedAt, IsRunning = agent.IsRunning(s.Id) }));
-        api.MapGet("/sessions/{id:guid}", async (Guid id, RunHost agent, CancellationToken ct) =>
-            await agent.GetAsync(id, ct) is { } session ? Results.Ok(PublicSession(session)) : Results.NotFound());
+        api.MapGet("/sessions/{id:guid}", async (Guid id, SessionQueries queries, CancellationToken ct) =>
+            await queries.GetAsync(id, ct) is { } session ? Results.Ok(PublicSession(session)) : Results.NotFound());
 
         api.MapPost("/sessions", async (CreateSession request, RunHost agent, ToolSettings store, CancellationToken ct) =>
         {

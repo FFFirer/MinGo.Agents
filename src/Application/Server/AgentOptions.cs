@@ -2,6 +2,7 @@ internal sealed class AgentOptions
 {
     public const string SectionName = "Agent";
 
+    public string? SessionDatabase { get; set; }
     public string SessionDirectory { get; set; } = "data/harness-sessions";
     public string ProviderSettingsPath { get; set; } = "data/providers.json";
     public Dictionary<string, ProviderOptions> Providers { get; set; } = [];

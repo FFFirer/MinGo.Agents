@@ -2,6 +2,23 @@ using MinGo.Agents.Core;
 using MinGo.Agents.Hosting;
 using MinGo.Agents.Harness;
 
+if (args is ["sqlite-crash", var crashDatabase])
+{
+    _ = new SqliteSessionStore(crashDatabase);
+    using var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+        new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = crashDatabase }.ToString());
+    connection.Open();
+    using var transaction = connection.BeginTransaction();
+    using var command = connection.CreateCommand();
+    command.Transaction = transaction;
+    command.CommandText = "DELETE FROM sessions";
+    command.ExecuteNonQuery();
+    Console.WriteLine("transaction-open");
+    Console.Out.Flush();
+    await Task.Delay(Timeout.Infinite);
+    return;
+}
+
 var tool = new ToolCall("one", "missing", "{}");
 var second = new ToolCall("two", "missing", "[]");
 var calls = new AgentMessage("assistant", "") { Calls = [tool, second] };
@@ -35,7 +52,9 @@ try
     var memory = new InMemorySessionStore();
     await VerifyHarnessContracts("memory", () => memory);
     await VerifyHarnessContracts("JSON", () => new FileSessionStore(directory));
+    await VerifyHarnessContracts("SQLite", () => new SqliteSessionStore(Path.Combine(directory, "contracts.db")));
     await VerifyLegacyJson();
+    await VerifySqliteImport();
     await VerifyComposition();
     await VerifyHosting();
 }
@@ -231,6 +250,84 @@ async Task InterruptedAndUnknownRecovery(Func<ISessionStore> openStore)
         completed.Tools.Single().Status == "unknown" &&
         provider.Last!.Messages.Single(m => m.Role == "tool") is { ToolError: true, Call.Id: "approved" },
         "An unknown operation was retried or its outcome was lost.");
+}
+
+async Task VerifySqliteImport()
+{
+    var source = Path.Combine(directory, "import");
+    Directory.CreateDirectory(source);
+    var database = Path.Combine(directory, "import.db");
+    var ids = new[] { Guid.NewGuid(), Guid.NewGuid() }.OrderBy(id => id.ToString()).ToArray();
+    var started = DateTimeOffset.UtcNow;
+    var call = new ModelCall(Guid.NewGuid(), 0, "fake", "alias", started)
+    {
+        ResponseModel = "fake",
+        Usage = new(100, 20, 30, 10)
+    };
+    call = call with { Cost = UsageRate.Estimate([
+        new("fake", "fake", "USD", "v1", started.AddDays(-1), 2, 10, 1, 3),
+        new("fake", "fake", "USD", "v2", started.AddDays(1), 100, 100)
+    ], call) };
+    Require(call.Cost == new ModelCost(0.00038m, "USD", "v1"), "Incorrect effective rate or cache pricing.");
+    var run = new AgentRun(Guid.NewGuid(), "fake", "test", started, "completed", [])
+    {
+        ModelCalls = [call],
+        Tools = [new(0, approvalCall.Calls!.Single(), "completed") { SourceModelCallId = call.Id }],
+        ToolMessages = [new("tool", "saved result")],
+        EndedAt = started
+    };
+    var first = NewSession() with { Id = ids[0], Revision = 7, Runs = [run], Messages = [text] };
+    var last = NewSession() with { Id = ids[1] };
+    await File.WriteAllTextAsync(Path.Combine(source, first.Id + ".json"),
+        System.Text.Json.JsonSerializer.Serialize(first));
+    var incomplete = Path.Combine(source, last.Id + ".json");
+    await File.WriteAllTextAsync(incomplete, "{");
+    var target = new SqliteSessionStore(database);
+    await Reject<System.Text.Json.JsonException>(() => target.ImportJsonAsync(source));
+    Require((await new SqliteSessionStore(database).ListAsync(default)).Single().Id == first.Id,
+        "Interrupted import lost its first committed snapshot.");
+    await File.WriteAllTextAsync(incomplete, System.Text.Json.JsonSerializer.Serialize(last));
+    target = new SqliteSessionStore(database);
+    Require(await target.ImportJsonAsync(source) == 1 && await target.ImportJsonAsync(source) == 0,
+        "Import retry duplicated a snapshot or missed the remaining input.");
+    var startChild = new System.Diagnostics.ProcessStartInfo("dotnet")
+    {
+        RedirectStandardOutput = true,
+        UseShellExecute = false
+    };
+    startChild.ArgumentList.Add(typeof(Program).Assembly.Location);
+    startChild.ArgumentList.Add("sqlite-crash");
+    startChild.ArgumentList.Add(database);
+    using var child = System.Diagnostics.Process.Start(startChild)!;
+    try
+    {
+        Require(await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(15)) == "transaction-open",
+            "Crash fixture did not reach the open SQLite write transaction.");
+    }
+    finally
+    {
+        if (!child.HasExited) child.Kill();
+        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+    }
+    target = new SqliteSessionStore(database);
+    var imported = (await target.GetAsync(first.Id, default))!;
+    Require((await target.ListAsync(default)).Length == 2 && imported.Revision == 7 &&
+        imported.Messages.Single().Text == text.Text, "Import changed snapshot history or revision.");
+    var queries = new SessionQueries(target);
+    var recovered = (await queries.GetRunAsync(first.Id, run.Id))!;
+    Require(recovered.Status == "completed" && recovered.EndedAt == started &&
+        recovered.ToolMessages.Single().Text == "saved result" && recovered.Tools.Single().SourceModelCallId == call.Id,
+        "A process exit changed committed tool results or terminal state.");
+    var model = recovered.ModelCalls.Single();
+    Require(model.Id == call.Id && model.Cost == call.Cost, "Query changed call identity or stored pricing.");
+    var usage = await new UsageQueries(queries).QueryAsync(started.AddMinutes(-1), started.AddMinutes(1),
+        "fake", "fake", first.Id, TimeZoneInfo.Utc, "day", 0, default);
+    var json = System.Text.Json.JsonSerializer.SerializeToElement(usage);
+    Require(json.GetProperty("callCount").GetInt32() == 1 &&
+        json.GetProperty("summary").GetProperty("cost").GetProperty("USD").GetDecimal() == 0.00038m,
+        "Usage query did not aggregate the original call cost.");
+    Require(await target.DeleteAsync(first.Id, default) && await target.ImportJsonAsync(source) == 0 &&
+        await target.GetAsync(first.Id, default) is null, "Rerunning import resurrected a deleted session.");
 }
 
 async Task VerifyLegacyJson()

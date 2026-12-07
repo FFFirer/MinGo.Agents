@@ -66,10 +66,24 @@ Builder 注册模型、工具、指令与策略，Module 封装可复用能力�
 
 添加 SQLite 执行存储，Hosting 独立管理会话目录与查询数据。界定历史、工具结果、检查点和终态的事务边界，保留用量调用标识及计价语义。提供显式 JSON 迁移入口。
 
-- [ ] SQLite 通过既有存储契约测试，包括修订校验与原子更新。
-- [ ] 中断迁移后恢复并重跑，核对记录无遗漏、无重复。
-- [ ] 异常退出后核对历史、工具结果与终态，回归审批恢复及用量分析。
-- [ ] 记录并验证支持的实例部署范围。
+- [x] SQLite 通过既有存储契约测试，包括修订校验与原子更新。
+- [x] 中断迁移后恢复并重跑，核对记录无遗漏、无重复。
+- [x] 异常退出后核对历史、工具结果与终态，回归审批恢复及用量分析。
+- [x] 记录并验证支持的实例部署范围。
+
+Server 默认沿用 JSON。停掉写入 JSON 的宿主后，从仓库根目录执行：
+
+```powershell
+dotnet run --project src/Application/Server -c Release -- migrate-json "<JSON 会话目录>" "<SQLite 文件绝对路径>"
+$env:Agent__SessionDatabase = "<SQLite 文件绝对路径>"
+dotnet run --project src/Application/Server -c Release
+```
+
+- 每次执行提交在单个 SQLite 事务中校验修订号，并写入历史、工具结果、检查点及 Run 状态。Hosting 提供会话目录、Run 详情和用量聚合。全局用量仍扫描会话快照，按会话查询直接按 ID 读取。
+- 迁移每个会话独立提交，快照和导入标记同事务落盘。源文件保留，迁移失败后可修复源文件并重跑。导入保留会话修订、调用标识、币种与计价版本。目标已有同 ID 且无导入标记时报告冲突，已导入后删除的会话不会被重跑恢复。
+- `dotnet run --project tests/CoreContracts -c Release --no-restore` 通过。同组契约验证 SQLite 修订冲突、取消、审批恢复及未知工具结果。迁移遇损坏 JSON 中断后，重新打开数据库并修复重跑，核对无遗漏、无重复。强制结束持有未提交写事务的子进程后，重开数据库核对已提交历史、工具结果和终态。计价覆盖生效时间、缓存费率和已存金额汇总。
+- `dotnet build MinGo.Agents.slnx -c Release --no-restore` 通过，0 告警、0 错误。单个 Release Server 使用临时本地 SQLite 文件启动，会话目录与用量接口均返回 HTTP 200。支持单宿主与本地磁盘，应用的准入、取消及事件流状态仍在进程内。多副本、网络文件系统、断电与真实模型端到端未纳入验收。
+
 
 ## 七 · 完整 Agent 调用
 

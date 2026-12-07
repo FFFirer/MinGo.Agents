@@ -11,6 +11,16 @@ const string DefaultUrl = "http://127.0.0.1:5080";
 const string IndexFile = "index.html";
 const string ProvidersSettingsRoute = "/settings/providers";
 
+if (args is ["migrate-json", var source, var destination])
+{
+    if (!Directory.Exists(source)) throw new DirectoryNotFoundException(source);
+    var imported = await new SqliteSessionStore(destination).ImportJsonAsync(source);
+    Console.WriteLine($"Imported {imported} session(s).");
+    return;
+}
+if (args.FirstOrDefault() == "migrate-json")
+    throw new ArgumentException("Usage: migrate-json <source-directory> <database-file>");
+
 var builder = WebApplication.CreateBuilder(args);
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
     builder.WebHost.UseUrls(DefaultUrl);
@@ -18,8 +28,16 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
 builder.Services.AddProblemDetails();
 builder.Services.AddOptions<AgentOptions>().BindConfiguration(AgentOptions.SectionName);
 builder.Services.AddSingleton(_ => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }));
-builder.Services.AddSingleton<ISessionStore>(sp => new FileSessionStore(Path.GetFullPath(
-    sp.GetRequiredService<IOptions<AgentOptions>>().Value.SessionDirectory, builder.Environment.ContentRootPath)));
+builder.Services.AddSingleton<ISessionStore>(sp =>
+{
+    var options = sp.GetRequiredService<IOptions<AgentOptions>>().Value;
+    var root = builder.Environment.ContentRootPath;
+    return string.IsNullOrWhiteSpace(options.SessionDatabase)
+        ? new FileSessionStore(Path.GetFullPath(options.SessionDirectory, root))
+        : new SqliteSessionStore(Path.GetFullPath(options.SessionDatabase, root));
+});
+builder.Services.AddSingleton<SessionQueries>();
+builder.Services.AddSingleton<UsageQueries>();
 var dataProtection = builder.Services.AddDataProtection().SetApplicationName(ServerConstants.ApplicationName);
 if (OperatingSystem.IsWindows())
 {
