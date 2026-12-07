@@ -28,27 +28,172 @@ await foreach (var item in freshLoop.RunAsync(Guid.NewGuid(), Guid.NewGuid(),
 if (freshLoop.Result?.Reason != AgentLoopEndReason.ApprovalRequired)
     throw new Exception("Fresh tool call did not suspend.");
 
-var approvalProvider = new ScriptedProvider([approvalCall, text]);
-var store = new FileSessionStore(Path.Combine(Path.GetTempPath(), "mingo-approval-" + Guid.NewGuid()));
-AgentRuntime CreateRuntime() => new(store, [new("fake", approvalProvider)], [new("fake", "fake", "fake")],
-    harnesses: [new("general", "General", "", ["utc_time"], 2)], requiresApproval: _ => true);
-var runtime = CreateRuntime();
-var session = await runtime.CreateAsync("fake", null, "general");
-var waiting = new List<AgentEvent>();
-await foreach (var item in runtime.RunAsync(session.Id, "test")) waiting.Add(item);
-var run = (await runtime.GetAsync(session.Id))!.Runs.Single();
-if (waiting.Last().Type != "approval_required" || run.ApprovalId is null) throw new Exception("No persisted approval");
-runtime = CreateRuntime();
-var resumed = new List<AgentEvent>();
-await foreach (var item in runtime.DecideAsync(session.Id, run.Id, new(run.ApprovalId.Value, run.Revision, true)))
-    resumed.Add(item);
-var completed = (await runtime.GetAsync(session.Id))!.Runs.Single();
-if (completed.Tools.Count(t => t.Status == "completed") != 1 || resumed.Any(e => e.Execution?.Call.ThoughtSignature is not null)) throw new Exception("Invalid resumed tool history or public event.");
-if (completed.Id != run.Id || completed.Status != "completed" || resumed.Last().Type != "done" ||
-    approvalProvider.Last!.Messages.Single(m => m.Role == "tool") is not { ToolError: false, Call.Id: "approved" } ||
-    approvalProvider.Last.Tools.Count != 1)
-    throw new Exception("Approval continuation or successful tool feedback failed");
-Console.WriteLine("Persisted approval, same-run resume, successful feedback, tool feedback");
+var directory = Path.Combine(Path.GetTempPath(), "mingo-contract-" + Guid.NewGuid());
+try
+{
+    var memory = new InMemorySessionStore();
+    await VerifyHarnessContracts("memory", () => memory);
+    await VerifyHarnessContracts("JSON", () => new FileSessionStore(directory));
+    await VerifyLegacyJson();
+}
+finally
+{
+    if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+}
+
+async Task VerifyHarnessContracts(string name, Func<ISessionStore> openStore)
+{
+    await AtomicCommitAndRevisionConflict(openStore);
+    await ApprovalRecoveryAndIdempotency(openStore);
+    await InterruptedAndUnknownRecovery(openStore);
+    Console.WriteLine($"{name}: atomic commits, revision conflicts, approval and interruption recovery");
+}
+
+async Task AtomicCommitAndRevisionConflict(Func<ISessionStore> openStore)
+{
+    var store = openStore();
+    var initial = await store.CommitAsync(NewSession(), null, default);
+    var firstRun = new AgentRun(Guid.NewGuid(), "fake", "input", DateTimeOffset.UtcNow, "completed", []);
+    var first = initial with { Title = "first", Messages = [text], Runs = [firstRun] };
+    var second = initial with
+    {
+        Title = "second", Messages = [new AgentMessage("assistant", "other output")],
+        Runs = [firstRun with { Id = Guid.NewGuid(), Output = "other output" }]
+    };
+
+    var attempts = await Task.WhenAll(Task.Run(() => Attempt(first)), Task.Run(() => Attempt(second)));
+    Require(attempts.Count(result => result is not null) == 1, "Exactly one commit must win.");
+    var winner = attempts.OfType<AgentSession>().Single();
+    using var cancelledWrite = new CancellationTokenSource();
+    cancelledWrite.Cancel();
+    await Reject<OperationCanceledException>(async () =>
+        await store.CommitAsync(initial with { Title = "cancelled" }, winner.Revision, cancelledWrite.Token));
+    var persisted = (await openStore().GetAsync(initial.Id, default))!;
+    Require(persisted.Revision == initial.Revision + 1 && persisted.Title == winner.Title &&
+        persisted.Messages.Select(m => m.Text).SequenceEqual(winner.Messages.Select(m => m.Text)) &&
+        persisted.Runs.Select(r => r.Id).SequenceEqual(winner.Runs.Select(r => r.Id)),
+        "A loser or cancelled commit changed the winning snapshot.");
+
+    async Task<AgentSession?> Attempt(AgentSession proposed)
+    {
+        try { return await openStore().CommitAsync(proposed, initial.Revision, default); }
+        catch (SessionRevisionConflictException conflict)
+        {
+            Require(conflict.ExpectedRevision == initial.Revision &&
+                conflict.ActualRevision == initial.Revision + 1, "Incorrect conflict revisions.");
+            return null;
+        }
+    }
+}
+
+async Task ApprovalRecoveryAndIdempotency(Func<ISessionStore> openStore)
+{
+    var invocations = 0;
+    var countedTool = AgentTool.UtcTime with { Execute = (_, _) =>
+    {
+        invocations++;
+        return ValueTask.FromResult("executed");
+    } };
+    var runtime = CreateRuntime(openStore(), new([approvalCall]), countedTool);
+    var session = await runtime.CreateAsync("fake", null, "general");
+    var waiting = await Collect(runtime.RunAsync(session.Id, "test"));
+    var run = (await runtime.GetAsync(session.Id))!.Runs.Single();
+    Require(waiting.Last().Type == "approval_required" && run.Status == "waiting_for_human" &&
+        run.ApprovalId.HasValue && invocations == 0, "Approval failed to suspend before executing.");
+    var decision = new ApprovalDecision(run.ApprovalId!.Value, run.Revision, true);
+    var provider = new ScriptedProvider([text]);
+    runtime = CreateRuntime(openStore(), provider, countedTool);
+    await Reject<ApprovalConflictException>(() =>
+        Collect(runtime.DecideAsync(session.Id, run.Id, decision with { Revision = decision.Revision + 1 })));
+    Require(invocations == 0, "Stale approval executed a tool.");
+    var resumed = await Collect(runtime.DecideAsync(session.Id, run.Id, decision));
+    runtime = CreateRuntime(openStore(), new([]), countedTool);
+    var duplicate = await Collect(runtime.DecideAsync(session.Id, run.Id, decision));
+    await Reject<ApprovalConflictException>(() =>
+        Collect(runtime.DecideAsync(session.Id, run.Id, decision with { Approved = false })));
+    var completed = (await runtime.GetAsync(session.Id))!.Runs.Single();
+    Require(invocations == 1 && completed.Id == run.Id && completed.Status == "completed" &&
+        completed.Decisions.Single() == decision && completed.Tools.Single().Status == "completed" &&
+        duplicate.Single().Type == "done" && resumed.Last().Type == "done" &&
+        resumed.All(e => e.Execution?.Call.ThoughtSignature is null) &&
+        provider.Last!.Messages.Single(m => m.Role == "tool") is { ToolError: false, Call.Id: "approved" },
+        "Approval did not resume exactly once or exposed private tool data.");
+}
+
+async Task InterruptedAndUnknownRecovery(Func<ISessionStore> openStore)
+{
+    var store = openStore();
+    var initial = NewSession();
+    var execution = new ToolExecution(0, approvalCall.Calls!.Single(), "running");
+    var interrupted = new AgentRun(Guid.NewGuid(), "fake", "test", DateTimeOffset.UtcNow, "running", []);
+    var uncertain = interrupted with
+    {
+        Id = Guid.NewGuid(), Tools = [execution],
+        Continuation = new ToolContinuation(0, 0, [approvalCall], [execution])
+    };
+    await store.CommitAsync(initial with { Runs = [interrupted, uncertain] }, null, default);
+
+    var invocations = 0;
+    var provider = new ScriptedProvider([text]);
+    var runtime = CreateRuntime(openStore(), provider, AgentTool.UtcTime with { Execute = (_, _) =>
+    {
+        invocations++;
+        return ValueTask.FromResult("unexpected retry");
+    } });
+    var recovered = (await runtime.GetAsync(initial.Id))!.Runs;
+    Require(recovered[0].Status == "interrupted" && recovered[0].EndedAt.HasValue &&
+        recovered[1].Status == "paused" && recovered[1].PauseReason == "interrupted" &&
+        recovered[1].Tools.Single().Status == "unknown", "Recovery did not distinguish interrupted and unknown.");
+    await Reject<ApprovalConflictException>(() =>
+        Collect(runtime.ContinueAsync(new RunResumeInput(initial.Id, uncertain.Id, uncertain.Revision))));
+    await Collect(runtime.ContinueAsync(new RunResumeInput(initial.Id, uncertain.Id, recovered[1].Revision)));
+    var completed = (await openStore().GetAsync(initial.Id, default))!.Runs[1];
+    Require(invocations == 0 && completed.Status == "completed" && completed.Continuation is null &&
+        completed.Tools.Single().Status == "unknown" &&
+        provider.Last!.Messages.Single(m => m.Role == "tool") is { ToolError: true, Call.Id: "approved" },
+        "An unknown operation was retried or its outcome was lost.");
+}
+
+async Task VerifyLegacyJson()
+{
+    var session = NewSession();
+    var json = System.Text.Json.JsonSerializer.SerializeToNode(session)!.AsObject();
+    json.Remove(nameof(AgentSession.Revision));
+    await File.WriteAllTextAsync(Path.Combine(directory, session.Id + ".json"), json.ToJsonString());
+    var store = new FileSessionStore(directory);
+    var legacy = (await store.GetAsync(session.Id, default))!;
+    Require(legacy.Revision == 0 && legacy.Plan.Id == session.Plan.Id &&
+        (await store.CommitAsync(legacy, 0, default)).Revision == 1, "Legacy snapshot could not be upgraded.");
+}
+
+static AgentSession NewSession() => new(Guid.NewGuid(), "initial", "fake", DateTimeOffset.UtcNow, [])
+{
+    HarnessId = "general",
+    Plan = new("general", "General", "", ["utc_time"], 2)
+};
+
+static AgentRuntime CreateRuntime(ISessionStore store, ScriptedProvider provider, AgentTool countedTool) =>
+    new(store, [new("fake", provider)], [new("fake", "fake", "fake")], tools: [countedTool],
+        harnesses: [NewSession().Plan], requiresApproval: _ => true);
+
+static async Task<List<AgentEvent>> Collect(IAsyncEnumerable<AgentEvent> events)
+{
+    var collected = new List<AgentEvent>();
+    await foreach (var item in events) collected.Add(item);
+    return collected;
+}
+
+static async Task Reject<T>(Func<Task> action) where T : Exception
+{
+    try { await action(); }
+    catch (T) { return; }
+    throw new Exception($"Expected {typeof(T).Name}.");
+}
+
+static void Require(bool condition, string message)
+{
+    if (!condition) throw new Exception(message);
+}
 
 async Task Verify(AgentLoopEndReason expected, AgentMessage[] replies, int rounds = 3,
     CancellationToken ct = default)

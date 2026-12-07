@@ -5,6 +5,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Core/MinGo.Agents.Core.csproj" />
+    <ProjectReference Include="../Harness.Abstractions/MinGo.Agents.Harness.Abstractions.csproj" />
   </ItemGroup>
 </Project>

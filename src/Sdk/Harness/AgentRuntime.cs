@@ -102,8 +102,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         var session = new AgentSession(Guid.NewGuid(), string.IsNullOrWhiteSpace(title) ? "新会话" : title.Trim(),
             modelId, DateTimeOffset.UtcNow, []) { HarnessId = harnessId, Plan = plan, WorkspaceId = workspaceId,
                 ReasoningEffort = reasoningEffort ?? model.DefaultReasoningEffort };
-        await store.SaveAsync(session, ct);
-        return session;
+        return await store.CommitAsync(session, null, ct);
     }
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
@@ -122,8 +121,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             var session = await store.GetAsync(id, ct);
             if (session is null) return null;
             session = session with { Title = title.Trim(), UpdatedAt = DateTimeOffset.UtcNow };
-            await store.SaveAsync(session, ct);
-            return session;
+            return await store.CommitAsync(session, session.Revision, ct);
         }
         finally { active.TryRemove(id, out _); }
     }
@@ -138,7 +136,10 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         CancellationToken ct = default) => ExecuteAsync(id, null, null, runId, decision, ct);
 
     public IAsyncEnumerable<AgentEvent> ContinueAsync(Guid id, Guid runId, int revision,
-        CancellationToken ct = default) => ExecuteAsync(id, null, null, runId, null, ct, revision);
+        CancellationToken ct = default) => ContinueAsync(new RunResumeInput(id, runId, revision), ct);
+
+    public IAsyncEnumerable<AgentEvent> ContinueAsync(RunResumeInput input, CancellationToken ct = default) =>
+        ExecuteAsync(input.SessionId, null, null, input.RunId, null, ct, input.Revision);
 
     private async IAsyncEnumerable<AgentEvent> ExecuteAsync(Guid id, string? prompt, string? taskId,
         Guid? resumeId, ApprovalDecision? decision, [EnumeratorCancellation] CancellationToken ct, int? revision = null)
@@ -160,6 +161,20 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         var saved = false;
         AgentLoop? loop = null;
         var inbox = new SteeringInbox();
+        long? committedRevision = null;
+
+        async Task SaveRunAsync(AgentSession snapshot, AgentRun updatedRun, CancellationToken token)
+        {
+            var committed = await store.CommitAsync(snapshot with
+            {
+                Runs = snapshot.Runs.Any(item => item.Id == updatedRun.Id)
+                    ? snapshot.Runs.Select(item => item.Id == updatedRun.Id ? updatedRun : item).ToArray()
+                    : [.. snapshot.Runs, updatedRun],
+                UpdatedAt = DateTimeOffset.UtcNow
+            }, committedRevision ?? snapshot.Revision, token);
+            committedRevision = committed.Revision;
+        }
+
         try
         {
             session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
@@ -391,7 +406,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             await SaveRunAsync(session with { Messages = history.ToArray() }, run with
             {
                 Status = "completed", ToolMessages = toolMessages, StageOutputs = stageOutputs.ToArray(), Stages = stages.ToArray(), ModelCalls = modelCalls.ToArray(), Tools = executions.ToArray(), Output = output,
-                AssistantMessageIndex = history.Count - 1,
+                Continuation = null, AssistantMessageIndex = history.Count - 1,
                 EndedAt = DateTimeOffset.UtcNow
             }, ct);
             saved = true;
@@ -404,7 +419,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         {
             try
             {
-                if (!saved && run is not null && session is not null)
+                if (!saved && committedRevision.HasValue && run is not null && session is not null)
                 {
                     var progress = loop?.Progress ?? run.Continuation;
                     var tools = loop is null && progress is not null
@@ -488,11 +503,6 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         "pending" => execution with { Status = "skipped" },
         _ => execution
     };
-
-    private Task SaveRunAsync(AgentSession session, AgentRun run, CancellationToken ct) =>
-        store.SaveAsync(session with { Runs = session.Runs.Any(item => item.Id == run.Id)
-            ? session.Runs.Select(item => item.Id == run.Id ? run : item).ToArray()
-            : [.. session.Runs, run], UpdatedAt = DateTimeOffset.UtcNow }, ct);
 
     private void Enter(Guid id, bool running = false)
     {

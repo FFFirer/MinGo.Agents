@@ -20,9 +20,15 @@
 
 提取 Harness.Abstractions，定义计划快照、Run 状态、审批决定、恢复输入与执行存储。明确长期 Session、单次 Run、模型调用和工具操作的标识与生命周期。将兼容旧格式的 JSON 实现和内存实现接入同一契约。
 
-- [ ] 两种存储运行同组契约测试，覆盖修订冲突和原子提交。
-- [ ] 重启后恢复审批，重复决定幂等。
-- [ ] 分别验证等待审批、执行中断和结果未知，未知操作不会自动重试。
+- [x] 两种存储运行同组契约测试，覆盖修订冲突和原子提交。
+- [x] 重启后恢复审批，重复决定幂等。
+- [x] 分别验证等待审批、执行中断和结果未知，未知操作不会自动重试。
+
+Session ID 跨多轮保持稳定，Run ID 标识单轮执行并贯穿恢复。每次模型请求生成 ModelCall ID；工具执行通过 Run ID、SourceModelCallId 与模型返回的 ToolCall ID 关联，恢复沿用原标识。会话修订号用于整份快照提交，Run 修订号用于校验审批和继续请求。审批决定随恢复提交保存，已有记录用于识别重复提交。JSON 旧会话缺少会话修订号时按 0 读取。
+
+- `dotnet run --project tests/CoreContracts -c Release` 通过。内存与 JSON 共用原子提交、并发冲突、取消、审批恢复和未知结果测试，另验证旧 JSON 升级。
+- `dotnet build MinGo.Agents.slnx -c Release --no-restore` 通过，0 警告、0 错误。Release Server 使用临时目录启动，`GET /api/sessions` 返回 HTTP 200。
+- JSON 用同目录临时文件替换并在进程内协调写入，支持单宿主进程。内存测试重建运行时并复用存储实例，JSON 测试重建运行时与存储实例。真实端到端及断电恢复未验证。
 
 ## 三 · 可组合 Harness
 
