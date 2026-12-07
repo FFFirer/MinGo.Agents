@@ -7,7 +7,7 @@ using MinGo.Agents.Tools;
 internal sealed class McpSettings(IWebHostEnvironment environment, IDataProtectionProvider protection,
     HttpClient http, ILogger<McpSettings> logger)
 {
-    private readonly string path = Path.Combine(environment.ContentRootPath, "data", "mcp.settings");
+    private readonly string path = Path.Combine(environment.ContentRootPath, ServerConstants.DataDirectory, "mcp.settings");
     private readonly IDataProtector protector = protection.CreateProtector("MinGo.Agents.McpSettings.v1");
     private readonly SemaphoreSlim gate = new(1);
     private volatile Entry[] entries = [];
@@ -124,7 +124,7 @@ internal sealed class McpSettings(IWebHostEnvironment environment, IDataProtecti
     private void Save(Entry[] next)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp";
+        var temporary = path + ServerConstants.TemporaryFileSuffix;
         try
         {
             File.WriteAllText(temporary, protector.Protect(JsonSerializer.Serialize(next.Select(entry => entry.Connection))));

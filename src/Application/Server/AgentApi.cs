@@ -1,3 +1,4 @@
+using MinGo.Agents.Tools;
 using MinGo.Agents.Providers;
 using MinGo.Agents.Harness;
 using System.Text.Json;
@@ -36,7 +37,7 @@ internal static class AgentApi
                 var definition = registered.GetValueOrDefault(name) ??
                     MinGo.Agents.Tools.WorkspaceTools.Definitions.FirstOrDefault(tool => tool.Name == name);
                 return new { name, description = definition?.Description, parameters = definition?.Parameters,
-                    configured = registered.ContainsKey(name), featureDisabled = !workspaceEnabled && name.StartsWith("workspace_", StringComparison.Ordinal) };
+                    configured = registered.ContainsKey(name), featureDisabled = !workspaceEnabled && name.StartsWith(WorkspaceTools.ToolPrefix, StringComparison.Ordinal) };
             });
         });
         settings.MapGet("/workspaces", (ToolSettings store) => store.Workspaces());

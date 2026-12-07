@@ -1,4 +1,5 @@
 using MinGo.Agents.Providers;
+using Microsoft.Extensions.Options;
 using MinGo.Agents.Harness;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -48,7 +49,7 @@ internal sealed class ProviderSettings
         {
             if (!configured.Remove(remote.Id, out var local)) return remote with { Enabled = false };
             if (local.Discovered == false ||
-                (provider.Kind == "compatible" && remote.ProtocolSource != "provider" && local.Protocol != remote.Protocol))
+                (provider.Kind == ServerConstants.CompatibleProvider && remote.ProtocolSource != "provider" && local.Protocol != remote.Protocol))
             {
                 var routes = local.Protocols?.Select(route =>
                 {
@@ -68,14 +69,14 @@ internal sealed class ProviderSettings
         return [.. discovered, .. configured.Values.Select(model => model with { Unavailable = model.Discovered == true })];
     }
 
-    public ProviderSettings(IConfiguration config, IWebHostEnvironment environment, HttpClient http, ProviderCredentials credentials,
+    public ProviderSettings(IOptions<AgentOptions> options, IWebHostEnvironment environment, HttpClient http, ProviderCredentials credentials,
         SupplierRegistry suppliers, IReadOnlyDictionary<string, IModelProtocol> protocols)
     {
         this.http = http;
         this.credentials = credentials;
         this.suppliers = suppliers;
         this.protocols = protocols;
-        path = Path.GetFullPath(config["Agent:ProviderSettingsPath"] ?? "data/providers.json", environment.ContentRootPath);
+        path = Path.GetFullPath(options.Value.ProviderSettingsPath, environment.ContentRootPath);
         snapshotPath = path + ".models";
         try
         {
@@ -86,9 +87,9 @@ internal sealed class ProviderSettings
         catch (JsonException) { snapshots = []; }
         current = File.Exists(path)
             ? JsonSerializer.Deserialize<ProviderSetting[]>(File.ReadAllText(path), Json) ?? []
-            : config.GetSection("Agent:Providers").GetChildren().Select(p => new ProviderSetting(
-                p.Key, p["Kind"] ?? "compatible", p["Endpoint"],
-                p.GetSection("Models").GetChildren().Select(m => new ModelSetting(m.Value!, null)).ToArray())).ToArray();
+            : options.Value.Providers.Select(provider => new ProviderSetting(
+                provider.Key, provider.Value.Kind, provider.Value.Endpoint,
+                provider.Value.Models.Select(model => new ModelSetting(model, null)).ToArray())).ToArray();
         current = ResolveProtocols(current);
     }
 
@@ -123,15 +124,15 @@ internal sealed class ProviderSettings
             if (supported.Length == 0)
                 throw new ArgumentException("提供商类型无效。");
             if (setting.Authentication is { } authentication &&
-                (setting.Kind != "compatible" || authentication is not ("auto" or "none" or "bearer" or "api-key")))
+                (setting.Kind != ServerConstants.CompatibleProvider || authentication is not ("auto" or "none" or "bearer" or "api-key")))
                 throw new ArgumentException("提供商认证方式无效。");
-            if (setting.Kind == "compatible" &&
+            if (setting.Kind == ServerConstants.CompatibleProvider &&
                 (!Uri.TryCreate(setting.Endpoint, UriKind.Absolute, out var endpoint) ||
                 endpoint.Scheme is not ("https" or "http") || endpoint.UserInfo.Length != 0 ||
                 (setting.UseBaseAddress && (endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0))))
                 throw new ArgumentException("兼容提供商需要有效的 HTTP(S) 地址。基础地址不能包含查询或片段。");
             if (new[] { setting.ModelsEndpoint, setting.ChatEndpoint, setting.ResponsesEndpoint }.OfType<string>().Any(address =>
-                setting.Kind != "compatible" || !Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+                setting.Kind != ServerConstants.CompatibleProvider || !Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
                 uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
                 uri.GetLeftPart(UriPartial.Authority) != new Uri(setting.Endpoint!).GetLeftPart(UriPartial.Authority)))
                 throw new ArgumentException("自定义接口地址必须与 API 地址使用相同的协议、主机和端口。");
@@ -364,7 +365,7 @@ internal sealed class ProviderSettings
     private static async Task WriteJsonAsync<T>(string destination, T value, CancellationToken ct)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        var temp = destination + ".tmp";
+        var temp = destination + ServerConstants.TemporaryFileSuffix;
         try
         {
             await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(value, Json), ct);
@@ -376,11 +377,11 @@ internal sealed class ProviderSettings
     private static string? ValidateCredential(ProviderSetting provider, string? secret, bool clear)
     {
         if (secret is null) return null;
-        if (provider.Kind == "compatible" && provider.Authentication == "none")
+        if (provider.Kind == ServerConstants.CompatibleProvider && provider.Authentication == "none")
             throw new ArgumentException("匿名连接无需 API 密钥。");
         if (clear || string.IsNullOrWhiteSpace(secret) || secret.Length > 4096 || secret.Any(char.IsControl))
             throw new ArgumentException("API 密钥格式无效。");
-        if (provider.Kind == "compatible")
+        if (provider.Kind == ServerConstants.CompatibleProvider)
         {
             var endpoint = new Uri(provider.Endpoint!);
             if (!endpoint.IsLoopback && endpoint.Scheme != "https")

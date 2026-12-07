@@ -9,6 +9,15 @@ namespace MinGo.Agents.Tools;
 
 public sealed class WorkspaceTools
 {
+    public const string ToolPrefix = "workspace_";
+    public const string ListToolName = ToolPrefix + "list";
+    public const string SearchToolName = ToolPrefix + "search";
+    public const string ReadToolName = ToolPrefix + "read";
+    public const string EditToolName = ToolPrefix + "edit";
+    public const string CheckToolName = ToolPrefix + "check";
+    public const string CommandToolName = ToolPrefix + "command";
+    public const string CheckOutputToolName = ToolPrefix + "check_output";
+
     private const int WholeFileBytes = 128_000;
     private const int MaxFileBytes = 8 * 1024 * 1024;
     private const int OutputPageSize = 6_000;
@@ -40,22 +49,22 @@ public sealed class WorkspaceTools
 
     private static IEnumerable<AgentTool> Create(Func<WorkspaceTools> workspace)
     {
-        yield return PagedTool("workspace_list", "List a directory. Use . for the root and pass nextOffset as offset to continue.",
+        yield return PagedTool(ListToolName, "List a directory. Use . for the root and pass nextOffset as offset to continue.",
             (args, ct) => workspace().List(args, ct), ["path"], "offset", "limit");
-        yield return PagedTool("workspace_read", "Read UTF-8 text with its revision. For large files use startLine (1-based), lineCount, and nextLine.",
+        yield return PagedTool(ReadToolName, "Read UTF-8 text with its revision. For large files use startLine (1-based), lineCount, and nextLine.",
             (args, ct) => workspace().ReadPageAsync(args, ct), ["path"], "startLine", "lineCount");
-        yield return PagedTool("workspace_search", "Search for literal text. Use . for the root and pass nextOffset as offset to continue.",
+        yield return PagedTool(SearchToolName, "Search for literal text. Use . for the root and pass nextOffset as offset to continue.",
             (args, ct) => workspace().SearchAsync(args, ct), ["path", "query"], "offset", "limit");
 
-        yield return Tool("workspace_edit", "Replace one exact occurrence in an existing UTF-8 file. Use the revision from workspace_read.",
+        yield return Tool(EditToolName, "Replace one exact occurrence in an existing UTF-8 file. Use the revision from workspace_read.",
             (args, ct) => workspace().EditAsync(args, ct), "path", "revision", "before", "after");
-        yield return Tool("workspace_check",
+        yield return Tool(CheckToolName,
             "Choose dotnet-build or dotnet-test with a relative project/solution path, or npm-build or npm-test with a relative directory containing package.json (use . for the root).",
             (args, ct) => workspace().RunCheckAsync(args, ct), "kind", "path");
-        yield return Tool("workspace_command",
+        yield return Tool(CommandToolName,
             "Inspect Git in the bound repository root. Choose git-status or git-diff-stat (unstaged changes). Requires approval.",
             (args, ct) => workspace().RunCommandAsync(args, ct), "kind");
-        yield return PagedTool("workspace_check_output",
+        yield return PagedTool(CheckOutputToolName,
             "Continue captured output without rerunning. Use outputId, stream (stdout or stderr), and nextOutputOffset or nextErrorOffset as offset.",
             (args, ct) => ValueTask.FromResult(workspace().ReadCheckOutput(args)), ["outputId", "stream"], "offset");
     }

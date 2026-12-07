@@ -4,7 +4,7 @@ using MinGo.Agents.Tools;
 internal static class ApplicationHarnesses
 {
     private static readonly IReadOnlyList<string> ResearchTools = Array.AsReadOnly(new[]
-        { "web_search", "web_fetch", "workspace_list", "workspace_search", "workspace_read" });
+        { "web_search", "web_fetch", WorkspaceTools.ListToolName, WorkspaceTools.SearchToolName, WorkspaceTools.ReadToolName });
 
     public const string DefaultId = "general";
 
@@ -30,6 +30,6 @@ internal static class ApplicationHarnesses
         },
         new HarnessDefinition("coding", "Coding",
             "Inspect the project before proposing changes. Use listing and search offsets and line ranges to inspect large files. Edit with the revision from the read. Report checks using their exit status and read additional output by outputId when needed. Keep edits focused. If workspace or verification tools are unavailable, state what you could not inspect, modify, or verify.",
-            Array.AsReadOnly(new[] { "workspace_list", "workspace_search", "workspace_read", "workspace_edit", "workspace_check", "workspace_command", "workspace_check_output" }), 12)
+            Array.AsReadOnly(new[] { WorkspaceTools.ListToolName, WorkspaceTools.SearchToolName, WorkspaceTools.ReadToolName, WorkspaceTools.EditToolName, WorkspaceTools.CheckToolName, WorkspaceTools.CommandToolName, WorkspaceTools.CheckOutputToolName }), 12)
     });
 }

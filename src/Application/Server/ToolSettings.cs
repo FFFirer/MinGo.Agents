@@ -1,14 +1,15 @@
 using MinGo.Agents.Tools;
+using Microsoft.Extensions.Options;
 using MinGo.Agents.Harness;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using MinGo.Agents.Core;
 
-internal sealed class ToolSettings(IConfiguration configuration, IWebHostEnvironment environment,
+internal sealed class ToolSettings(IOptionsMonitor<AgentOptions> agentOptions, IWebHostEnvironment environment,
     IDataProtectionProvider protection, HttpClient http, IEnumerable<AgentTool> extensions)
 {
     private readonly object gate = new();
-    private readonly string path = Path.Combine(environment.ContentRootPath, "data", "tools.settings");
+    private readonly string path = Path.Combine(environment.ContentRootPath, ServerConstants.DataDirectory, "tools.settings");
     private readonly IDataProtector protector = protection.CreateProtector("MinGo.Agents.ToolSettings.v1");
 
     public record Options(string? BraveApiKey, string[] AllowedHosts, string? WorkspaceRoot,
@@ -143,11 +144,14 @@ internal sealed class ToolSettings(IConfiguration configuration, IWebHostEnviron
     private AgentTool[] BuildWorkspace(Workspace item) =>
         new WorkspaceTools(Path.GetFullPath(item.Root, environment.ContentRootPath)).Create().ToArray();
 
-    private Options Read() => File.Exists(path)
-        ? JsonSerializer.Deserialize<Options>(protector.Unprotect(File.ReadAllText(path)))!
-        : new(configuration["Agent:Tools:Research:BraveApiKey"],
-            configuration.GetSection("Agent:Tools:Research:AllowedHosts").Get<string[]>() ?? [],
-            configuration["Agent:Tools:Coding:WorkspaceRoot"]);
+    private Options Read()
+    {
+        if (File.Exists(path))
+            return JsonSerializer.Deserialize<Options>(protector.Unprotect(File.ReadAllText(path)))!;
+
+        var tools = agentOptions.CurrentValue.Tools;
+        return new(tools.Research.BraveApiKey, tools.Research.AllowedHosts, tools.Coding.WorkspaceRoot);
+    }
 
     public AgentTool[] Build() => Build(Read());
 
@@ -187,7 +191,7 @@ internal sealed class ToolSettings(IConfiguration configuration, IWebHostEnviron
     private void Persist(Options next)
     {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var temporary = path + ".tmp";
+            var temporary = path + ServerConstants.TemporaryFileSuffix;
             try
             {
                 File.WriteAllText(temporary, protector.Protect(JsonSerializer.Serialize(next)));
@@ -199,7 +203,7 @@ internal sealed class ToolSettings(IConfiguration configuration, IWebHostEnviron
     private AgentTool[] Build(Options options)
     {
         AgentTool[] tools = [AgentTool.UtcTime, .. WebTools.Create(http, options.BraveApiKey, options.AllowedHosts),
-            .. extensions.Where(tool => !tool.Definition.Name.StartsWith("workspace_", StringComparison.Ordinal))];
+            .. extensions.Where(tool => !tool.Definition.Name.StartsWith(WorkspaceTools.ToolPrefix, StringComparison.Ordinal))];
         return tools.ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal).Values.ToArray();
     }
 }

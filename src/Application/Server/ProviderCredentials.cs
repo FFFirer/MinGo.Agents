@@ -11,7 +11,7 @@ internal sealed class ProviderCredentials(IDataProtectionProvider protection, IW
     }
 
     private readonly IDataProtector protector = protection.CreateProtector("MinGo.Agents.ProviderCredentials.v1");
-    private readonly string directory = Path.Combine(environment.ContentRootPath, "data", "credentials");
+    private readonly string directory = Path.Combine(environment.ContentRootPath, ServerConstants.DataDirectory, "credentials");
     private readonly object gate = new();
 
     private static string Hash(string value) => Convert.ToHexString(
@@ -105,7 +105,7 @@ internal sealed class ProviderCredentials(IDataProtectionProvider protection, IW
                 return;
             }
             Directory.CreateDirectory(directory);
-            var temp = path + ".tmp";
+            var temp = path + ServerConstants.TemporaryFileSuffix;
             try
             {
                 File.WriteAllText(temp, protector.Protect(secret));
