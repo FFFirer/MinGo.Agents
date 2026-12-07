@@ -114,3 +114,20 @@ Orchestration 仅依赖 Invocation。先实现确定性依赖、输入输出映�
 
 - 设置页的「工作流」入口使用现有会话作为执行目标，支持输入 JSON 计划、按 ID 查看详情、推进及继续暂停步骤。审批仍在目标会话处理。配置项 `Agent:WorkflowDirectory` 默认指向 `data/workflows`，用于存放工作流快照和 Invocation 记录，按单 Server 进程部署。
 - 步骤按确定性依赖顺序推进。主管输出去除首尾空白后与分支值精确比较，未选分支标记为跳过。推进会查询原 Invocation，已完成步骤直接复用已保存输出。无法确认是否提交的调用保留原标识，后续推进继续查询。
+
+## 单阶段启动提示词
+
+在本仓库的对话中发送下表任意一条，即执行对应章节。每次只实施指定阶段，先核对工作树、已有实现与所需前置契约，再说明职责迁移、兼容方式及验收点。依据仅限本项目源码和本计划，禁止读取、引用或复制 AgentResearch 源码。
+
+测试采用离线契约和进程内集成验证。可使用临时 JSON、SQLite、假模型、可计数工具和模拟 HTTP 处理器。Web 与 Embedded 可通过进程内入口比较可观察结果。真实端到端测试排除在本轮验收之外，记录为未执行，不作为后续阶段的前置条件。交付时运行适用回归和 Release 构建，回填命令、结果与限制，并提交本阶段改动。遇到已完成的事项先复核，避免重复实施。
+
+| 阶段 | 可直接发送的提示词 |
+| --- | --- |
+| 一 | 按 docs/extension-roadmap.md 单独执行阶段一，复核 Core 离线契约，补齐宿主行为与公开事件的进程内比对。 |
+| 二 | 按 docs/extension-roadmap.md 单独执行阶段二，提取 Harness 契约，以同组测试验证内存与 JSON 的原子提交、审批恢复、修订冲突及未知结果。 |
+| 三 | 按 docs/extension-roadmap.md 单独执行阶段三，通过 Builder、Module 和中间件组合不可变计划，验证旧预设及历史恢复。 |
+| 四 | 按 docs/extension-roadmap.md 单独执行阶段四，整理供应商、协议、工具与 MCP 注册，回归认证、路由、权限和资源所有权。 |
+| 五 | 按 docs/extension-roadmap.md 单独执行阶段五，提取 Hosting 并统一 Run 入口，验证断开重订阅、游标过期、取消和并发准入。 |
+| 六 | 按 docs/extension-roadmap.md 单独执行阶段六，接入 SQLite 并分离应用查询，验证事务一致性、JSON 迁移重跑、恢复和计价。 |
+| 七 | 按 docs/extension-roadmap.md 单独执行阶段七，统一本地与 HTTP Invocation，通过模拟传输验证提交超时后按稳定标识查询以及副作用次数。 |
+| 八 | 按 docs/extension-roadmap.md 单独执行阶段八，通过 Invocation 实现工作流、恢复与路由，再接入应用，验证环依赖拒绝和已提交步骤恢复。 |
