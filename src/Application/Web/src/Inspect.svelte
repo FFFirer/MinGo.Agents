@@ -11,7 +11,7 @@
   context_limit: "超出上下文预算", paused: "暂停", interrupted: "中断", running: "运行中", pending: "等待"
 }[key] ?? key) + " " + n(value)).join(" · ") || "—";
   const checkStatuses = { passed: "通过", failed: "失败", not_executed: "未执行", unknown: "结果未知" };
-  const checks = $derived((run?.tools ?? []).filter(tool => tool.call.name === "workspace_check"));
+  const checks = $derived((run?.tools ?? []).filter(tool => ["workspace_check", "workspace_command"].includes(tool.call.name)));
   const outputPages = $derived((run?.tools ?? []).filter(tool => tool.call.name === "workspace_check_output"));
 
   function resultOf(tool) {

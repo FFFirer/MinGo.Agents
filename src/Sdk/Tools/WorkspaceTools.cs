@@ -52,6 +52,9 @@ public sealed class WorkspaceTools
         yield return Tool("workspace_check",
             "Choose dotnet-build or dotnet-test with a relative project/solution path, or npm-build or npm-test with a relative directory containing package.json (use . for the root).",
             (args, ct) => workspace().RunCheckAsync(args, ct), "kind", "path");
+        yield return Tool("workspace_command",
+            "Inspect Git in the bound repository root. Choose git-status or git-diff-stat (unstaged changes). Requires approval.",
+            (args, ct) => workspace().RunCommandAsync(args, ct), "kind");
         yield return PagedTool("workspace_check_output",
             "Continue captured output without rerunning. Use outputId, stream (stdout or stderr), and nextOutputOffset or nextErrorOffset as offset.",
             (args, ct) => ValueTask.FromResult(workspace().ReadCheckOutput(args)), ["outputId", "stream"], "offset");
@@ -158,6 +161,27 @@ public sealed class WorkspaceTools
                 NpmArguments(kind), target, ct);
         }
         throw new ArgumentException();
+    }
+
+    private ValueTask<string> RunCommandAsync(JsonElement args, CancellationToken ct)
+    {
+        var kind = Arg(args, "kind");
+        var marker = Path.Combine(Resolve("."), ".git");
+        if ((!File.Exists(marker) && !Directory.Exists(marker)) ||
+            kind is not ("git-status" or "git-diff-stat"))
+            return ValueTask.FromResult(JsonSerializer.Serialize(new
+            {
+                status = "not_executed",
+                message = "Select git-status or git-diff-stat in a workspace bound to the repository root."
+            }));
+
+        _ = Resolve(".git");
+
+        string[] arguments = kind == "git-status"
+            ? ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--short", "--ignore-submodules=all"]
+            : ["--no-optional-locks", "-c", "core.fsmonitor=false", "diff", "--stat", "--no-ext-diff",
+                "--no-textconv", "--ignore-submodules=all", "--"];
+        return CheckAsync("git", arguments, root, ct);
     }
 
     private static string[] NpmArguments(string kind)

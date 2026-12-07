@@ -1,4 +1,5 @@
 using MinGo.Agents.Harness;
+using MinGo.Agents.Tools;
 
 internal static class ApplicationHarnesses
 {
@@ -7,9 +8,11 @@ internal static class ApplicationHarnesses
 
     public const string DefaultId = "general";
 
-    public static IReadOnlyList<HarnessDefinition> BuiltIn { get; } = Array.AsReadOnly(new[]
+    public static IReadOnlyList<HarnessDefinition> Build(bool mcpEnabled) => Array.AsReadOnly(new[]
     {
-        new HarnessDefinition(DefaultId, "通用", "", ["utc_time", "web_search", "web_fetch"], 8),
+        new HarnessDefinition(DefaultId, "通用", "", mcpEnabled
+            ? ["utc_time", "web_search", "web_fetch", McpReadOnlyTool.Name]
+            : ["utc_time", "web_search", "web_fetch"], 8),
         new HarnessDefinition("research", "Research",
             "Research the question using available evidence. Cite sources you actually inspected, distinguish findings from inference, and disclose gaps. If retrieval tools are unavailable, say so and do not claim to have searched.",
             ResearchTools, 8),
@@ -27,6 +30,6 @@ internal static class ApplicationHarnesses
         },
         new HarnessDefinition("coding", "Coding",
             "Inspect the project before proposing changes. Use listing and search offsets and line ranges to inspect large files. Edit with the revision from the read. Report checks using their exit status and read additional output by outputId when needed. Keep edits focused. If workspace or verification tools are unavailable, state what you could not inspect, modify, or verify.",
-            Array.AsReadOnly(new[] { "workspace_list", "workspace_search", "workspace_read", "workspace_edit", "workspace_check", "workspace_check_output" }), 12)
+            Array.AsReadOnly(new[] { "workspace_list", "workspace_search", "workspace_read", "workspace_edit", "workspace_check", "workspace_command", "workspace_check_output" }), 12)
     });
 }

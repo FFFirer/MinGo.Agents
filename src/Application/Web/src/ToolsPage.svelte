@@ -1,4 +1,5 @@
 <script>
+  import McpSettings from "./McpSettings.svelte";
   import { json } from "./api.js";
   import { workspacesPath } from "./routes.js";
   import { untrack } from "svelte";
@@ -114,4 +115,5 @@
         {#if notice}<p role={notice.error ? "alert" : "status"}>{notice.text}</p>{/if}
       </section>{/if}
     </div>
-  </main>
+      <McpSettings onChange={() => setAttempt(attempt + 1)} />
+</main>

@@ -8,7 +8,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
     IEnumerable<AgentModel> models, TurnAdmission? admission = null, IEnumerable<AgentTool>? tools = null,
     IEnumerable<HarnessDefinition>? harnesses = null, Func<Guid, IReadOnlyList<AgentTool>>? workspaceTools = null,
     Func<ModelCall, ModelCost?>? price = null, Func<ToolCall, bool>? requiresApproval = null,
-    Func<Guid, ProjectRules?>? workspaceRules = null)
+    Func<Guid, ProjectRules?>? workspaceRules = null,
+    Func<IReadOnlyList<AgentTool>>? generalTools = null)
 {
     private volatile Dictionary<string, AgentTool> toolRegistry = (tools ?? [AgentTool.UtcTime])
         .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
@@ -70,7 +71,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
 
     public AgentModel[] Models => catalog.Models.Values.ToArray();
 
-    public AgentToolDefinition[] ListTools() => toolRegistry.Values.Select(tool => tool.Definition)
+    public AgentToolDefinition[] ListTools() => toolRegistry.Values.Concat(generalTools?.Invoke() ?? []).Select(tool => tool.Definition)
         .OrderBy(tool => tool.Name, StringComparer.Ordinal).ToArray();
 
     public void SetTools(IEnumerable<AgentTool> tools) =>
@@ -212,6 +213,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                     .ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
             var allowedTools = registered
                 .Where(entry => preset.ToolNames.Contains(entry.Key, StringComparer.Ordinal))
+                .Concat(preset.Id == "general" && generalTools is not null
+                    ? generalTools().Select(tool => KeyValuePair.Create(tool.Definition.Name, tool)) : [])
                 .ToDictionary(StringComparer.Ordinal);
             if (preset.RequiredTools.Any(name => !allowedTools.ContainsKey(name)))
                 throw new InvalidOperationException("A required harness tool is unavailable.");
