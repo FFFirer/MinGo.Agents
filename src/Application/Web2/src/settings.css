@@ -1,0 +1,508 @@
+#settings {
+  display: block;
+  height: auto;
+  padding: 1rem var(--page-gutter);
+}
+#settings h1 {
+  font-size: clamp(1.25rem, 3vw, 1.65rem);
+}
+#settings-status {
+  min-height: 1.4rem;
+  margin: 0.75rem 0;
+}
+.provider-detail {
+  min-width: 0;
+}
+#settings-form {
+  padding: 0.75rem;
+}
+.provider-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+.provider-fields label {
+  display: grid;
+  gap: 0.25rem;
+}
+.provider-fields label.wide {
+  grid-column: 1 / -1;
+}
+.provider-fields label[hidden] {
+  display: none;
+}
+.model-capabilities {
+  margin-top: 0.35rem;
+  font-size: 0.85em;
+}
+.model-capabilities summary {
+  cursor: pointer;
+}
+.model-capabilities ul {
+  padding-inline-start: 1.2rem;
+}
+#settings-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.5rem;
+  border: 1px solid #d1ded6;
+  border-radius: 0.45rem;
+  font: inherit;
+}
+#settings-form input[readonly] {
+  background: #f3f7f4;
+}
+#settings-form input[type="checkbox"] {
+  width: auto;
+  margin: 0 0.35rem 0 0;
+}
+.provider-options {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 0.8rem;
+}
+.model-heading {
+  margin: 1.2rem 0 0.5rem;
+}
+.provider-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 0.9rem;
+}
+.provider-actions button[type="submit"] {
+  margin-left: auto;
+  background: #205f4e;
+  color: white;
+}
+.provider-dirty {
+  color: #805400;
+}
+@media (max-width: 520px) {
+  .provider-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.settings-heading,
+.provider-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+.settings-heading,
+#provider-list,
+.provider-detail {
+  max-width: 58rem;
+}
+.provider-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.55rem;
+}
+.provider-list li {
+  padding: 0.55rem 0.75rem;
+  background: white;
+  border: 1px solid #dce7e0;
+  border-radius: 0.65rem;
+}
+.provider-list li div {
+  overflow-wrap: anywhere;
+}
+.provider-list small {
+  display: block;
+  margin-top: 0.2rem;
+}
+.workspace-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+.workspace-form .provider-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.workspace-form textarea {
+  width: 100%;
+  min-height: 5rem;
+  padding: 0.5rem;
+  border: 1px solid #d1ded6;
+  border-radius: 0.45rem;
+  font: inherit;
+}
+.workspace-directory {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.workspace-path-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: 0.25rem;
+}
+#settings-form .workspace-path-field input {
+  flex: 1 1 12rem;
+  width: auto;
+}
+.workspace-directory > section {
+  padding: 0.85rem;
+  border: 1px solid #dce7e0;
+  border-radius: 0.65rem;
+}
+.workspace-directory code {
+  overflow-wrap: anywhere;
+}
+.workspace-directory .tool-list {
+  max-height: 14rem;
+  overflow: auto;
+}
+.host-directory-picker {
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+.host-directory-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: 0.375rem;
+}
+.host-directory-row input {
+  min-width: 0;
+  height: 2rem;
+  border: 1px solid #d1ded6;
+  border-radius: 0.3rem;
+  background: white;
+}
+.host-directory-row .directory-up {
+  display: grid;
+  place-items: center;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+}
+.host-directory-row .directory-up:enabled:hover {
+  background: #e7f1eb;
+}
+.host-directory-row .directory-up:focus-visible {
+  outline: 2px solid #205f4e;
+  outline-offset: -2px;
+}
+.directory-up .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+}
+.host-directory-row input {
+  width: 100%;
+  padding: 0 0.5rem;
+  font: inherit;
+}
+.directory-pane {
+  display: flex;
+  flex-direction: column;
+  height: clamp(7rem, 45dvh, 15rem);
+  overflow: hidden;
+  border: 1px solid #d1ded6;
+  border-radius: 0.3rem;
+  background: white;
+}
+.directory-column {
+  padding: 0.2rem 0.5rem;
+  border-bottom: 1px solid #d1ded6;
+  background: #f3f7f4;
+}
+.directory-list {
+  min-height: 0;
+  overflow: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0.125rem;
+}
+.directory-list button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 1.75rem;
+  padding: 0.15rem 0.375rem;
+  border: 0;
+  border-radius: 0.2rem;
+  background: transparent;
+  text-align: start;
+}
+.directory-list button:hover,
+.directory-list button:focus-visible {
+  background: #e7f1eb;
+  outline-offset: -2px;
+}
+.directory-icon {
+  position: relative;
+  flex: 0 0 0.95rem;
+  height: 0.625rem;
+  margin-top: 0.15rem;
+  border-radius: 0.12rem;
+  background: #edbd57;
+}
+.directory-icon::before {
+  content: "";
+  position: absolute;
+  inset: -0.15rem auto auto 0;
+  width: 50%;
+  height: 0.25rem;
+  border-radius: 0.1rem;
+  background: inherit;
+}
+.directory-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.directory-message {
+  margin: 0.35rem 0.5rem;
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+.directory-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.directory-actions button {
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.3rem;
+}
+.directory-actions .directory-confirm {
+  background: #205f4e;
+  color: white;
+}
+.directory-breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.directory-breadcrumbs button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.missing-page {
+  padding: 2rem;
+}
+
+.model-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+}
+#settings-form .model-filters input {
+  flex: 1 1 14rem;
+  width: auto;
+}
+.model-table-container {
+  max-width: 100%;
+  max-height: min(28rem, 55dvh);
+  margin-top: 0.65rem;
+  overflow: auto;
+}
+.model-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+.model-table th,
+.model-table td {
+  padding: 0.6rem 0.5rem;
+  border-bottom: 1px solid #dce7e0;
+  vertical-align: top;
+}
+.model-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f3f7f4;
+  font-size: 0.85rem;
+}
+.model-table th:first-child,
+.model-table td:first-child {
+  text-align: center;
+}
+.model-table td:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+.model-table td button {
+  max-width: 100%;
+  white-space: nowrap;
+}
+/* 保留原生 Select 的最长选项宽度，由表格容器承担横向滚动。 */
+.model-table td select {
+  width: auto;
+  min-width: max-content;
+  max-width: none;
+  white-space: nowrap;
+}
+.model-table small {
+  display: block;
+}
+.model-empty {
+  color: #49665e;
+}
+.danger-zone {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 1.2rem;
+  padding: 0.75rem;
+  border: 1px solid #e8bdb7;
+  border-radius: 0.6rem;
+  background: #fff7f5;
+}
+.danger-zone h3 {
+  width: 100%;
+  margin: 0;
+  font-size: 0.95rem;
+}
+.danger-zone h3,
+button.danger {
+  color: #9e2921;
+}
+button.danger {
+  border-color: #e8bdb7;
+}
+button.danger:hover:enabled {
+  border-color: #9e2921;
+  background: #fff1ee;
+}
+.danger-zone button.danger {
+  color: white;
+  background: #9e2921;
+  border-color: #9e2921;
+}
+.danger-zone button.danger:hover:enabled {
+  background: #7c211b;
+  border-color: #7c211b;
+}
+
+.model-count {
+  color: #49665e;
+  font-size: 0.9rem;
+  margin: 0.5rem 0;
+}
+.model-status {
+  margin: 0.5rem 0;
+  min-height: 1.25rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .model-refresh[aria-busy="true"] .icon {
+    animation: feedback-spin 0.8s linear infinite;
+  }
+}
+
+.tool-browser {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr);
+  gap: 0.65rem;
+  max-width: 70rem;
+  align-items: start;
+}
+.tool-list-panel,
+.tool-details {
+  min-width: 0;
+  padding: 0.7rem;
+  border: 1px solid #dce7e0;
+  border-radius: 0.65rem;
+  background: white;
+}
+.tool-search {
+  display: grid;
+  gap: 0.4rem;
+}
+.tool-search input {
+  min-width: 0;
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid #d1ded6;
+  border-radius: 0.45rem;
+  font: inherit;
+}
+.tool-list-status {
+  margin: 0.65rem 0;
+  color: #49665e;
+  font-size: 0.9rem;
+}
+.tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+  max-height: 55dvh;
+  overflow: auto;
+}
+.tool-list button {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.tool-list button[aria-current] {
+  background: #d6e8df;
+  border-color: #8ab4a2;
+}
+.tool-details h2 {
+  margin-top: 0;
+  overflow-wrap: anywhere;
+}
+.tool-details pre {
+  padding: 0.75rem;
+  border-radius: 0.45rem;
+  background: #f3f7f4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-bottom: 0;
+}
+@media (max-width: 800px) {
+  .tool-browser {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tool-list {
+    max-height: 30dvh;
+  }
+}
+.tool-config {
+  display: grid;
+  gap: 0.75rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.tool-config label {
+  display: block;
+}
+.tool-config input:not([type="checkbox"]),
+.tool-config textarea {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.5rem;
+  font: inherit;
+}
+.tool-config button {
+  justify-self: start;
+}
