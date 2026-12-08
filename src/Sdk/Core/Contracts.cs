@@ -22,20 +22,6 @@ public sealed record AgentModel(string Id, string Provider, string Name)
     public IReadOnlyList<string> ReasoningEfforts { get; init; } = [];
     public string? DefaultReasoningEffort { get; init; }
 }
-public sealed record ModelRouteBinding(string ProviderId, string Model, string Protocol, string Revision);
-
-public interface IModelRouteResolver
-{
-    (ModelRouteBinding Binding, IModelProvider Provider) BindRoute(string model, ModelRouteBinding? binding,
-        bool preferTools, bool requireUnambiguous = false);
-}
-public sealed record AgentEvent(string Type, string? Text = null)
-{
-    public string? StageId { get; init; }
-    public Guid? RunId { get; init; }
-    public ToolExecution? Execution { get; init; }
-}
-
 public interface IModelProvider
 {
     ModelContextLimits? ContextLimits => null;
@@ -44,13 +30,6 @@ public interface IModelProvider
         CancellationToken cancellationToken);
 }
 
-public sealed record ModelUpdate(string? Text = null, ToolCall? Tool = null)
-{
-    public ModelUsage? Usage { get; init; }
-    public string? ResponseModel { get; init; }
-    public string? UpstreamId { get; init; }
-    public string? FinishReason { get; init; }
-}
 public sealed record ToolCall(string Id, string Name, string Arguments)
 {
     public string? ThoughtSignature { get; init; }

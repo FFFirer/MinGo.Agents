@@ -1,4 +1,3 @@
-using System.Text.Json;
 using MinGo.Agents.Invocation;
 
 namespace MinGo.Agents.Orchestration;
@@ -8,9 +7,12 @@ public sealed record WorkflowStep(string Id, Guid SessionId, string Prompt,
     string? RouteEquals = null);
 public sealed record WorkflowStepSnapshot(string StepId, InvocationRequest? Request,
     string State, InvocationStatus? Invocation = null);
-public sealed record WorkflowSnapshot(Guid Id, WorkflowStep[] Plan, WorkflowStepSnapshot[] Steps);
+public sealed record WorkflowSnapshot(Guid Id, IReadOnlyList<WorkflowStep> Plan, IReadOnlyList<WorkflowStepSnapshot> Steps)
+{
+    public long Revision { get; init; }
+}
 
-public sealed class WorkflowRunner(string directory, IAgentInvocation invocation)
+public sealed class WorkflowRunner(IWorkflowStore store, IAgentInvocation invocation)
 {
     private readonly SemaphoreSlim gate = new(1);
 
@@ -19,21 +21,10 @@ public sealed class WorkflowRunner(string directory, IAgentInvocation invocation
         var ordered = Order(plan);
         var snapshot = new WorkflowSnapshot(Guid.NewGuid(), ordered,
             ordered.Select(step => new WorkflowStepSnapshot(step.Id, null, "waiting")).ToArray());
-        await SaveAsync(snapshot, ct);
-        return snapshot;
+        return await store.CommitAsync(snapshot, null, ct);
     }
 
-    public async Task<WorkflowSnapshot?> GetAsync(Guid id, CancellationToken ct = default)
-    {
-        try
-        {
-            await using var stream = new FileStream(PathFor(id), FileMode.Open, FileAccess.Read,
-                FileShare.Read | FileShare.Delete);
-            return await JsonSerializer.DeserializeAsync<WorkflowSnapshot>(stream, cancellationToken: ct);
-        }
-        catch (FileNotFoundException) { return null; }
-        catch (DirectoryNotFoundException) { return null; }
-    }
+    public Task<WorkflowSnapshot?> GetAsync(Guid id, CancellationToken ct = default) => store.GetAsync(id, ct);
 
     public async Task<WorkflowSnapshot?> AdvanceAsync(Guid id, string? resumeStep = null,
         int? revision = null, CancellationToken ct = default)
@@ -47,7 +38,7 @@ public sealed class WorkflowRunner(string directory, IAgentInvocation invocation
             if (resumeStep is not null && !steps.ContainsKey(resumeStep))
                 throw new ArgumentException("Unknown workflow step.", nameof(resumeStep));
 
-            for (var index = 0; index < snapshot.Plan.Length; index++)
+            for (var index = 0; index < snapshot.Plan.Count; index++)
             {
                 var step = snapshot.Plan[index];
                 var saved = steps[step.Id];
@@ -97,9 +88,11 @@ public sealed class WorkflowRunner(string directory, IAgentInvocation invocation
 
                 async Task CommitAsync(WorkflowStepSnapshot value)
                 {
-                    snapshot.Steps[index] = value;
+                    snapshot = await store.CommitAsync(snapshot with
+                    {
+                        Steps = snapshot.Steps.Select(item => item.StepId == value.StepId ? value : item).ToArray()
+                    }, snapshot.Revision, ct);
                     steps[value.StepId] = value;
-                    await SaveAsync(snapshot, ct);
                 }
             }
             return snapshot;
@@ -136,7 +129,7 @@ public sealed class WorkflowRunner(string directory, IAgentInvocation invocation
         var ordered = new List<WorkflowStep>(plan.Length);
         while (ready.TryDequeue(out var id))
         {
-            ordered.Add(byId[id]);
+            ordered.Add(byId[id] with { DependsOn = byId[id].DependsOn?.ToArray() });
             foreach (var successor in dependents[id])
                 if (--remaining[successor] == 0) ready.Enqueue(successor);
         }
@@ -145,23 +138,4 @@ public sealed class WorkflowRunner(string directory, IAgentInvocation invocation
         return ordered.ToArray();
     }
 
-    private string PathFor(Guid id) => Path.Combine(directory, $"{id:N}.json");
-
-    private async Task SaveAsync(WorkflowSnapshot snapshot, CancellationToken ct)
-    {
-        Directory.CreateDirectory(directory);
-        var path = PathFor(snapshot.Id);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            await using (var stream = File.Create(temporary))
-            {
-                await JsonSerializer.SerializeAsync(stream, snapshot, cancellationToken: ct);
-                stream.Flush(flushToDisk: true);
-            }
-            ct.ThrowIfCancellationRequested();
-            File.Move(temporary, path, overwrite: true);
-        }
-        finally { File.Delete(temporary); }
-    }
 }

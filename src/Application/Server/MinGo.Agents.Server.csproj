@@ -23,4 +23,8 @@
     </ItemGroup>
   </Target>
 
+  <ItemGroup>
+    <ProjectReference Include="../../Sdk/Harness.Sqlite/MinGo.Agents.Harness.Sqlite.csproj" />
+    <ProjectReference Include="../../Sdk/Orchestration/MinGo.Agents.Orchestration.csproj" />
+  </ItemGroup>
 </Project>

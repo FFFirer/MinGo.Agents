@@ -16,7 +16,7 @@ public sealed record AgentLoopOptions
 /// <summary>Host behavior invoked at execution boundaries.</summary>
 public sealed record AgentLoopActions
 {
-    public Func<CancellationToken, Task>? Checkpoint { get; init; }
+    public Func<AgentLoopSnapshot, CancellationToken, Task>? Checkpoint { get; init; }
     public Func<ToolCall, bool>? RequiresApproval { get; init; }
     public Func<string?>? TakeSteering { get; init; }
 }
@@ -30,3 +30,8 @@ public sealed record AgentLoopEvent(string Type, string? Text = null)
 {
     public ToolExecution? Execution { get; init; }
 }
+
+/// <summary>Execution state used by observers and durable checkpoints. Protocol-private data stays internal to hosts.</summary>
+public sealed record AgentLoopSnapshot(string Output, IReadOnlyList<ModelCall> ModelCalls,
+    IReadOnlyList<ToolExecution> Tools, IReadOnlyList<AgentMessage> ToolMessages,
+    ToolContinuation? Progress, ToolContinuation? Continuation, AgentLoopResult? Result);

@@ -32,7 +32,10 @@ internal static class ExtensionContracts
                 if (id == protocol.Id)
                 {
                     protocols[id] = new LocalProtocol("2");
-                    await Reject<InvalidOperationException>(() => Task.FromResult(provider.BindRoute("model", binding, false)));
+                    Require(provider.BindRoute("model", binding, false).Binding == binding,
+                        "A caller mutated an existing provider's protocol registry.");
+                    var replacement = ProviderDirectory.CreateAuthenticated(supplier, settings, http, credentials, protocols: protocols);
+                    await Reject<InvalidOperationException>(() => Task.FromResult(replacement.BindRoute("model", binding, false)));
                 }
             }
 

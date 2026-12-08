@@ -10,7 +10,7 @@ internal static class WorkflowApi
             builder.Environment.ContentRootPath);
         builder.Services.AddSingleton<IAgentInvocation>(sp => new InvocationClient(
             Path.Combine(directory, "invocations"), new LocalInvocationBackend(sp.GetRequiredService<RunHost>())));
-        builder.Services.AddSingleton(sp => new WorkflowRunner(Path.Combine(directory, "runs"),
+        builder.Services.AddSingleton(sp => new WorkflowRunner(new FileWorkflowStore(Path.Combine(directory, "runs")),
             sp.GetRequiredService<IAgentInvocation>()));
     }
 

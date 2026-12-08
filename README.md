@@ -8,19 +8,24 @@ SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Applicat
 
 - Pi Coding Agent 的 SDK 暴露进程内会话、模型和工具，调用方可以订阅运行事件。这里用 `AgentRuntime` 和 `IAsyncEnumerable<AgentEvent>` 提供对应的进程内入口，存储通过 `ISessionStore` 注入。[Pi Coding Agent SDK](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md)
 - OpenCode v2 把服务端能力通过面向资源的客户端和事件流暴露给交互层。这里将模型与会话作为 HTTP 资源，Web UI 使用同一套公开 API，通过 SSE 读取每轮事件。[OpenCode v2 官方仓库中的客户端说明](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/plugin/skill/opencode.md)
-- 最小闭环是选择模型 → 创建或恢复会话 → 提交消息 → 流式返回文本及工具事件 → 持久化本轮 → 继续对话。当前使用固定会话模型和单进程 JSON 存储，支持宿主注册工具及查询运行记录。
+- 最小闭环是选择模型 → 创建或恢复会话 → 提交消息 → 流式返回文本及工具事件 → 持久化本轮 → 继续对话。会话固定模型，可使用内存、JSON 或 SQLite 存储，支持宿主注册工具及查询运行记录。
 
 | 模块 | 职责 |
 | --- | --- |
-| [Core](src/Sdk/Core) | `AgentLoop.RunAsync` 执行一次模型与工具循环。通过 `IModelProvider` 和 `AgentTool` 接入模型与工具。每次执行创建一个 `AgentLoop`。 |
-| [Tools](src/Sdk/Tools) | 提供工作区和网页工具实现，宿主注入目录、网络客户端及访问配置。 |
-| [Harness](src/Sdk/Harness) | `AgentRuntime` 管理会话、准入、工具白名单、运行记录和阶段顺序。`ISessionStore` 可替换会话存储。 |
-| [Providers](src/Sdk/Providers) | 提供模型协议和提供商适配。 |
-| [Server](src/Application/Server) | 装配提供商凭据、工具和工作区，提供 HTTP API、SSE、用量查询和静态文件。 |
-| [Web](src/Application/Web) | 消费 HTTP API 和 SSE，提供聊天、Harness、工具、工作区、模型和用量界面。 |
-| [Embedded](examples/Embedded) | 无 Web Host 的进程内示例 |
+| [Core](src/Sdk/Core) | 单次模型调用契约、模型与工具循环、预算、检查点快照和遥测。 |
+| [Harness.Abstractions](src/Sdk/Harness.Abstractions) | 会话、运行、计划定义、公开事件和存储提交契约。 |
+| [Harness](src/Sdk/Harness) | 组合模型与工具，执行阶段、审批和恢复；提供内存及 JSON 会话存储。 |
+| [Harness.Sqlite](src/Sdk/Harness.Sqlite) | 可选 SQLite 会话存储及历史 JSON 导入；仅依赖 Harness.Abstractions。 |
+| [Invocation](src/Sdk/Invocation) | 完整 Agent 调用契约、持久化调用认领和 HTTP 后端，不依赖 Harness 或 Hosting。 |
+| [Orchestration](src/Sdk/Orchestration) | 工作流依赖排序、输出映射、路由和恢复；执行仅依赖 Invocation，存储通过 IWorkflowStore 注入。 |
+| [Hosting](src/Sdk/Hosting) | 后台运行、取消、事件回放、查询及本地 Invocation 后端。 |
+| [Providers](src/Sdk/Providers) | 供应商、认证、模型发现和协议适配，冻结路由配置及协议注册表。 |
+| [Tools](src/Sdk/Tools) | 工作区、网页和 MCP 工具，宿主提供目录、HTTP 客户端及访问配置。 |
+| [Server](src/Application/Server) | 装配 SDK，提供 HTTP/SSE、凭据管理、设置和静态文件。 |
+| [Web](src/Application/Web) | 消费 HTTP/SSE，提供会话、工具、模型及用量界面。 |
+| [Embedded](examples/Embedded) | 使用 Hosting、Harness、Providers 的进程内示例。 |
 
-Server 引用 Harness、Providers 和 Tools。Embedded 引用 Harness 和 Providers。这三个库均引用 Core。Web 通过 HTTP 和 SSE 接入 Server。
+依赖关系、每项改造的方向与原因、SDK 迁移方式和验证结果见[核心实现重构说明](docs/core-refactoring.md)。AgentResearch 仅作为设计参考，项目不引用或依赖它。
 
 ## 独立运行
 

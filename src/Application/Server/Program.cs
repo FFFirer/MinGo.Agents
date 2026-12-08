@@ -98,10 +98,13 @@ builder.Services.AddSingleton(sp =>
         .AddModule(new ApplicationHarnesses(!string.IsNullOrWhiteSpace(mcpEndpoint)))
         .RequireApproval(call => McpConnection.IsManagedTool(call.Name) || call.Name == WorkspaceTools.CommandToolName ||
             call.Name == WorkspaceTools.EditToolName && options.CurrentValue.Approval.RequireWorkspaceEdit)
-        .Build(sp.GetRequiredService<ISessionStore>(), admission,
-            workspaceTools: sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
-            workspaceRules: sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
-            price: call => UsageRate.Estimate(rates, call));
+        .Build(sp.GetRequiredService<ISessionStore>(), new HarnessOptions
+        {
+            Admission = admission,
+            WorkspaceTools = sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
+            WorkspaceRules = sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
+            Price = call => UsageRate.Estimate(rates, call)
+        });
 });
 
 await using var app = builder.Build();

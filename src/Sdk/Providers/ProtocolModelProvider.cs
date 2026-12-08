@@ -1,8 +1,8 @@
-using MinGo.Agents.Providers;
+using MinGo.Agents.Core;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace MinGo.Agents.Core;
+namespace MinGo.Agents.Providers;
 
 public sealed record ModelProtocol(string Id, bool Streaming = true, bool? Tools = null,
     string[]? InputModalities = null, string? SystemPromptUpdate = null, string? ToolUpdate = null,
@@ -14,10 +14,43 @@ public sealed record ModelProtocol(string Id, bool Streaming = true, bool? Tools
 
 public sealed record ModelRoute(string Protocol, ModelProtocol[]? Protocols = null);
 
-public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyDictionary<string, ModelRoute> models,
-    Func<string?> getApiKey, Func<string, string, Uri> endpoint, bool sendSession,
-    bool enableTools, int? maxOutputTokens, string chatTokenParameter) : IModelRouteResolver
+public sealed class ProtocolModelProvider : IModelRouteResolver
 {
+    private readonly string id;
+    private readonly HttpClient http;
+    private readonly IReadOnlyDictionary<string, ModelRoute> models;
+    private readonly Func<string?> getApiKey;
+    private readonly Func<string, string, Uri> endpoint;
+    private readonly bool sendSession;
+    private readonly bool enableTools;
+    private readonly int? maxOutputTokens;
+    private readonly string chatTokenParameter;
+
+    public ProtocolModelProvider(string id, HttpClient http, IReadOnlyDictionary<string, ModelRoute> models,
+        Func<string?> getApiKey, Func<string, string, Uri> endpoint, bool sendSession,
+        bool enableTools, int? maxOutputTokens, string chatTokenParameter)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        this.id = id;
+        this.http = http;
+        this.models = models.ToDictionary(entry => entry.Key, entry => entry.Value with
+        {
+            Protocols = entry.Value.Protocols?.Select(Freeze).ToArray()
+        }, StringComparer.Ordinal);
+        this.getApiKey = getApiKey;
+        this.endpoint = endpoint;
+        this.sendSession = sendSession;
+        this.enableTools = enableTools;
+        this.maxOutputTokens = maxOutputTokens;
+        this.chatTokenParameter = chatTokenParameter;
+    }
+
+    private static ModelProtocol Freeze(ModelProtocol value) => value with
+    {
+        InputModalities = value.InputModalities?.ToArray(),
+        ReasoningEfforts = value.ReasoningEfforts?.ToArray()
+    };
+
     internal Func<HttpRequestMessage, CancellationToken, ValueTask>? AuthenticateAsync { get; init; }
     internal string? ConnectionScope { get; init; }
     internal bool DeepSeekThinking { get; init; }
@@ -32,7 +65,17 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
             CancellationToken cancellationToken) => complete(request, onDelta, cancellationToken);
     }
 
-    public IReadOnlyDictionary<string, IModelProtocol> Protocols { private get; init; } = DefaultProtocols;
+    private readonly IReadOnlyDictionary<string, IModelProtocol> protocols = DefaultProtocols;
+    public IReadOnlyDictionary<string, IModelProtocol> Protocols
+    {
+        private get => protocols;
+        init
+        {
+            if (value.Any(entry => string.IsNullOrWhiteSpace(entry.Key) || entry.Key != entry.Value.Id))
+                throw new ArgumentException("Protocol registration keys must match their IDs.", nameof(value));
+            protocols = value.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal).AsReadOnly();
+        }
+    }
     internal bool? IncludeUsage { get; init; }
 
     public (ModelRouteBinding Binding, IModelProvider Provider) BindRoute(string model, ModelRouteBinding? binding,
@@ -67,7 +110,8 @@ public sealed class ProtocolModelProvider(string id, HttpClient http, IReadOnlyD
 
     private ModelProtocol Select(string model, string? boundProtocol, bool preferTools, bool requireUnambiguous)
     {
-        var route = models[model];
+        if (!models.TryGetValue(model, out var route))
+            throw new InvalidOperationException($"Model '{model}' is not registered.");
         var available = (route.Protocols ?? [new ModelProtocol(route.Protocol)])
             .Where(candidate => Protocols.ContainsKey(candidate.Id) && candidate.Streaming &&
                 (candidate.InputModalities is not { Length: > 0 } || candidate.InputModalities.Contains("text")))

@@ -20,6 +20,7 @@ if (args is ["sqlite-crash", var crashDatabase])
 }
 
 await ExtensionContracts.VerifyAsync();
+await RefactoringContracts.VerifyAsync();
 
 var tool = new ToolCall("one", "missing", "{}");
 var second = new ToolCall("two", "missing", "[]");
@@ -44,7 +45,7 @@ await foreach (var item in freshLoop.RunAsync(
     if (item.Execution?.Call.ThoughtSignature is not null) throw new Exception("Event exposed model signature.");
     if (item.Type == "tool_start") throw new Exception("Stale approval executed a fresh call.");
 }
-if (freshLoop.Result?.Reason != AgentLoopEndReason.ApprovalRequired)
+if (freshLoop.Snapshot.Result?.Reason != AgentLoopEndReason.ApprovalRequired)
     throw new Exception("Fresh tool call did not suspend.");
 
 var directory = Path.Combine(Path.GetTempPath(), "mingo-contract-" + Guid.NewGuid());
@@ -71,7 +72,7 @@ async Task VerifyHosting()
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     var provider = new BlockingProvider();
     var runtime = new AgentRuntime(new InMemorySessionStore(), [new("fake", provider), new("other", provider)],
-        [new("fake", "fake", "fake"), new("other", "other", "other")], new(2, 1, new Dictionary<string, int>()),
+        [new("fake", "fake", "fake"), new("other", "other", "other")], options: new() { Admission = new(2, 1, new Dictionary<string, int>()) },
         harnesses: [new("general", "General", "", [], 2)]);
     var host = new RunHost(runtime, timeout.Token);
     var session = await host.CreateAsync("fake", "Hosting", "general");
@@ -360,10 +361,10 @@ async Task VerifyComposition()
     foreach (var label in new[] { "outer", "inner" })
     {
         builder.UseRun((_, next, ct) => ObserveRun(label, next, ct));
-        builder.UseModel(async (request, next, ct) =>
+        builder.UseModel(async (request, onDelta, next, ct) =>
         {
             log.Add("model+" + label);
-            try { return await next(request, ct); }
+            try { return await next(request, onDelta, ct); }
             finally { log.Add("model-" + label); }
         });
         builder.UseTool(async (tool, input, next, ct) =>
@@ -492,7 +493,7 @@ static AgentSession NewSession() => new(Guid.NewGuid(), "initial", "fake", DateT
 
 static AgentRuntime CreateRuntime(ISessionStore store, ScriptedProvider provider, AgentTool countedTool) =>
     new(store, [new("fake", provider)], [new("fake", "fake", "fake")], tools: [countedTool],
-        harnesses: [NewSession().Plan], requiresApproval: _ => true);
+        harnesses: [NewSession().Plan], options: new() { RequiresApproval = _ => true });
 
 static async Task<List<AgentEvent>> Collect(IAsyncEnumerable<AgentEvent> events)
 {
@@ -527,12 +528,12 @@ async Task Verify(AgentLoopEndReason expected, AgentMessage[] replies, int round
             events.Add(item);
     }
     catch (Exception) when (expected != AgentLoopEndReason.Completed) { }
-    if (loop.Result?.Reason != expected)
-        throw new Exception($"Expected {expected}, got {loop.Result}.");
-    if (expected == AgentLoopEndReason.Completed && (loop.Result.Output != "done" || events.Last().Text != "done"))
+    if (loop.Snapshot.Result?.Reason != expected)
+        throw new Exception($"Expected {expected}, got {loop.Snapshot.Result}.");
+    if (expected == AgentLoopEndReason.Completed && (loop.Snapshot.Result.Output != "done" || events.Last().Text != "done"))
         throw new Exception("Stream and final output diverged.");
     if (replies.Length == 2 && (provider.Last?.Messages.Count(m => m.Role == "tool" && m.ToolError) != 2 ||
-        !loop.Tools.Select(t => t.Call.Id).SequenceEqual(["one", "two"])))
+        !loop.Snapshot.Tools.Select(t => t.Call.Id).SequenceEqual(["one", "two"])))
         throw new Exception("Tool errors were not returned in order.");
     Console.WriteLine(expected);
 }

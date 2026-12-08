@@ -8,12 +8,19 @@ public interface IHarnessModule
     void Configure(HarnessBuilder builder);
 }
 
-public sealed record HarnessRunRequest(Guid SessionId, Guid? RunId, string? Prompt);
+public sealed record HarnessRunRequest(Guid SessionId, Guid? RunId, string? Prompt)
+{
+    public string? TaskId { get; init; }
+    public ApprovalDecision? Decision { get; init; }
+    public int? Revision { get; init; }
+    public Guid? InvocationId { get; init; }
+}
 
 public delegate IAsyncEnumerable<AgentEvent> RunMiddleware(HarnessRunRequest request,
     Func<CancellationToken, IAsyncEnumerable<AgentEvent>> next, CancellationToken ct);
-public delegate Task<AgentMessage> ModelMiddleware(ModelRequest request,
-    Func<ModelRequest, CancellationToken, Task<AgentMessage>> next, CancellationToken ct);
+public delegate Task<AgentMessage> ModelNext(ModelRequest request, Func<string, ValueTask>? onDelta, CancellationToken ct);
+public delegate Task<AgentMessage> ModelMiddleware(ModelRequest request, Func<string, ValueTask>? onDelta,
+    ModelNext next, CancellationToken ct);
 public delegate ValueTask<string> ToolMiddleware(AgentToolDefinition tool, JsonElement arguments,
     Func<JsonElement, CancellationToken, ValueTask<string>> next, CancellationToken ct);
 
@@ -52,63 +59,19 @@ public sealed class HarnessBuilder
     public HarnessBuilder UseModel(ModelMiddleware middleware) { modelCalls.Add(middleware); return this; }
     public HarnessBuilder UseTool(ToolMiddleware middleware) { toolCalls.Add(middleware); return this; }
 
-    public AgentRuntime Build(ISessionStore store, TurnAdmission? admission = null,
-        Func<Guid, IReadOnlyList<AgentTool>>? workspaceTools = null, Func<ModelCall, ModelCost?>? price = null,
-        Func<Guid, ProjectRules?>? workspaceRules = null, Func<IReadOnlyList<AgentTool>>? generalTools = null)
+    public AgentRuntime Build(ISessionStore store, HarnessOptions? options = null)
     {
+        options ??= new();
         var policies = approval.ToArray();
-        var sources = generalTools is null ? generalToolSources.ToArray() : [.. generalToolSources, generalTools];
-        return new AgentRuntime(store, providers, models, admission, tools, presets, workspaceTools,
-            price, call => policies.Any(policy => policy(call)), workspaceRules,
-            sources.Length == 0 ? null : () => sources.SelectMany(source => source()).ToArray())
+        var hostPolicy = options.RequiresApproval;
+        var sources = options.GeneralTools is null ? generalToolSources.ToArray() : [.. generalToolSources, options.GeneralTools];
+        return new AgentRuntime(store, providers, models, tools, presets, options with
+        {
+            RequiresApproval = call => hostPolicy?.Invoke(call) == true || policies.Any(policy => policy(call)),
+            GeneralTools = sources.Length == 0 ? null : () => sources.SelectMany(source => source()).ToArray()
+        })
         {
             Pipeline = new(runs.ToArray(), modelCalls.ToArray(), toolCalls.ToArray())
         };
-    }
-}
-
-internal sealed class HarnessPipeline(RunMiddleware[] runs, ModelMiddleware[] models, ToolMiddleware[] tools)
-{
-    public async IAsyncEnumerable<AgentEvent> Run(HarnessRunRequest request,
-        Func<CancellationToken, IAsyncEnumerable<AgentEvent>> execute,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
-    {
-        foreach (var middleware in runs.Reverse())
-        {
-            var next = execute;
-            execute = token => middleware(request, next, token);
-        }
-        await foreach (var item in execute(ct).WithCancellation(ct))
-            yield return item;
-    }
-
-    public IModelProvider Wrap(IModelProvider provider) => models.Length == 0 ? provider : new ModelPipeline(provider, models);
-
-    public AgentTool Wrap(AgentTool tool)
-    {
-        var execute = tool.Execute;
-        foreach (var middleware in tools.Reverse())
-        {
-            var next = execute;
-            execute = (arguments, ct) => middleware(tool.Definition, arguments, next, ct);
-        }
-        return tool with { Execute = execute };
-    }
-
-    private sealed class ModelPipeline(IModelProvider provider, ModelMiddleware[] middleware) : IModelProvider
-    {
-        public ModelContextLimits? ContextLimits => provider.ContextLimits;
-
-        public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta, CancellationToken ct)
-        {
-            Func<ModelRequest, CancellationToken, Task<AgentMessage>> execute =
-                (input, token) => provider.CompleteAsync(input, onDelta, token);
-            foreach (var layer in middleware.Reverse())
-            {
-                var next = execute;
-                execute = (input, token) => layer(input, next, token);
-            }
-            return execute(request, ct);
-        }
     }
 }

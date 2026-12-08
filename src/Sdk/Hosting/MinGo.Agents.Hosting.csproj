@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Harness/MinGo.Agents.Harness.csproj" />
+    <ProjectReference Include="../Invocation/MinGo.Agents.Invocation.csproj" />
   </ItemGroup>
 </Project>

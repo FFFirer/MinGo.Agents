@@ -6,11 +6,17 @@
     <Project Path="src/Sdk/Hosting/MinGo.Agents.Hosting.csproj" />
     <Project Path="src/Sdk/Providers/MinGo.Agents.Providers.csproj" />
     <Project Path="src/Sdk/Tools/MinGo.Agents.Tools.csproj" />
+    <Project Path="src/Sdk/Invocation/MinGo.Agents.Invocation.csproj" />
+    <Project Path="src/Sdk/Orchestration/MinGo.Agents.Orchestration.csproj" />
+    <Project Path="src/Sdk/Harness.Sqlite/MinGo.Agents.Harness.Sqlite.csproj" />
   </Folder>
   <Folder Name="/Application/">
     <Project Path="src/Application/Server/MinGo.Agents.Server.csproj" />
   </Folder>
   <Folder Name="/Examples/">
     <Project Path="examples/Embedded/MinGo.Agents.Embedded.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="tests/CoreContracts/CoreContracts.csproj" />
   </Folder>
 </Solution>

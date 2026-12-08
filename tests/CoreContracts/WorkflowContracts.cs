@@ -6,7 +6,7 @@ internal static class WorkflowContracts
     public static async Task VerifyAsync(string directory)
     {
         var backend = new Backend();
-        WorkflowRunner Open() => new(Path.Combine(directory, "runs"),
+        WorkflowRunner Open() => new(new FileWorkflowStore(Path.Combine(directory, "runs")),
             new InvocationClient(Path.Combine(directory, "invocations"), backend));
         var supervisor = Guid.NewGuid();
         var delegateSession = Guid.NewGuid();

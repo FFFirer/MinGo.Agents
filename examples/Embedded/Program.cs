@@ -1,3 +1,4 @@
+using MinGo.Agents.Providers;
 using MinGo.Agents.Hosting;
 using MinGo.Agents.Harness;
 using System.Text.Json;

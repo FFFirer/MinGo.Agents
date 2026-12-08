@@ -1,10 +1,10 @@
-using MinGo.Agents.Providers;
+using MinGo.Agents.Core;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
-namespace MinGo.Agents.Core;
+namespace MinGo.Agents.Providers;
 
 public sealed class OpenAiCompatibleProvider(string model, HttpClient http, Uri endpoint, string? apiKey)
     : IModelProvider
@@ -59,13 +59,13 @@ public sealed class OpenAiCompatibleProvider(string model, HttpClient http, Uri 
             if (data == "[DONE]") break;
             using var document = JsonDocument.Parse(data);
             var item = document.RootElement;
-            var usage = ModelUsage.Child(item, "usage");
+            var usage = UsageParser.Child(item, "usage");
             yield return new ModelUpdate
             {
                 Usage = usage.ValueKind == JsonValueKind.Object
-                    ? ModelUsage.OpenAi(usage, "prompt_tokens", "completion_tokens") : null,
-                ResponseModel = ModelUsage.String(item, "model"),
-                UpstreamId = ModelUsage.String(item, "id")
+                    ? UsageParser.OpenAi(usage, "prompt_tokens", "completion_tokens") : null,
+                ResponseModel = UsageParser.String(item, "model"),
+                UpstreamId = UsageParser.String(item, "id")
             };
             if (!item.TryGetProperty("choices", out var choices))
                 throw new InvalidOperationException("Unexpected model stream response.");

@@ -152,9 +152,9 @@ internal sealed class ResponsesProtocol : SseModelProtocol
                     var completed = item.GetProperty("response");
                     yield return new ModelUpdate
                     {
-                        Usage = ModelUsage.OpenAi(ModelUsage.Child(completed, "usage"), "input_tokens", "output_tokens"),
-                        ResponseModel = ModelUsage.String(completed, "model"),
-                        UpstreamId = ModelUsage.String(completed, "id"),
+                        Usage = UsageParser.OpenAi(UsageParser.Child(completed, "usage"), "input_tokens", "output_tokens"),
+                        ResponseModel = UsageParser.String(completed, "model"),
+                        UpstreamId = UsageParser.String(completed, "id"),
                         FinishReason = calls.Count > 0 ? "tool_calls" : "stop"
                     };
                     foreach (var call in calls) yield return new ModelUpdate(Tool: call);
@@ -162,13 +162,13 @@ internal sealed class ResponsesProtocol : SseModelProtocol
                 case "response.incomplete":
                     var incomplete = item.GetProperty("response");
                     if (calls.Count == 0 &&
-                        ModelUsage.String(ModelUsage.Child(incomplete, "incomplete_details"), "reason") == "max_output_tokens")
+                        UsageParser.String(UsageParser.Child(incomplete, "incomplete_details"), "reason") == "max_output_tokens")
                     {
                         yield return new ModelUpdate
                         {
-                            Usage = ModelUsage.OpenAi(ModelUsage.Child(incomplete, "usage"), "input_tokens", "output_tokens"),
-                            ResponseModel = ModelUsage.String(incomplete, "model"),
-                            UpstreamId = ModelUsage.String(incomplete, "id"),
+                            Usage = UsageParser.OpenAi(UsageParser.Child(incomplete, "usage"), "input_tokens", "output_tokens"),
+                            ResponseModel = UsageParser.String(incomplete, "model"),
+                            UpstreamId = UsageParser.String(incomplete, "id"),
                             FinishReason = "length"
                         };
                         yield break;
@@ -225,9 +225,9 @@ internal sealed class MessagesProtocol : SseModelProtocol
                     var message = item.GetProperty("message");
                     yield return new ModelUpdate
                     {
-                        Usage = ModelUsage.Anthropic(ModelUsage.Child(message, "usage")) with { Output = null },
-                        ResponseModel = ModelUsage.String(message, "model"),
-                        UpstreamId = ModelUsage.String(message, "id")
+                        Usage = UsageParser.Anthropic(UsageParser.Child(message, "usage")) with { Output = null },
+                        ResponseModel = UsageParser.String(message, "model"),
+                        UpstreamId = UsageParser.String(message, "id")
                     };
                     break;
                 case "content_block_start":
@@ -246,8 +246,8 @@ internal sealed class MessagesProtocol : SseModelProtocol
                         pending[item.GetProperty("index").GetInt32()].Arguments.Append(json.GetString());
                     break;
                 case "message_delta":
-                    yield return new ModelUpdate { Usage = ModelUsage.Anthropic(ModelUsage.Child(item, "usage")) };
-                    finish = ModelUsage.String(item.GetProperty("delta"), "stop_reason");
+                    yield return new ModelUpdate { Usage = UsageParser.Anthropic(UsageParser.Child(item, "usage")) };
+                    finish = UsageParser.String(item.GetProperty("delta"), "stop_reason");
                     break;
                 case "message_stop":
                     if (finish == "max_tokens" && pending.Count == 0)
@@ -307,15 +307,15 @@ internal sealed class GenerateContentProtocol : SseModelProtocol
         string? finish = null;
         await foreach (var item in events.WithCancellation(ct))
         {
-            var usage = ModelUsage.Child(item, "usageMetadata");
+            var usage = UsageParser.Child(item, "usageMetadata");
             if (usage.ValueKind == JsonValueKind.Object)
                 yield return new ModelUpdate
                 {
-                    Usage = new ModelUsage(ModelUsage.Read(usage, "promptTokenCount"),
-                        ModelUsage.Read(usage, "candidatesTokenCount") + (ModelUsage.Read(usage, "thoughtsTokenCount") ?? 0),
-                        ModelUsage.Read(usage, "cachedContentTokenCount"), Reasoning: ModelUsage.Read(usage, "thoughtsTokenCount")),
-                    ResponseModel = ModelUsage.String(item, "modelVersion"),
-                    UpstreamId = ModelUsage.String(item, "responseId")
+                    Usage = new ModelUsage(UsageParser.Read(usage, "promptTokenCount"),
+                        UsageParser.Read(usage, "candidatesTokenCount") + (UsageParser.Read(usage, "thoughtsTokenCount") ?? 0),
+                        UsageParser.Read(usage, "cachedContentTokenCount"), Reasoning: UsageParser.Read(usage, "thoughtsTokenCount")),
+                    ResponseModel = UsageParser.String(item, "modelVersion"),
+                    UpstreamId = UsageParser.String(item, "responseId")
                 };
             if (!item.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
                 continue;

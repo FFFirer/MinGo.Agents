@@ -7,4 +7,8 @@
   <Compile Include="../../src/Application/Server/UsageRate.cs" Link="UsageRate.cs" />
   <Compile Include="../../src/Application/Server/ApplicationHarnesses.cs" Link="ApplicationHarnesses.cs" />
 </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Sdk/Harness.Sqlite/MinGo.Agents.Harness.Sqlite.csproj" />
+    <ProjectReference Include="../../src/Sdk/Orchestration/MinGo.Agents.Orchestration.csproj" />
+  </ItemGroup>
 </Project>

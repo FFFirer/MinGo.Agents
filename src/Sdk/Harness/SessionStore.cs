@@ -133,12 +133,3 @@ public sealed class InMemorySessionStore : ISessionStore
 
     private static AgentSession Read(byte[] data) => JsonSerializer.Deserialize<AgentSession>(data)!;
 }
-
-internal static class SessionCommit
-{
-    public static AgentSession Next(AgentSession session, long? expected, long? actual)
-    {
-        if (expected != actual) throw new SessionRevisionConflictException(session.Id, expected, actual);
-        return session with { Revision = checked((actual ?? 0) + 1) };
-    }
-}

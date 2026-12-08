@@ -4,16 +4,40 @@ namespace MinGo.Agents.Harness;
 
 public sealed class ModelProviderRegistration
 {
-    public ModelProviderRegistration(string id, IModelProvider provider) { Id = id; Provider = provider; }
-    public ModelProviderRegistration(string id, IModelRouteResolver resolver) { Id = id; Resolver = resolver; }
-
+    public ModelProviderRegistration(string id, IModelProvider provider)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ArgumentNullException.ThrowIfNull(provider);
+        Id = id; Provider = provider;
+    }
+    public ModelProviderRegistration(string id, IModelRouteResolver resolver)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ArgumentNullException.ThrowIfNull(resolver);
+        Id = id; Resolver = resolver;
+    }
     public string Id { get; }
     internal IModelProvider? Provider { get; }
     internal IModelRouteResolver? Resolver { get; }
 }
 
-public sealed class AgentModelCatalog(IEnumerable<ModelProviderRegistration> providers, IEnumerable<AgentModel> models)
+public sealed class AgentModelCatalog
 {
-    internal IReadOnlyDictionary<string, ModelProviderRegistration> Providers { get; } = providers.ToDictionary(p => p.Id);
-    internal IReadOnlyDictionary<string, AgentModel> Models { get; } = models.ToDictionary(m => m.Id);
+    internal IReadOnlyDictionary<string, ModelProviderRegistration> Providers { get; }
+    internal IReadOnlyDictionary<string, AgentModel> Models { get; }
+
+    public AgentModelCatalog(IEnumerable<ModelProviderRegistration> providers, IEnumerable<AgentModel> models)
+    {
+        Providers = providers.ToDictionary(provider => provider.Id, StringComparer.Ordinal);
+        Models = models.Select(model =>
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(model.Id);
+            ArgumentException.ThrowIfNullOrWhiteSpace(model.Name);
+            if (!Providers.ContainsKey(model.Provider))
+                throw new ArgumentException($"Model '{model.Id}' refers to unregistered provider '{model.Provider}'.", nameof(models));
+            if (model.DefaultReasoningEffort is { } effort && !model.ReasoningEfforts.Contains(effort))
+                throw new ArgumentException($"Model '{model.Id}' has an unsupported default reasoning effort.", nameof(models));
+            return model with { ReasoningEfforts = Array.AsReadOnly(model.ReasoningEfforts.ToArray()) };
+        }).ToDictionary(model => model.Id, StringComparer.Ordinal);
+    }
 }
