@@ -1,0 +1,32 @@
+namespace MinGo.Agents.Core;
+
+/// <summary>Data consumed by the loop. SessionId is required by provider session affinity.</summary>
+public sealed record AgentLoopInput(Guid SessionId, IReadOnlyList<AgentMessage> Messages,
+    IReadOnlyDictionary<string, AgentTool> Tools);
+
+/// <summary>Execution policy, independent of persisted progress and host identity.</summary>
+public sealed record AgentLoopOptions
+{
+    public int MaxToolRounds { get; init; } = 3;
+    public bool FinishWithoutTools { get; init; } = true;
+    public bool PauseAtBudget { get; init; }
+    public string? ReasoningEffort { get; init; }
+}
+
+/// <summary>Host behavior invoked at execution boundaries.</summary>
+public sealed record AgentLoopActions
+{
+    public Func<CancellationToken, Task>? Checkpoint { get; init; }
+    public Func<ToolCall, bool>? RequiresApproval { get; init; }
+    public Func<string?>? TakeSteering { get; init; }
+}
+
+/// <summary>Persisted progress and an optional decision for its first pending tool.
+/// Null means recovery without an approval decision.</summary>
+public sealed record AgentLoopResume(ToolContinuation Continuation, bool? Approved = null);
+
+/// <summary>Execution facts. The host adds run and stage identity when publishing events.</summary>
+public sealed record AgentLoopEvent(string Type, string? Text = null)
+{
+    public ToolExecution? Execution { get; init; }
+}

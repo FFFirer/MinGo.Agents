@@ -35,12 +35,11 @@ cancelled.Cancel();
 await Verify(AgentLoopEndReason.Cancelled, [], ct: cancelled.Token);
 
 var approvalCall = new AgentMessage("assistant", "") { Calls = [new("approved", "utc_time", "{}") { ThoughtSignature = "private-signature" }] };
-var freshLoop = new AgentLoop();
+var freshLoop = new AgentLoop(new ScriptedProvider([approvalCall]), new("fake", "fake", "fake"));
 var checkpoint = new ToolContinuation(0, 0, [], []);
-await foreach (var item in freshLoop.RunAsync(Guid.NewGuid(), Guid.NewGuid(),
-    new ScriptedProvider([approvalCall]), new("fake", "fake", "fake"), [],
-    new Dictionary<string, AgentTool> { ["utc_time"] = AgentTool.UtcTime },
-    resume: checkpoint, approved: true, requiresApproval: _ => true))
+await foreach (var item in freshLoop.RunAsync(
+    new(Guid.NewGuid(), [], new Dictionary<string, AgentTool> { ["utc_time"] = AgentTool.UtcTime }),
+    actions: new() { RequiresApproval = _ => true }, resume: new(checkpoint, true)))
 {
     if (item.Execution?.Call.ThoughtSignature is not null) throw new Exception("Event exposed model signature.");
     if (item.Type == "tool_start") throw new Exception("Stale approval executed a fresh call.");
@@ -517,13 +516,14 @@ static void Require(bool condition, string message)
 async Task Verify(AgentLoopEndReason expected, AgentMessage[] replies, int rounds = 3,
     CancellationToken ct = default)
 {
-    var loop = new AgentLoop();
     var provider = new ScriptedProvider(replies) { ContextLimits = expected == AgentLoopEndReason.ContextLimit ? new(2, 1) : null };
-    var events = new List<AgentEvent>();
+    var loop = new AgentLoop(provider, new("fake", "fake", "fake"));
+    var events = new List<AgentLoopEvent>();
     try
     {
-        await foreach (var item in loop.RunAsync(Guid.NewGuid(), Guid.NewGuid(), provider,
-            new("fake", "fake", "fake"), [], new Dictionary<string, AgentTool>(), rounds, ct: ct))
+        await foreach (var item in loop.RunAsync(
+            new(Guid.NewGuid(), [], new Dictionary<string, AgentTool>()),
+            new() { MaxToolRounds = rounds }, ct: ct))
             events.Add(item);
     }
     catch (Exception) when (expected != AgentLoopEndReason.Completed) { }

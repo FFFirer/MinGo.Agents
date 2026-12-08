@@ -133,6 +133,9 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
         var stages = new List<HarnessStageRun>();
         var streamingOutput = false;
         var stageIndex = 0;
+        string? currentStageId = null;
+        ModelCall StampCall(ModelCall call) => PriceCall(call with { StageId = currentStageId });
+        ToolExecution StampTool(ToolExecution tool) => tool with { StageId = currentStageId };
         var stageOutputs = new List<StageOutput>();
         var saved = false;
         AgentLoop? loop = null;
@@ -277,6 +280,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 ct.ThrowIfCancellationRequested();
                 stageIndex = index;
                 var stage = plan[index];
+                currentStageId = stage?.Id;
                 streamingOutput = index == plan.Count - 1;
                 var context = modelHistory.ToList();
                 if (!string.IsNullOrWhiteSpace(preset.Instructions) || stage is not null || run.ProjectRuleText is not null)
@@ -298,7 +302,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                     .Where(entry => stage.ToolNames.Contains(entry.Key, StringComparer.Ordinal))
                     .ToDictionary(StringComparer.Ordinal);
                 run = run with { ToolRoundBudget = run.ToolRoundBudget ?? stage?.MaxToolRounds ?? preset.MaxToolRounds };
-                var currentLoop = new AgentLoop();
+                var currentLoop = new AgentLoop(provider, model);
                 loop = currentLoop;
                 var continuation = previous?.StageIndex == index ? previous.Continuation : null;
                 if (stage is not null && continuation is null)
@@ -308,13 +312,26 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                     yield return new AgentEvent("stage_start", stage.Name) { RunId = run.Id, StageId = stage.Id };
                 }
 
-                await foreach (var update in currentLoop.RunAsync(id, run.Id, provider, model, context, stageTools,
-                    run.ToolRoundBudget.Value, stageId: stage?.Id,
-                    checkpoint: SaveProgressAsync, ct: ct,
-                    resume: continuation, approved: decision?.Approved == true, requiresApproval: requiresApproval,
-                    reasoningEffort: session.ReasoningEffort, pauseAtBudget: true,
-                    resumeApproval: decision is not null, takeSteering: inbox.Take))
+                await foreach (var fact in currentLoop.RunAsync(new(id, context, stageTools),
+                    new AgentLoopOptions
+                    {
+                        MaxToolRounds = run.ToolRoundBudget.Value,
+                        ReasoningEffort = session.ReasoningEffort,
+                        PauseAtBudget = true
+                    },
+                    new AgentLoopActions
+                    {
+                        Checkpoint = SaveProgressAsync,
+                        RequiresApproval = requiresApproval,
+                        TakeSteering = inbox.Take
+                    },
+                    resume: continuation is null ? null : new(continuation, decision?.Approved), ct: ct))
                 {
+                    var update = new AgentEvent(fact.Type, fact.Text)
+                    {
+                        RunId = run.Id, StageId = stage?.Id,
+                        Execution = fact.Execution is { } execution ? execution with { StageId = stage?.Id } : null
+                    };
                     if (update.Type == "steering_applied")
                     {
                         run = run with { AppliedSteering = [.. run.AppliedSteering, update.Text!] };
@@ -331,8 +348,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                             Status = "failed", EndedAt = DateTimeOffset.UtcNow,
                             Continuation = null, ApprovalId = null, PauseReason = null,
                             StageIndex = index, StageOutputs = stageOutputs.ToArray(), Stages = stages.ToArray(),
-                            ModelCalls = [.. modelCalls, .. currentLoop.ModelCalls.Select(PriceCall)],
-                            Tools = [.. executions, .. currentLoop.Tools]
+                            ModelCalls = [.. modelCalls, .. currentLoop.ModelCalls.Select(StampCall)],
+                            Tools = [.. executions, .. currentLoop.Tools.Select(StampTool)]
                         }, ct);
                         saved = true;
                         yield return update;
@@ -350,8 +367,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                             Status = pauseStatus, ApprovalId = approvalId, Revision = checked(run.Revision + 1),
                             PauseReason = budgetPaused ? "tool_budget" : null,
                             Continuation = waiting, StageIndex = index, StageOutputs = stageOutputs.ToArray(),
-                            Stages = stages.ToArray(), ModelCalls = [.. modelCalls, .. currentLoop.ModelCalls.Select(PriceCall)],
-                            Tools = [.. executions, .. currentLoop.Tools]
+                            Stages = stages.ToArray(), ModelCalls = [.. modelCalls, .. currentLoop.ModelCalls.Select(StampCall)],
+                            Tools = [.. executions, .. currentLoop.Tools.Select(StampTool)]
                         }, ct);
                         saved = true;
                         admission?.Exit(admittedProvider);
@@ -363,8 +380,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                         yield return update;
                 }
 
-                modelCalls.AddRange(currentLoop.ModelCalls.Select(PriceCall));
-                executions.AddRange(currentLoop.Tools);
+                modelCalls.AddRange(currentLoop.ModelCalls.Select(StampCall));
+                executions.AddRange(currentLoop.Tools.Select(StampTool));
                 loop = null;
                 run = run with { Continuation = null, ToolRoundBudget = null };
                 if (streamingOutput)
@@ -387,8 +404,8 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
             Task SaveProgressAsync(CancellationToken token) => SaveRunAsync(session, run with
             {
                 Continuation = loop?.Progress, StageIndex = stageIndex, StageOutputs = stageOutputs.ToArray(),
-                Stages = stages.ToArray(), ModelCalls = [.. modelCalls, .. (loop?.ModelCalls ?? []).Select(PriceCall)],
-                Tools = [.. executions, .. (loop?.Tools ?? [])]
+                Stages = stages.ToArray(), ModelCalls = [.. modelCalls, .. (loop?.ModelCalls ?? []).Select(StampCall)],
+                Tools = [.. executions, .. (loop?.Tools ?? []).Select(StampTool)]
             }, token);
 
             history.Add(new AgentMessage("assistant", output));
@@ -412,7 +429,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                 {
                     var progress = loop?.Progress ?? run.Continuation;
                     var tools = loop is null && progress is not null
-                        ? run.Tools : executions.Concat(loop?.Tools ?? []).ToArray();
+                        ? run.Tools : executions.Concat((loop?.Tools ?? []).Select(StampTool)).ToArray();
                     if (progress is null) tools = tools.Select(MarkUnfinished).ToArray();
                     var status = ct.IsCancellationRequested ? "cancelled" : "interrupted";
                     if (progress is null && stages.Count > 0 && stages[^1].Status is "running" or "waiting_for_human")
@@ -423,7 +440,7 @@ public sealed class AgentRuntime(ISessionStore store, IEnumerable<ModelProviderR
                         Status = progress is null ? status : "running",
                         Continuation = progress, StageIndex = stageIndex, StageOutputs = stageOutputs.ToArray(),
                         Stages = stages.ToArray(), Tools = tools,
-                        ModelCalls = [.. modelCalls, .. (loop?.ModelCalls ?? []).Select(PriceCall)],
+                        ModelCalls = [.. modelCalls, .. (loop?.ModelCalls ?? []).Select(StampCall)],
                         Output = streamingOutput && loop is not null ? loop.Output : output,
                         EndedAt = DateTimeOffset.UtcNow
                     };

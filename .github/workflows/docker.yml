@@ -2,8 +2,8 @@ name: Build Web + HTTP image
 
 on:
   push:
-  pull_request:
-  workflow_dispatch:
+    tags:
+      - '**'
 
 permissions:
   contents: read

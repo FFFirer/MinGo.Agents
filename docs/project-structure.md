@@ -12,6 +12,24 @@ Server 引用 Harness、Providers 和 Tools。Embedded 引用 Harness 和 Provid
 
 工具的操作语义由实现维护。例如 WorkspaceTools 负责将文件操作限制在绑定目录中，并在编辑时核对版本。HarnessDefinition 使用稳定工具名表达场景权限。Research 和 Coding 共用读取实现，Coding 还允许编辑和检查。每个阶段只能从预设允许且宿主已提供的工具中选择。Research Brief 的撰写阶段工具集为空。所有会话绑定 Harness，只能调用执行计划允许且全局可用的工具。
 
+## 循环的数据与职责边界
+
+`AgentLoop(provider, model)` 在构造时接收固定依赖；`RunAsync(input, options, actions, resume, ct)` 只声明执行所需的输入与控制。可选部分使用默认值，不要求调用方构造空对象。
+
+| 类型 | 用途 |
+| --- | --- |
+| `AgentLoopInput` | 消息、可用工具及供应商会话关联所需的 SessionId |
+| `AgentLoopOptions` | 工具轮数、预算策略与推理强度 |
+| `AgentLoopActions` | 检查点保存、审批判断与读取追加指令等外部行为 |
+| `AgentLoopResume` | 恢复检查点及其首个待执行工具的可选审批决定；null 决定表示恢复时重新判断审批 |
+| `ToolContinuation` / `AgentLoopResult` | 可恢复进度与最终结果状态 |
+| `AgentLoopEvent` | 循环产生的执行事实，不携带 RunId、StageId |
+| `AgentEvent` | Harness 包装后对外发布的事件，补充运行和阶段标识 |
+
+RunId、StageId、计价不再作为参数传入循环。Harness 在发布事件及保存模型、工具记录时补充阶段归属并计价，包括检查点、暂停和中断保存路径。SessionId 保留在输入中，因为 Providers 使用它维持上游会话关联。取消令牌仍作为显式控制参数传递。
+
+这是 SDK 接口变更：直接使用旧 `AgentLoop.RunAsync` 的调用方需迁移到上述契约；应用侧 `AgentRuntime` 的事件接口保持原有格式。
+
 ## 目标模块与源码去向
 
 | 目标目录 | 从哪里迁入或扩展 | 职责与直接依赖 |
