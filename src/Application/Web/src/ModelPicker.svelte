@@ -5,7 +5,7 @@
   const items = $derived(models.map(model => {
     const levels = model.reasoningEfforts ?? [];
     const defaultEffort = model.defaultReasoningEffort ?? "";
-    const choices = [...new Set([defaultEffort, ...levels])];
+    const choices = [...new Set(levels.includes(defaultEffort) ? levels : [defaultEffort, ...levels])];
     return {
       ...model,
       options: levels.length ? choices.map(id => ({

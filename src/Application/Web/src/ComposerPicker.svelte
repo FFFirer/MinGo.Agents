@@ -4,8 +4,6 @@
   import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
   let { items, selectedId, disabled, onSelect, kind, label, searchLabel, describedBy, onAdd,
     selectedValue = "", selectionParts } = $props();
-  let expandedItemId = $state(null);
-  const expandedItem = $derived(items.find(item => item.id === expandedItemId));
   let open = $state.raw(false);
   function setOpen(value) { open = typeof value === "function" ? value(open) : value; }
   let query = $state.raw("");
@@ -31,17 +29,16 @@
   });
   function close(restoreFocus = false) {
     setOpen(false);
-    expandedItemId = null;
     setQuery("");
     if (restoreFocus) trigger?.focus();
   }
   function choose(item) {
-    if (item.options?.length) {
-      expandedItemId = item.id;
-      return;
+    if (kind === "model") {
+      if (item.id !== selectedId) onSelect(item.id);
+    } else {
+      onSelect(item.id);
+      close(true);
     }
-    onSelect(item.id);
-    close(true);
   }
   $effect(() => {
     void disabled;
@@ -80,7 +77,6 @@
     void expanded;
     void search;
     void root;
-    void expandedItem;
     return untrack(() => {
     if (!expanded) return;
     const initialFocus = search
@@ -102,8 +98,7 @@
     if (!expanded) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      if (expandedItem) expandedItemId = null;
-      else close(true);
+      close(true);
       return;
     }
     if (event.key === "Enter" && event.target === search && !event.isComposing) {
@@ -111,7 +106,7 @@
       root.querySelector(".model-picker-option")?.click();
       return;
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.target.type === "range" || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
     const options = [...root.querySelectorAll(".model-picker-option")];
     if (!options.length) return;
     event.preventDefault();
@@ -139,31 +134,50 @@
       {#if showDisclosure}<Icon name="chevron" />{/if}
     </button>
     <div class="model-picker-panel" id={panelId} role="group" aria-label={`${label}列表`} bind:this={panel} hidden={!expanded}>
-      {#if expandedItem}
-        <button type="button" class="model-picker-option" onclick={() => expandedItemId = null}>← 返回模型</button>
-        <div class="model-picker-results" role="group" aria-label={`${expandedItem.name}的推理强度`}>
-          {#each expandedItem.options as option (option.id)}
-            <button type="button" class="model-picker-option"
-              aria-pressed={expandedItem.id === selectedId && option.id === selectedValue}
-              onclick={() => { onSelect(expandedItem.id, option.id); close(true); }}>
-              <span>{option.name}{#if option.detail}<small class="picker-option-detail">{option.detail}</small>{/if}</span>
-              {#if expandedItem.id === selectedId && option.id === selectedValue}<Icon name="check" />{/if}
-            </button>
-          {/each}
-        </div>
-      {:else}
       {#if searchLabel}<input type="search" bind:this={search} placeholder={searchLabel} aria-label={searchLabel} value={query} oninput={event => setQuery(event.currentTarget.value)} />{/if}
-      <div class="model-picker-results">
+      <div class:model-picker-columns={kind === "model"}>
+      <div class="model-picker-results" role="group" aria-label={kind === "model" ? "模型" : label}>
         {#if !groups.size}<p role="status">{items.length ? `没有匹配的${label}。` : `没有可用${label}。`}</p>{/if}
         {#each [...groups] as [provider, entries] (provider)}<div role={provider ? "group" : undefined} aria-label={provider || undefined}>
           {#if provider}<h3>{provider}</h3>{/if}
-          {#each entries as model (model.id)}<button class="model-picker-option" type="button" aria-pressed={model.id === selectedId} onclick={() => choose(model)}>
-            <span>{model.name}{#if model.detail}<small class="picker-option-detail">{model.detail}</small>{/if}</span>
-            {#if model.options?.length}<Icon name="chevron" />{:else if model.id === selectedId}<Icon name="check" />{/if}
-          </button>{/each}
+          {#each entries as model (model.id)}
+              <button class="model-picker-option" type="button" aria-pressed={model.id === selectedId} onclick={() => choose(model)}>
+                <span>{model.name}{#if model.detail}<small class="picker-option-detail">{model.detail}</small>{/if}</span>
+                {#if model.id === selectedId}<Icon name="check" />{/if}
+              </button>
+          {/each}
         </div>{/each}
       </div>
+      {#if kind === "model"}
+        <div class="model-picker-efforts" role="group" aria-label="推理强度">
+          <span>推理强度</span>
+          {#if selected?.options?.length}
+            {@const options = selected.options}
+            {@const activeIndex = options.findIndex(option => option.id === selectedValue)}
+            {@const defaultIndex = options.findIndex(option => option.id === (selected.defaultReasoningEffort ?? ""))}
+            {@const index = activeIndex >= 0 ? activeIndex : Math.max(0, defaultIndex)}
+            {@const option = options[index]}
+            {@const valueLabel = option.detail ? `${option.name}（${option.detail}）` : option.name}
+            <div class="model-picker-effort-scale">
+              {#if options.length > 1}
+                <input type="range" min="0" max={options.length - 1} step="1" value={index}
+                  aria-label={`${selected.name} 的推理强度`} aria-orientation="vertical" aria-valuetext={valueLabel}
+                  oninput={event => onSelect(selected.id, options[event.currentTarget.valueAsNumber].id)} />
+              {/if}
+              <div class="model-picker-effort-stops">
+                {#each options.toReversed() as stop (stop.id)}
+                  <button type="button" aria-pressed={stop.id === option.id} onclick={() => onSelect(selected.id, stop.id)}>
+                    {stop.name}{#if stop.detail}（{stop.detail}）{/if}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {:else}
+            <small>{selected ? "不适用" : "请选择模型"}</small>
+          {/if}
+        </div>
       {/if}
+      </div>
       {#if onAdd}<button class="picker-add" type="button" onclick={() => { close(true); onAdd(); }}>
         <Icon name="plus" />新增工作区
       </button>{/if}

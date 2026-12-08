@@ -121,12 +121,19 @@ textarea { width: 100%; border: 0; resize: vertical; padding: .4rem; background:
 .model-picker-selection > span:last-child { color: #526c63; }
 .model-picker-chevron { flex: none; }
 .model-picker-panel { position: fixed; z-index: 2; top: 0; left: 0; width: max-content; min-width: min(var(--picker-available-width, 100vw), max(14rem, var(--picker-trigger-width, 0px))); max-width: min(var(--picker-preferred-width, 25rem), var(--picker-available-width, calc(100vw - 16px))); max-height: var(--picker-available-height, calc(100dvh - 16px)); overflow: auto; background: white; border: 1px solid #d1ded6; border-radius: .75rem; box-shadow: 0 .5rem 1.5rem #182b2820; padding: .5rem; }
-.model-picker-panel input { width: 100%; border: 1px solid #d1ded6; border-radius: .45rem; padding: .55rem .65rem; font: inherit; }
+.model-picker-panel input[type="search"] { width: 100%; border: 1px solid #d1ded6; border-radius: .45rem; padding: .55rem .65rem; font: inherit; }
 .model-picker-results { max-height: min(18rem, 42dvh); overflow-y: auto; margin-top: .25rem; }
 .model-picker-results h3 { font-size: .8rem; color: #49665e; margin: .5rem .5rem .2rem; overflow-wrap: anywhere; }
 .model-picker-results p { font-size: .9rem; margin: .65rem .5rem; }
 .model-picker-option { display: flex; justify-content: space-between; align-items: center; gap: .6rem; width: 100%; text-align: left; border-color: transparent; overflow-wrap: anywhere; }
 .model-picker-option[aria-pressed="true"] { background: #d6e8df; }
+.model-picker-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(5rem, max-content); gap: .5rem; margin-top: .5rem; }
+.model-picker-efforts { display: flex; flex-direction: column; align-items: center; gap: .5rem; border-inline-start: 1px solid #d1ded6; padding: .25rem .5rem; text-align: center; font-size: .85rem; }
+.model-picker-effort-scale { display: flex; align-items: stretch; gap: .25rem; }
+.model-picker-efforts input { writing-mode: vertical-lr; direction: rtl; block-size: 1.5rem; inline-size: auto; margin: .4rem 0; accent-color: #205f4e; }
+.model-picker-effort-stops { display: flex; flex-direction: column; gap: .15rem; }
+.model-picker-effort-stops button { padding: .25rem .4rem; text-align: start; }
+.model-picker-effort-stops button[aria-pressed="true"] { background: #d6e8df; font-weight: 600; }
 
 .icon { display: inline-block; width: 1em; height: 1em; flex: none; vertical-align: -.125em; }
 .icon + span, button .icon, .button-link .icon, .sidebar-link .icon { margin-inline-end: .3em; }
