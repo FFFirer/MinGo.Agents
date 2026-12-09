@@ -80,8 +80,15 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
 
     public (ModelRouteBinding Binding, IModelProvider Provider) BindRoute(string model, ModelRouteBinding? binding,
         bool preferTools, bool requireUnambiguous = false)
+        => Bind(model, binding, preferTools, requireUnambiguous, null);
+
+    public (ModelRouteBinding Binding, IModelProvider Provider) SelectRoute(string model, string? protocol, bool preferTools)
+        => Bind(model, null, preferTools, false, protocol);
+
+    private (ModelRouteBinding Binding, IModelProvider Provider) Bind(string model, ModelRouteBinding? binding,
+        bool preferTools, bool requireUnambiguous, string? protocolId)
     {
-        var selected = Select(model, binding?.Protocol, preferTools, requireUnambiguous && binding is null);
+        var selected = Select(model, binding?.Protocol ?? protocolId, preferTools, requireUnambiguous && binding is null);
         var protocol = Protocols[selected.Id];
         var uri = endpoint(selected.Id, model);
         var revision = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new

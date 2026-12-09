@@ -23,12 +23,15 @@ public sealed record ModelRequest(Guid SessionId, string? SystemPrompt, IReadOnl
 
 public sealed record AgentModel(string Id, string Provider, string Name)
 {
+    public IReadOnlyList<AgentModelProtocol> Protocols { get; init; } = [];
     public int? ContextWindow { get; init; }
     public int? MaxOutputTokens { get; init; }
     public string ContextSource { get; init; } = "application_default";
     public IReadOnlyList<string> ReasoningEfforts { get; init; } = [];
     public string? DefaultReasoningEffort { get; init; }
 }
+public sealed record AgentModelProtocol(string Id, IReadOnlyList<string> ReasoningEfforts, string? DefaultReasoningEffort,
+    int? ContextWindow, int? MaxOutputTokens);
 public interface IModelProvider
 {
     ModelContextLimits? ContextLimits => null;

@@ -9,7 +9,7 @@ using MinGo.Agents.Core;
 internal static class AgentApi
 {
     private sealed record ContextConfiguration(int? ContextTokens, int? OutputTokens);
-    private sealed record ModelConfiguration(string ModelId, string? ReasoningEffort);
+    private sealed record ModelConfiguration(string ModelId, string? ReasoningEffort, string? Protocol);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static void MapAgentApi(this WebApplication app)
@@ -230,7 +230,7 @@ internal static class AgentApi
         {
             try {
                 if (string.IsNullOrWhiteSpace(request.ModelId)) return Results.BadRequest();
-                return await agent.ConfigureModelAsync(id, request.ModelId, request.ReasoningEffort, ct) is { } session
+                return await agent.ConfigureModelAsync(id, request.ModelId, request.ReasoningEffort, request.Protocol, ct) is { } session
                     ? Results.Ok(PublicSession(session)) : Results.NotFound();
             }
             catch (SessionBusyException) { return Busy(); }

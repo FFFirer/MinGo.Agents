@@ -34,11 +34,14 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
         }
     }
     public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, CancellationToken ct = default)
+        => ConfigureModelAsync(id, modelId, reasoningEffort, null, ct);
+
+    public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol, CancellationToken ct = default)
     {
         lock (gate)
         {
             if (active.ContainsKey(id)) throw new SessionBusyException();
-            return agent.ConfigureModelAsync(id, modelId, reasoningEffort, ct);
+            return agent.ConfigureModelAsync(id, modelId, reasoningEffort, protocol, ct);
         }
     }
     public bool IsRunning(Guid id)

@@ -166,6 +166,8 @@ internal sealed class ProviderSettings
                         ? configuredEffort : preferred?.DefaultReasoningEffort;
                     return new AgentModel($"{id}/{m.Id}", id, m.Id)
                     {
+                        Protocols = routes.Select(p => new AgentModelProtocol(p.Id, p.ReasoningEfforts ?? [], p.DefaultReasoningEffort,
+                            p.ContextWindow, p.MaxOutputTokens)).ToArray(),
                         ContextWindow = preferred?.ContextWindow,
                         MaxOutputTokens = preferred?.MaxOutputTokens,
                         ContextSource = preferred?.ContextWindow is null ? "application_default" : "model_configuration",

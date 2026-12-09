@@ -78,6 +78,34 @@ internal static class ContextContracts
         await switchStore.CommitAsync(pending with { Runs = [new(Guid.NewGuid(), "a", "task", DateTimeOffset.UtcNow, "paused", [])] }, pending.Revision, default);
         await Reject<SessionBusyException>(() => switching.ConfigureModelAsync(switchSession.Id, "b", null));
 
+        var workspaceId = Guid.NewGuid();
+        var workspaceCalls = 0;
+        var workspaceTool = new AgentTool(new("workspace_read", "bound workspace read", JsonSerializer.SerializeToElement(new { type = "object" })),
+            (_, _) => { workspaceCalls++; return ValueTask.FromResult("bound evidence"); });
+        foreach (var mode in new[] { "unbound", "disabled", "enabled", "restored" })
+        {
+            var workspaceProvider = new Probe([new("assistant", "") { Calls = [new("workspace", "workspace_read", "{}")] }, new("assistant", "ok")]);
+            var workspaceRuntime = new AgentRuntime(new InMemorySessionStore(), [new("fake", workspaceProvider)], [new("a", "fake", "a")],
+                tools: [], harnesses: [new("coding", "Coding", "", ["workspace_read"], 2)],
+                options: new() { WorkspaceTools = id => id == workspaceId && mode != "disabled" ? [workspaceTool] : [] });
+            var ws = await workspaceRuntime.CreateAsync("a", null, "coding", mode == "unbound" ? null : workspaceId);
+            await Drain(workspaceRuntime.RunAsync(ws.Id, "read"));
+            var execution = (await workspaceRuntime.GetAsync(ws.Id))!.Runs.Single().Tools.Single();
+            Require(execution.Status == (mode is "enabled" or "restored" ? "completed" : "failed"), "Workspace authorization fell back or ignored disabled state.");
+        }
+        Require(workspaceCalls == 2, "Unavailable workspace tool executed.");
+
+        var blocking = new BlockingModel();
+        var busyRuntime = new AgentRuntime(new InMemorySessionStore(), [new("fake", blocking)],
+            [new("a", "fake", "a"), new("b", "fake", "b")], tools: [], harnesses: [new("general", "General", "", [], 0)]);
+        var busySession = await busyRuntime.CreateAsync("a", null, "general");
+        var activeRun = Task.Run(() => Drain(busyRuntime.RunAsync(busySession.Id, "hold")));
+        try {
+            await blocking.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Reject<SessionBusyException>(() => busyRuntime.ConfigureModelAsync(busySession.Id, "b", null));
+        } finally { blocking.Release.TrySetResult(); await activeRun.WaitAsync(TimeSpan.FromSeconds(5)); }
+        Require((await busyRuntime.GetAsync(busySession.Id))!.Runs.Single().ModelId == "a", "Running model snapshot changed.");
+
         foreach (var excessive in new[] { false, true })
         {
             var upstream = new Probe([new("assistant", "ok")]);
@@ -117,5 +145,12 @@ internal static class ContextContracts
             }
             return Task.FromResult(reply);
         }
+    }
+    private sealed class BlockingModel : IModelProvider
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? delta, CancellationToken ct)
+        { Entered.TrySetResult(); await Release.Task.WaitAsync(ct); return new("assistant", "ok"); }
     }
 }

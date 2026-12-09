@@ -90,6 +90,9 @@ public sealed class AgentRuntime
     }
 
     public async Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, CancellationToken ct = default)
+        => await ConfigureModelAsync(id, modelId, reasoningEffort, null, ct);
+
+    public async Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol, CancellationToken ct = default)
     {
         using var operation = operations.Enter(id);
         var session = await store.GetAsync(id, ct);
@@ -99,13 +102,24 @@ public sealed class AgentRuntime
         if (!registrations.Catalog.Models.TryGetValue(modelId, out var model))
             throw new ArgumentException("Unknown model.");
         var preferences = session.ModelPreferences.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
-        preferences[session.ModelId] = new(session.ReasoningEffort, session.ContextLimits, session.Route);
+        var currentRoute = session.Route;
+        if (currentRoute is null && registrations.Catalog.Models.TryGetValue(session.ModelId, out var currentModel))
+            currentRoute = registrations.Catalog.Providers[currentModel.Provider].Resolver?
+                .SelectRoute(currentModel.Name, null, session.Plan.ToolNames.Count > 0).Binding;
+        preferences[session.ModelId] = new(session.ReasoningEffort, session.ContextLimits, currentRoute);
+        static string Key(string model, string? route) => System.Text.Json.JsonSerializer.Serialize(new[] { model, route ?? "" });
+        preferences[Key(session.ModelId, currentRoute?.Protocol)] = preferences[session.ModelId];
         preferences.TryGetValue(modelId, out var saved);
-        var effort = reasoningEffort ?? saved?.ReasoningEffort ?? model.DefaultReasoningEffort;
-        if (effort is not null && !model.ReasoningEfforts.Contains(effort))
-            throw new ArgumentException("Unsupported reasoning effort.");
         var registration = registrations.Catalog.Providers[model.Provider];
-        var bound = registration.Resolver?.BindRoute(model.Name, saved?.Route, session.Plan.ToolNames.Count > 0);
+        if (registration.Resolver is null && protocol is not null) throw new ArgumentException("Protocol selection is unsupported.");
+        var bound = registration.Resolver?.SelectRoute(model.Name, protocol ?? saved?.Route?.Protocol, session.Plan.ToolNames.Count > 0);
+        if (!preferences.TryGetValue(Key(modelId, bound?.Binding.Protocol), out var matching))
+            matching = saved?.Route?.Protocol == bound?.Binding.Protocol ? saved : null;
+        saved = matching;
+        var profile = model.Protocols.FirstOrDefault(p => p.Id == bound?.Binding.Protocol);
+        var effort = reasoningEffort ?? saved?.ReasoningEffort ?? profile?.DefaultReasoningEffort ?? model.DefaultReasoningEffort;
+        if (effort is not null && !(profile?.ReasoningEfforts ?? model.ReasoningEfforts).Contains(effort))
+            throw new ArgumentException("Unsupported reasoning effort.");
         var maximum = bound?.Provider.ContextLimits ?? registration.Provider?.ContextLimits ?? ModelContextLimits.Default;
         var limits = saved?.ContextLimits;
         if (limits is not null && (limits.WindowTokens > maximum.WindowTokens || limits.ReservedOutputTokens > maximum.ReservedOutputTokens))
