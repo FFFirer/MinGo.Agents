@@ -13,4 +13,7 @@ public sealed record AgentSession(Guid Id, string Title, string ModelId,
     public ModelContextLimits? ContextLimits { get; init; }
     public Guid? WorkspaceId { get; init; }
     public ModelRouteBinding? Route { get; init; }
+    public IReadOnlyDictionary<string, SessionModelPreference> ModelPreferences { get; init; } = new Dictionary<string, SessionModelPreference>();
 }
+
+public sealed record SessionModelPreference(string? ReasoningEffort, ModelContextLimits? ContextLimits, ModelRouteBinding? Route);

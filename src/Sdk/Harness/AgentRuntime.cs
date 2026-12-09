@@ -89,6 +89,33 @@ public sealed class AgentRuntime
         return await store.CommitAsync(session with { ContextLimits = limits, UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, ct);
     }
 
+    public async Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, CancellationToken ct = default)
+    {
+        using var operation = operations.Enter(id);
+        var session = await store.GetAsync(id, ct);
+        if (session is null) return null;
+        if (session.Runs.Any(run => RecoverInterrupted(run).Status is "paused" or "waiting_for_human"))
+            throw new SessionBusyException();
+        if (!registrations.Catalog.Models.TryGetValue(modelId, out var model))
+            throw new ArgumentException("Unknown model.");
+        var preferences = session.ModelPreferences.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+        preferences[session.ModelId] = new(session.ReasoningEffort, session.ContextLimits, session.Route);
+        preferences.TryGetValue(modelId, out var saved);
+        var effort = reasoningEffort ?? saved?.ReasoningEffort ?? model.DefaultReasoningEffort;
+        if (effort is not null && !model.ReasoningEfforts.Contains(effort))
+            throw new ArgumentException("Unsupported reasoning effort.");
+        var registration = registrations.Catalog.Providers[model.Provider];
+        var bound = registration.Resolver?.BindRoute(model.Name, saved?.Route, session.Plan.ToolNames.Count > 0);
+        var maximum = bound?.Provider.ContextLimits ?? registration.Provider?.ContextLimits ?? ModelContextLimits.Default;
+        var limits = saved?.ContextLimits;
+        if (limits is not null && (limits.WindowTokens > maximum.WindowTokens || limits.ReservedOutputTokens > maximum.ReservedOutputTokens))
+            throw new ArgumentException("Saved context budget exceeds model limits.");
+        return await store.CommitAsync(session with {
+            ModelId = modelId, ReasoningEffort = effort, ContextLimits = limits,
+            Route = bound?.Binding, ModelPreferences = preferences, UpdatedAt = DateTimeOffset.UtcNow
+        }, session.Revision, ct);
+    }
+
     public async Task<AgentSession?> RenameAsync(Guid id, string title, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);

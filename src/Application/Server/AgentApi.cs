@@ -9,6 +9,7 @@ using MinGo.Agents.Core;
 internal static class AgentApi
 {
     private sealed record ContextConfiguration(int? ContextTokens, int? OutputTokens);
+    private sealed record ModelConfiguration(string ModelId, string? ReasoningEffort);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static void MapAgentApi(this WebApplication app)
@@ -225,6 +226,17 @@ internal static class AgentApi
             catch (SessionBusyException) { return Busy(); }
         });
 
+        api.MapPatch("/sessions/{id:guid}/model", async (Guid id, ModelConfiguration request, RunHost agent, CancellationToken ct) =>
+        {
+            try {
+                if (string.IsNullOrWhiteSpace(request.ModelId)) return Results.BadRequest();
+                return await agent.ConfigureModelAsync(id, request.ModelId, request.ReasoningEffort, ct) is { } session
+                    ? Results.Ok(PublicSession(session)) : Results.NotFound();
+            }
+            catch (SessionBusyException) { return Busy(); }
+            catch (ArgumentException) { return Results.BadRequest(new { message = "请选择可用模型、推理强度和预算。" }); }
+            catch (InvalidOperationException) { return Results.Conflict(new { message = "模型协议已变更，请检查模型配置。" }); }
+        });
         api.MapPatch("/sessions/{id:guid}/configuration", async (Guid id, ContextConfiguration request, RunHost agent, CancellationToken ct) =>
         {
             try

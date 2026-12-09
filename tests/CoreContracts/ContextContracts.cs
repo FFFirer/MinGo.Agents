@@ -61,6 +61,23 @@ internal static class ContextContracts
                 "Budget or diagnostics did not survive store reopen.");
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+        var switchStore = new InMemorySessionStore();
+        var switching = new AgentRuntime(switchStore, [new("fake", new Probe([new("assistant", "ok")]))],
+            [new("a", "fake", "a") { ReasoningEfforts = ["high"] }, new("b", "fake", "b")],
+            tools: [], harnesses: [new("general", "General", "", [], 0)]);
+        var switchSession = await switching.CreateAsync("a", null, "general", reasoningEffort: "high");
+        await switching.ConfigureContextAsync(switchSession.Id, new(2048, 256));
+        var switched = await switching.ConfigureModelAsync(switchSession.Id, "b", null);
+        Require(switched!.ModelId == "b" && switched.ContextLimits is null && switched.ReasoningEffort is null, "Model settings leaked to another model.");
+        switched = await switching.ConfigureModelAsync(switchSession.Id, "a", null);
+        Require(switched!.ReasoningEffort == "high" && switched.ContextLimits == new ModelContextLimits(2048, 256), "Returning to model lost its preferences.");
+        await Reject<ArgumentException>(() => switching.ConfigureModelAsync(switchSession.Id, "missing", null));
+        await Reject<ArgumentException>(() => switching.ConfigureModelAsync(switchSession.Id, "b", "high"));
+        Require((await switching.GetAsync(switchSession.Id))!.ModelId == "a", "Rejected selection changed the session.");
+        var pending = (await switching.GetAsync(switchSession.Id))!;
+        await switchStore.CommitAsync(pending with { Runs = [new(Guid.NewGuid(), "a", "task", DateTimeOffset.UtcNow, "paused", [])] }, pending.Revision, default);
+        await Reject<SessionBusyException>(() => switching.ConfigureModelAsync(switchSession.Id, "b", null));
+
         foreach (var excessive in new[] { false, true })
         {
             var upstream = new Probe([new("assistant", "ok")]);
