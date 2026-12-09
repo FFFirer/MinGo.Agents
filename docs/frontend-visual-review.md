@@ -26,11 +26,11 @@
 
 ## 复核证据
 
-原图、Web2 图和差异图： [artifacts/web2-visual](../artifacts/web2-visual)。每组命名为 `<场景>-original.png`、`<场景>-web2.png`、`<场景>-diff.png`。
+原图、Web2 图和差异图： [.artifacts/web2-visual](../.artifacts/web2-visual)。每组命名为 `<场景>-original.png`、`<场景>-web2.png`、`<场景>-diff.png`。
 
-机器指标：[metrics.json](../artifacts/web2-visual/metrics.json)。重算命令：`python artifacts/web2-visual/compare.py`（需 Pillow）。
+机器指标：[metrics.json](../.artifacts/web2-visual/metrics.json)。重算命令：`python .artifacts/web2-visual/compare.py`（需 Pillow）。
 
-示例：[桌面聊天](../artifacts/web2-visual/chat-web2.png)、[模型选择器](../artifacts/web2-visual/model-picker-web2.png)、[移动抽屉](../artifacts/web2-visual/mobile-navigation-web2.png)。
+示例：[桌面聊天](../.artifacts/web2-visual/chat-web2.png)、[模型选择器](../.artifacts/web2-visual/model-picker-web2.png)、[移动抽屉](../.artifacts/web2-visual/mobile-navigation-web2.png)。
 
 ## 构建验证
 

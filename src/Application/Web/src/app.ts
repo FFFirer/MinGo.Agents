@@ -26,7 +26,7 @@ let displayedId;
 
 function view(id) {
   if (!views.has(id))
-    views.set(id, { session: null, draft: "", attempts: [], workspaceId: "" });
+    views.set(id, { session: null, draft: "", attempts: [], workspaceId: "", harnessId: harnesses[0]?.harnessId });
   return views.get(id);
 }
 
@@ -85,7 +85,6 @@ function syncControls() {
     disabled: busy || state.session?.runs?.some(run => ["paused", "waiting_for_human"].includes(run.status)),
     selectedProtocol: state.session?.route?.protocol,
     contextTokens: state.session?.contextLimits?.windowTokens ?? (!existing ? state.contextByModel?.[selectedModelId] : undefined) ?? models.find(m => m.id === state.session?.modelId)?.protocols?.find(p => p.id === state.session?.route?.protocol)?.contextWindow,
-    onProtocol: existing ? protocol => changeModel(state.session.modelId, undefined, protocol) : undefined,
     onContext: async tokens => {
       if (!existing) {
         state.contextByModel ??= {};
@@ -108,14 +107,14 @@ function syncControls() {
     },
     onSelect: changeModel,
   });
-  async function changeModel(id, effort, protocol = undefined) {
+  async function changeModel(id, effort) {
       if (existing) {
         const sessionId = activeId;
         state.action = true;
         show(state);
         try {
           state.session = await json(`/sessions/${encodeURIComponent(sessionId)}/model`, "PATCH", {
-            modelId: id, reasoningEffort: effort || null, protocol,
+            modelId: id, reasoningEffort: effort || null,
           });
           state.feedback = { text: "模型配置已保存，下次运行生效。", level: "success" };
           void refreshSessions().catch(() => {});
@@ -129,7 +128,6 @@ function syncControls() {
   }
   const harnessId = existing ? state.session?.harnessId : state.harnessId;
   const harness = harnesses.find((item) => item.harnessId === harnessId);
-  el("prompt").disabled = !existing && !harness;
   el("empty-title").textContent =
     existing || harness ? "今天想聊什么？" : "从侧栏新建会话";
   const workspaceSelect = el("workspace-select");
@@ -876,6 +874,7 @@ export async function startChat(page) {
   void json("/harnesses")
     .then((items) => {
       harnesses = items;
+      view(null).harnessId ??= items[0]?.harnessId;
       menu.replaceChildren(
         ...items.map((item, index) => {
           const option = document.createElement("button");

@@ -55,7 +55,17 @@ export default function SessionContext(p: {
     finally { setCompressing(false); onBusy(false); void refresh(); }
   }
   return <Show when={p.sessionId}><details class="session-context" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>上下文窗口 <span>{budget() ? `${percent()}%` : loading() ? "读取中…" : "暂不可用"}</span></summary>
+    <summary>
+      <span>上下文窗口</span>
+      <span class="session-context-usage" classList={{ "context-warning": percent() >= 80, "context-full": percent() >= 100 }}>
+        <Show when={budget()}>
+          <progress class="session-context-meter" max={100} value={Math.min(100, percent())}
+            aria-label="上下文占用" aria-valuetext={`${percent()}%，${budget()?.estimatedInputTokens} / ${budget()?.windowTokens} tokens`}
+            title={`${budget()?.estimatedInputTokens} / ${budget()?.windowTokens} tokens（本地估算）`} />
+        </Show>
+        <span class="session-context-percent">{budget() ? `${percent()}%` : loading() ? "读取中…" : "暂不可用"}</span>
+      </span>
+    </summary>
     <div class="session-context-panel" aria-busy={loading() || compressing()}>
       <p>当前会话下一次请求的基础快照，不含未发送草稿及执行中的临时内容。Token 为本地估算。</p>
       <Show when={budget()}>

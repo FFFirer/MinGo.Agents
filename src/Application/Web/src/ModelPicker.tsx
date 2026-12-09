@@ -1,5 +1,5 @@
 import { createViewState, effect } from "./view-state.ts";
-import { createEffect, onCleanup, Show, For } from "solid-js";
+import { createEffect, onCleanup, Show } from "solid-js";
 
 import ComposerPicker from "./ComposerPicker.tsx";
 import ContextScale from "./ContextScale.tsx";
@@ -12,7 +12,6 @@ export default function ModelPicker(props: {
   selectedProtocol?: string;
   contextTokens?: number;
   onContext?: (tokens: number) => void;
-  onProtocol?: (protocol: string) => void;
   onSelect: (id: string, effort?: string) => void;
 }) {
   const { raw, state } = createViewState();
@@ -83,13 +82,7 @@ export default function ModelPicker(props: {
             disabled={props.disabled} onSelect={tokens => props.onContext?.(tokens)} />
         </Show>
       </ComposerPicker>
-      <Show when={props.onProtocol && state.selectedModel?.protocols?.length}>
-        <label>调用协议 <select aria-label="调用协议" disabled={props.disabled} value={props.selectedProtocol ?? ""}
-          onChange={e => props.onProtocol?.(e.currentTarget.value)}>
-          <option value="" disabled>默认协议（首次运行绑定）</option>
-          <For each={state.selectedModel?.protocols}>{(protocol: any) => <option value={protocol.id}>{protocol.id}</option>}</For>
-        </select></label>
-      </Show>
+
     </>
   );
 }

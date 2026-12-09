@@ -973,8 +973,18 @@ button .icon,
 .composer-attachment-info small { color: var(--ui-muted); font-size: .75rem; }
 .composer-attachment-remove { flex: none; padding: .25rem; display: grid; place-items: center; }
 .composer-attachment-remove .icon { margin: 0; }
-.session-context { margin-top: .5rem; font-size: .8rem; color: var(--ui-muted); }
-.session-context > summary { cursor: pointer; display: flex; justify-content: space-between; padding: .35rem .5rem; border-radius: .5rem; }
+.composer-context-footer { margin-top: .4rem; padding-inline: .45rem; }
+.composer-context-footer #harness-status { text-align: start; }
+.session-context { font-size: .8rem; color: var(--ui-muted); }
+.session-context > summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .35rem .25rem; border-radius: .5rem; }
+.session-context-usage { --context-color: var(--ui-accent); display: inline-flex; align-items: center; gap: .5rem; color: var(--context-color); }
+.session-context-usage.context-warning { --context-color: var(--ui-warning); }
+.session-context-usage.context-full { --context-color: var(--ui-danger); }
+.session-context-percent { min-width: 3ch; text-align: end; font-variant-numeric: tabular-nums; }
+.session-context-meter { appearance: none; width: clamp(3rem, 12vw, 6rem); height: .4rem; border: 0; border-radius: 1rem; overflow: hidden; background: var(--ui-divider); color: var(--context-color); }
+.session-context-meter::-webkit-progress-bar { background: var(--ui-divider); border-radius: inherit; }
+.session-context-meter::-webkit-progress-value { background: var(--context-color); border-radius: inherit; }
+.session-context-meter::-moz-progress-bar { background: var(--context-color); border-radius: inherit; }
 .session-context > summary:hover { background: var(--ui-subtle); }
 .session-context summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .session-context-panel { padding: .8rem; margin-top: .4rem; border: 1px solid var(--ui-divider); border-radius: .8rem; background: var(--ui-subtle); }

@@ -90,11 +90,9 @@ export default function ChatPage(p: {
 
           {" "}
           <textarea
-            disabled
             name="text"
             id="prompt"
             aria-label="消息"
-            placeholder="输入消息，Enter 发送，Shift + Enter 换行"
             maxLength={32000}
             rows={3}
           ></textarea>{" "}
@@ -114,11 +112,13 @@ export default function ChatPage(p: {
               <Icon name="send" />
             </Button>{" "}
           </div>{" "}
-          <div id="run-rules" hidden></div>{" "}
-          <div id="steering-status" role="status" hidden></div>{" "}
-          <div id="harness-status" role="status"></div>{" "}
-          <div id="session-context"></div>
         </form>{" "}
+        <div class="composer-context-footer">
+          <div id="session-context"></div>
+          <div id="run-rules" hidden></div>
+          <div id="steering-status" role="status" hidden></div>
+          <div id="harness-status" role="status"></div>
+        </div>
       </footer>{" "}
     </main>
   );

@@ -39,4 +39,4 @@ SolidJS + TypeScript + daisyUI 可以保留原版 DOM、Layout、交互和颜色
 
 ## 证据
 
-见 [视觉报告](frontend-visual-review.md)、`artifacts/web2-visual/metrics.json` 和对应原版、Web2、差异截图。视觉核对使用 agent-browser；像素计算使用 Pillow。
+见 [视觉报告](frontend-visual-review.md)、`.artifacts/web2-visual/metrics.json` 和对应原版、Web2、差异截图。视觉核对使用 agent-browser；像素计算使用 Pillow。
