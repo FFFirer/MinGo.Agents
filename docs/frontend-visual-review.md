@@ -35,3 +35,7 @@
 ## 构建验证
 
 `npm run build --prefix src/Application/Web2` 通过，包含 `tsc --noEmit`。后端接口和旧 Web 未修改。
+
+## 正式替换后的入口
+
+原 Web2 已迁至 `src/Application/Web`，旧 Svelte Web 已删除。当前验证命令为 `npm run build --prefix src/Application/Web`，开发端口恢复为 5173。上面的目录、端口和截图命名记录的是迁移实验时的两版对照。

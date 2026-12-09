@@ -53,6 +53,7 @@ export default function AgentMessage(props: any) {
       >
         <article class="message user" aria-label="你">
           {props.text}
+          <For each={props.attachments ?? []}>{(file: any) => <p>附件：{file.name} · {file.mediaType}</p>}</For>
         </article>
       </Show>
     </>

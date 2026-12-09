@@ -1,4 +1,6 @@
 import Button from "./Button.tsx";
+import AppearancePage, { applyAppearance } from "./AppearancePage.tsx";
+import PwaActions from "./PwaActions.tsx";
 import { render } from "solid-js/web";
 import { Show, Switch, Match, onMount } from "solid-js";
 import Layout, { Route } from "./Layout.tsx";
@@ -12,7 +14,11 @@ import WorkflowsPage from "./WorkflowsPage.tsx";
 import UsagePage from "./UsagePage.tsx";
 import { confirmation, finishConfirmation, notice } from "./notifications.ts";
 import "./style.css";
+import "./appearance.css";
 const page: Route = resolvePage(location.pathname);
+applyAppearance();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyAppearance);
+window.addEventListener("storage", applyAppearance);
 const title = page.kind.startsWith("provider")
   ? page.kind === "provider-list"
     ? "模型提供商"
@@ -21,6 +27,7 @@ const title = page.kind.startsWith("provider")
       : "编辑提供商"
   : ({
       tools: "工具清单",
+      appearance: "外观",
       workspaces: "工作区",
       harnesses: "Harness 清单",
       workflows: "工作流",
@@ -43,7 +50,7 @@ function App() {
             fallback={
               <Show
                 when={
-                  page.kind.startsWith("provider-") || page.kind === "missing"
+                  page.kind.startsWith("provider-") || page.kind === "missing" || page.kind === "appearance"
                 }
                 fallback={
                   <Switch>
@@ -91,6 +98,7 @@ function App() {
                     </Show>
                   </div>
                   <Switch>
+                    <Match when={page.kind === "appearance"}><AppearancePage /><p>安装应用：支持时会显示安装按钮，也可使用浏览器菜单中的“安装应用”或“添加到主屏幕”。</p></Match>
                     <Match when={page.kind.startsWith("provider-")}>
                       <div id="settings-status" class="feedback">
                         <span role="status" />
@@ -124,6 +132,7 @@ function App() {
           </Show>
         )}
       </Layout>
+      <PwaActions />
       <Show when={notice()}>
         <div class="toast toast-end">
           <div role="status">{notice()}</div>

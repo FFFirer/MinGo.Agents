@@ -1,6 +1,8 @@
 # Web2 前端迁移 spike
 
-日期：2026-12-09。基准：`src/Application/Web`，目标：`src/Application/Web2`。
+日期：2026-12-09。实验时基准：旧 Svelte `src/Application/Web`，目标：`src/Application/Web2`。
+
+迁移已完成：原 Web2 已移至 `src/Application/Web`，替换旧 Svelte 前端；当前构建命令为 `npm run build --prefix src/Application/Web`。下文保留实验时命名，作为历史记录。
 
 ## 验证目标与结论
 

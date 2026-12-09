@@ -58,7 +58,8 @@ export default function ToolActivity(props: any) {
                       <div class="tool-call-details">
                         {" "}
                         <div>参数</div> <pre>{tool.call.arguments || "—"}</pre>{" "}
-                        <div>结果</div> <pre>{tool.result || "—"}</pre>{" "}
+                        <div>结果</div> <pre>{tool.result?.slice(0, 4000) || "—"}</pre>{" "}
+                        <Show when={tool.result?.length > 4000}><p>仅显示前 4,000 字符，完整结果可在单轮 Inspect 中分页读取。</p></Show>
                       </div>{" "}
                     </details>{" "}
                   </li>

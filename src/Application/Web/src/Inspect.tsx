@@ -1,5 +1,7 @@
 import { createViewState, effect } from "./view-state.ts";
 import Button from "./Button.tsx";
+import ContextDiagnostics from "./ContextDiagnostics.tsx";
+import ToolResultView from "./ToolResultView.tsx";
 import { createEffect, onCleanup, Show, For } from "solid-js";
 
 import { json } from "./api.ts";
@@ -68,6 +70,7 @@ export default function Inspect(props: any) {
     return "结果未知";
   }
   state.run = null;
+  state.refreshRevision = 0;
   function setRun(value) {
     state.run = typeof value === "function" ? value(state.run) : value;
   }
@@ -76,6 +79,7 @@ export default function Inspect(props: any) {
     state.error = typeof value === "function" ? value(state.error) : value;
   }
   effect(() => {
+    void state.refreshRevision;
     void props.target.session;
     void props.target.run;
     return untrack(() => {
@@ -105,6 +109,7 @@ export default function Inspect(props: any) {
         {" "}
         <header>
           <h2>单轮 Inspect</h2>
+          <Button onClick={() => state.refreshRevision++}>刷新</Button>
           <Button onClick={props.close}>关闭</Button>
         </header>{" "}
         <Show
@@ -315,6 +320,7 @@ export default function Inspect(props: any) {
                                     {n(call.contextBudget.windowTokens)} tokens
                                   </p>
                                 </Show>{" "}
+                                <ContextDiagnostics projection={call.contextProjection} />
                                 <Show when={call.repeatedToolRound}>
                                   <p>连续两轮工具操作及结果相同</p>
                                 </Show>{" "}
@@ -354,10 +360,12 @@ export default function Inspect(props: any) {
                                           {time(tool.startedAt)} →{" "}
                                           {time(tool.endedAt)}
                                         </p>{" "}
+                                        <ToolResultView session={props.target.session} run={props.target.run} reference={tool.call.id} />
                                         <h3>参数</h3>
                                         <pre>{tool.call.arguments}</pre>{" "}
                                         <h3>结果</h3>
-                                        <pre>{tool.result ?? "—"}</pre>{" "}
+                                        <pre>{tool.result?.slice(0, 4000) ?? "—"}</pre>{" "}
+                                        <Show when={tool.result?.length > 4000}><p>仅显示前 4,000 字符，展开分页读取查看完整结果。</p></Show>
                                       </details>
                                     </>
                                   );

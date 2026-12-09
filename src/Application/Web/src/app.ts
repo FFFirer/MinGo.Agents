@@ -1,5 +1,7 @@
 import { renderComponent } from "./render-component.tsx";
 import ModelPicker from "./ModelPicker.tsx";
+import ContextSettings from "./ContextSettings.tsx";
+import AttachmentPicker from "./AttachmentPicker.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
 import Transcript from "./Transcript.tsx";
 import { el, json, request } from "./api.ts";
@@ -61,6 +63,20 @@ function syncControls() {
   const state = view(activeId);
   const busy = Boolean(state.loading || state.action || state.turn);
   const existing = activeId !== null;
+  renderComponent(el("attachment-picker"), AttachmentPicker, {
+    files: state.attachments ?? [], disabled: busy || state.uploading,
+    allowed: (() => { const model = models.find(m => m.id === (state.session?.modelId ?? selectedModelId)); return (model?.protocols?.find(p => p.id === state.session?.route?.protocol) ?? model?.protocols?.[0])?.inputModalities ?? ["text"]; })(),
+    onChange: files => { state.attachments = files; show(state); },
+    onBusy: uploading => { state.uploading = uploading; show(state); },
+  });
+  renderComponent(el("context-settings"), ContextSettings, {
+    session: state.session,
+    model: (() => { const model = models.find(model => model.id === state.session?.modelId); return {
+      ...model, ...model?.protocols?.find(p => p.id === state.session?.route?.protocol),
+    }; })(),
+    disabled: busy || state.session?.runs?.some(run => ["paused", "waiting_for_human"].includes(run.status)),
+    onSaved: session => { state.session = session; show(state); },
+  });
   if (busy || !existing) el("rename-form").hidden = true;
   renderComponent(el("models"), ModelPicker, {
     models,
@@ -68,13 +84,31 @@ function syncControls() {
     selectedEffort: existing
       ? (state.session?.reasoningEffort ?? null)
       : selectedReasoningEffort,
-    disabled: busy || existing,
-    onSelect: (id, effort) => {
+    disabled: busy || state.session?.runs?.some(run => ["paused", "waiting_for_human"].includes(run.status)),
+    selectedProtocol: state.session?.route?.protocol,
+    contextTokens: state.session?.contextLimits?.windowTokens ?? models.find(m => m.id === state.session?.modelId)?.protocols?.find(p => p.id === state.session?.route?.protocol)?.contextWindow,
+    onProtocol: existing ? protocol => changeModel(state.session.modelId, undefined, protocol) : undefined,
+    onSelect: changeModel,
+  });
+  async function changeModel(id, effort, protocol = undefined) {
+      if (existing) {
+        const sessionId = activeId;
+        state.action = true;
+        show(state);
+        try {
+          state.session = await json(`/sessions/${encodeURIComponent(sessionId)}/model`, "PATCH", {
+            modelId: id, reasoningEffort: effort || null, protocol,
+          });
+          state.feedback = { text: "模型配置已保存，下次运行生效。", level: "success" };
+          void refreshSessions().catch(() => {});
+        } catch (error) { state.feedback = { text: error.message, level: "error" }; }
+        finally { state.action = false; show(state); }
+        return;
+      }
       selectedModelId = id;
       selectedReasoningEffort = effort;
       syncControls();
-    },
-  });
+  }
   const harnessId = existing ? state.session?.harnessId : state.harnessId;
   const harness = harnesses.find((item) => item.harnessId === harnessId);
   el("prompt").disabled = !existing && !harness;
@@ -109,13 +143,15 @@ function syncControls() {
     },
   );
   el("harness-status").textContent =
-    !workspaceSelect.hidden && workspaceId && !workspace
-      ? "工作区不可用"
+    !workspaceSelect.hidden && workspaceId && (!workspace || !workspaces.enabled)
+      ? "绑定工作区已停用，相应工具不可用"
+      : !workspaceSelect.hidden && !workspaceId
+        ? "未绑定工作区，工作区工具不可用"
       : !existing && harnessError
         ? harnessError
         : harness?.missingTools.some((name) => !name.startsWith("workspace_"))
           ? "部分 Harness 工具未配置"
-          : "";
+          : !workspaceSelect.hidden && workspace ? `绑定工作区：${workspace.root}` : "";
   const steering =
     state.turn?.status === "running" && Boolean(state.turn.runId);
   el("prompt").readOnly = busy && !steering;
@@ -174,7 +210,7 @@ function syncControls() {
   el("continue-run").disabled = busy || modelMissing;
   el("send").disabled = steering
     ? Boolean(state.turn.sendingSteering || state.turn.pendingSteering)
-    : busy ||
+    : busy || state.uploading ||
       Boolean(approval || paused) ||
       modelMissing ||
       (existing ? !state.session : !selectedModelId || !harness);
@@ -240,6 +276,7 @@ function transcriptMessages(state) {
       const local = localById.get(run.id);
       addAttempt(local?.position ?? position, {
         prompt: run.input,
+        attachments: run.attachments ?? local?.attachments ?? [],
         text: run.output || local?.text,
         tools: run.status === "running" && local ? local.tools : run.tools,
         status: local?.status ?? run.status,
@@ -258,7 +295,7 @@ function transcriptMessages(state) {
   const messages = [];
   function appendAttempt(turn) {
     messages.push(
-      { role: "user", text: turn.prompt, key: turn.key + "-prompt" },
+      { role: "user", text: turn.prompt, attachments: turn.attachments ?? [], key: turn.key + "-prompt" },
       { ...turn, role: "assistant" },
     );
   }
@@ -307,7 +344,9 @@ async function navigate(id, push = false) {
   try {
     const { execution } = await json("/sessions/" + id + "/execution");
     const session = await json("/sessions/" + id);
+    const latestWorkspaces = await json("/workspaces");
     if (sequence !== navigation) return;
+    workspaces = latestWorkspaces;
     state.session = session;
     state.feedback = null;
     const pending = JSON.parse(
@@ -523,7 +562,7 @@ function generate(id, state, submittedDraft, approval = null) {
             revision: approval.run.revision,
             approved: approval.approved,
           }
-        : { executionId, text: prompt },
+        : { executionId, text: prompt, attachmentIds: (state.attachments ?? []).map(file => file.id) },
   };
   sessionStorage.setItem(executionKey(id), JSON.stringify(pending));
   return followExecution(id, state, pending);
@@ -547,6 +586,7 @@ async function followExecution(
   const turn: Record<string, any> = {
     executionId: execution.id,
     prompt: execution.prompt ?? "",
+    attachments: state.attachments ?? [],
     text: "",
     tools: [],
     accepted: !path,
@@ -593,6 +633,7 @@ async function followExecution(
         return request(path, "POST", body);
       });
       turn.accepted = true;
+      if (body?.attachmentIds) state.attachments = [];
       show(state);
     }
     sessionStorage.setItem(executionKey(id), JSON.stringify({ execution }));
@@ -705,7 +746,7 @@ el("composer").onsubmit = async (event) => {
   let state = view(id);
   const submittedDraft = state.draft;
   const prompt = submittedDraft.trim();
-  if (!prompt) return;
+  if (!prompt && !(state.attachments?.length)) return;
   if (state.turn) {
     const turn = state.turn;
     const appliedCount = turn.appliedCount ?? 0;
@@ -753,6 +794,7 @@ el("composer").onsubmit = async (event) => {
       id = session.id;
       state = view(id);
       state.session = session;
+      state.attachments = draft.attachments;
       if (views.get(null) === draft) views.delete(null);
       if (activeId === null && sequence === navigation) {
         activeId = id;

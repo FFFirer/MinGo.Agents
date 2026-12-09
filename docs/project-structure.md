@@ -44,7 +44,7 @@ RunId、StageId、计价不再作为参数传入循环。Harness 在发布事件
 | src/Sdk/Tools | WorkspaceTools、WebTools | 仅引用 Core。实现工作区操作、网页检索和内容读取，分别接收工作区根目录或网络访问配置 |
 | src/Invocation、src/Orchestration | 新增完整 Agent 调用契约及跨 Agent 工作流 | Invocation 使用共享契约。Orchestration 仅依赖 Invocation，通过注入的后端提交或查找调用 |
 | src/Sdk/Harness.Sqlite | 新增可选 SDK 存储 | 引用 Harness.Abstractions，通过修订号原子更新执行快照。Hosting 单独拥有应用目录和远端调用记录 |
-| src/Application/Server、src/Application/Web | 保留现有进程入口和前端构建路径 | Server 装配 Hosting、Providers 和能力模块，提供 HTTP/SSE。Web 按会话交互、请求、事件观察组织现有组件与 JS |
+| src/Application/Server、src/Application/Web | 保留现有进程入口和前端构建路径 | Server 装配 Hosting、Providers 和能力模块，提供 HTTP/SSE。Web 使用 SolidJS、TypeScript 和 daisyUI，按 Layout、独立页面、共享组件、请求与事件观察组织代码 |
 
 ## 提案：提供商连接认证
 

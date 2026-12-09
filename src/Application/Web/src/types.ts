@@ -1,4 +1,6 @@
 export interface Model {
+  contextWindow?: number;
+  protocols?: { id: string; reasoningEfforts: string[]; defaultReasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number; inputModalities?: string[] }[];
   id: string;
   name: string;
   enabled?: boolean;
@@ -24,6 +26,7 @@ export interface Tool {
   [key: string]: unknown;
 }
 export interface Message {
+  attachments?: { name: string; mediaType: string }[];
   role: string;
   text: string;
   tools?: Tool[];

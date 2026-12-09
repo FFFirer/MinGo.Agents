@@ -1,6 +1,6 @@
 # 前端开发规范
 
-基于 [Web2 迁移 spike](frontend-spike.md)。适用于 src/Application/Web2。
+基于 [Web2 迁移 spike](frontend-spike.md)。适用于 src/Application/Web（原 Web2 已迁入此目录，旧 Svelte Web 已删除）。
 
 ## 技术栈和类型
 

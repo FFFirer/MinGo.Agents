@@ -11,6 +11,7 @@ export interface Route {
   to?: string;
 }
 const links = [
+  ["appearance", "外观"],
   ["providers", "模型提供商"],
   ["tools", "工具清单"],
   ["workspaces", "工作区"],
