@@ -2,6 +2,8 @@ import { createViewState, effect } from "./view-state.ts";
 import { createEffect, onCleanup, Show, For } from "solid-js";
 
 import ComposerPicker from "./ComposerPicker.tsx";
+import ContextScale from "./ContextScale.tsx";
+import { formatTokens } from "./format-tokens.ts";
 export default function ModelPicker(props: {
   models: import("./types.ts").Model[];
   selectedId: string;
@@ -9,6 +11,7 @@ export default function ModelPicker(props: {
   disabled?: boolean;
   selectedProtocol?: string;
   contextTokens?: number;
+  onContext?: (tokens: number) => void;
   onProtocol?: (protocol: string) => void;
   onSelect: (id: string, effort?: string) => void;
 }) {
@@ -57,7 +60,7 @@ export default function ModelPicker(props: {
   Object.defineProperty(raw, "selectionParts", {
     get: () =>
       state.selectedModel
-        ? [state.selectedModel.name, state.effortLabel, `${props.contextTokens ?? state.selectedModel.contextWindow ?? 32768} tokens`]
+        ? [state.selectedModel.name, state.effortLabel, formatTokens(props.contextTokens ?? state.selectedModel.contextWindow ?? 32768)]
         : undefined,
   });
   return (
@@ -73,7 +76,13 @@ export default function ModelPicker(props: {
         kind="model"
         label="模型与推理强度"
         searchLabel="搜索模型或提供商"
-      ></ComposerPicker>
+      >
+        <Show when={props.onContext && state.selectedModel}>
+          <ContextScale maximum={state.selectedModel?.protocols?.find(p => p.id === props.selectedProtocol)?.contextWindow ?? state.selectedModel?.contextWindow ?? 32768}
+            value={props.contextTokens ?? state.selectedModel?.contextWindow ?? 32768}
+            disabled={props.disabled} onSelect={tokens => props.onContext?.(tokens)} />
+        </Show>
+      </ComposerPicker>
       <Show when={props.onProtocol && state.selectedModel?.protocols?.length}>
         <label>调用协议 <select aria-label="调用协议" disabled={props.disabled} value={props.selectedProtocol ?? ""}
           onChange={e => props.onProtocol?.(e.currentTarget.value)}>

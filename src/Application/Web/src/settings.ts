@@ -187,7 +187,7 @@ function renderProvider(provider) {
   const table = node("table");
   table.className = "model-table";
   const head = table.createTHead().insertRow();
-  for (const title of ["启用", "模型", "默认协议", "默认推理强度", "操作"]) {
+  for (const title of ["启用", "模型", "默认协议", "默认推理强度", "最大上下文 (tokens)", "操作"]) {
     const cell = node("th", title);
     cell.scope = "col";
     head.append(cell);
@@ -411,7 +411,20 @@ function renderProvider(provider) {
       effort.value = effortOverride;
       effort.disabled = !levels.length && !effortOverride;
     }
-    protocol.onchange = syncEffort;
+    const context = node("input");
+    context.type = "number";
+    context.min = "1024";
+    context.max = "2147483647";
+    context.step = "1";
+    context.value = model.contextWindowOverride?.toString() ?? "";
+    context.setAttribute("aria-label", (model.id || "模型") + " 的最大上下文大小");
+    function syncContext() {
+      const upstream = model.protocols?.find(route => route.id === protocol.value)?.contextWindow;
+      context.readOnly = Boolean(upstream);
+      context.value = (upstream ?? model.contextWindowOverride)?.toString() ?? "";
+      context.placeholder = "未知";
+    }
+    protocol.onchange = () => { syncEffort(); syncContext(); };
     row.syncProtocol = () => {
       const allowed = allowedProtocols();
       const supplied =
@@ -428,6 +441,7 @@ function renderProvider(provider) {
       );
       protocol.value = choices.includes(preferred) ? preferred : choices[0];
       syncEffort();
+      syncContext();
     };
     row.readModel = () => {
       const routes = model.protocols?.filter((route) =>
@@ -439,6 +453,7 @@ function renderProvider(provider) {
         protocol: protocol.value,
         enabled: enabled.checked,
         reasoningEffortOverride: effortOverride || null,
+        contextWindowOverride: !context.readOnly && context.value ? context.valueAsNumber : null,
         protocols: routes?.some((route) => route.id === protocol.value)
           ? routes
           : undefined,
@@ -495,6 +510,7 @@ function renderProvider(provider) {
     }
     row.insertCell().append(protocol);
     row.insertCell().append(effort);
+    row.insertCell().append(context);
     const action = row.insertCell();
     if (row.canRemoveModel) {
       const remove = button("移除", () => {

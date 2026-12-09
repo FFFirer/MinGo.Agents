@@ -7,6 +7,7 @@ public sealed record ModelSetting(string Id, string? Protocol, ModelProtocol[]? 
     string? Name = null, string? ProtocolSource = null, bool Enabled = true, bool? Discovered = null)
 {
     public string? ReasoningEffortOverride { get; init; }
+    public int? ContextWindowOverride { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Unavailable { get; init; }
@@ -63,7 +64,10 @@ public static class ProviderDirectory
         IReadOnlyDictionary<string, IModelProtocol>? protocols = null)
     {
         return new ProtocolModelProvider(provider.Id, http, provider.Models.ToDictionary(model => model.Id,
-            model => new ModelRoute(model.Protocol!, model.Protocols is { Length: > 0 } ? model.Protocols : null)),
+            model => new ModelRoute(model.Protocol!, model.ContextWindowOverride is { } window
+                ? (model.Protocols is { Length: > 0 } ? model.Protocols : [new ModelProtocol(model.Protocol!)])
+                    .Select(route => route with { ContextWindow = route.ContextWindow ?? window }).ToArray()
+                : model.Protocols is { Length: > 0 } ? model.Protocols : null)),
             apiKey, (protocol, model) => supplier.Inference(provider, protocol, model),
             supplier.SendSession, provider.EnableTools, maxOutputTokens, supplier.ChatTokenParameter)
         {
@@ -171,8 +175,10 @@ public static class ProviderDirectory
         var defaultEffort = ReadDefaultEffort(api) ?? ReadDefaultEffort(model);
         return new ModelProtocol(protocol, ReadBool(capabilities, "streaming") ?? true, tools, inputs,
             ReadString(api, "system_prompt_update"), ReadString(api, "tool_update"),
-            ReadInt(api, "context_window") ?? ReadInt(Property(api, "limit"), "context") ??
-                ReadInt(model, "context_window") ?? ReadInt(Property(model, "limit"), "context"),
+            ReadInt(api, "context_window") ?? ReadInt(api, "context_length") ?? ReadInt(api, "max_context_length") ??
+                ReadInt(Property(api, "limit"), "context") ?? ReadInt(model, "context_window") ??
+                ReadInt(model, "context_length") ?? ReadInt(model, "max_context_length") ??
+                ReadInt(Property(model, "limit"), "context"),
             ReadInt(api, "max_output_tokens") ?? ReadInt(Property(api, "limit"), "output") ??
                 ReadInt(model, "max_output_tokens") ?? ReadInt(Property(model, "limit"), "output"))
         {

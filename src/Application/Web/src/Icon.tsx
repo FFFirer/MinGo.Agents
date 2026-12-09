@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 const paths: Record<string, string> = {
   plus: "M12 5v14M5 12h14",
+  file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 13h8M8 17h5",
   menu: "M4 6h16M4 12h16M4 18h16",
   close: "m6 6 12 12M18 6 6 18",
   back: "m12 5-7 7 7 7M5 12h14",

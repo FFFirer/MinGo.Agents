@@ -64,7 +64,7 @@ internal sealed class ProviderSettings
             }
             var preferred = remote.Protocols!.Any(route => route.Id == local.Protocol) ? local.Protocol : remote.Protocol;
             return remote with { Protocol = preferred, Enabled = local.Enabled,
-                ReasoningEffortOverride = local.ReasoningEffortOverride };
+                ReasoningEffortOverride = local.ReasoningEffortOverride, ContextWindowOverride = local.ContextWindowOverride };
         });
         return [.. discovered, .. configured.Values.Select(model => model with { Unavailable = model.Discovered == true })];
     }
@@ -147,6 +147,8 @@ internal sealed class ProviderSettings
                 ((setting.Kind is "zen" or "opencode-go") && !Regex.IsMatch(m.Id, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"))))
                 throw new ArgumentException("模型默认协议或协议能力配置无效。");
 
+            if (setting.Models.Any(m => m.ContextWindowOverride is < 1024))
+                throw new ArgumentException("最大上下文必须是至少 1024 的整数。");
             var effective = ViewModels(setting);
             providers.Add(new(id, ProviderDirectory.CreateAuthenticated(supplier!, setting with { Models = effective }, http, credentials, protocols: protocols)));
 
@@ -167,10 +169,10 @@ internal sealed class ProviderSettings
                     return new AgentModel($"{id}/{m.Id}", id, m.Id)
                     {
                         Protocols = routes.Select(p => new AgentModelProtocol(p.Id, p.ReasoningEfforts ?? [], p.DefaultReasoningEffort,
-                            p.ContextWindow, p.MaxOutputTokens) { InputModalities = p.InputModalities ?? ["text"] }).ToArray(),
-                        ContextWindow = preferred?.ContextWindow,
+                            p.ContextWindow ?? m.ContextWindowOverride, p.MaxOutputTokens) { InputModalities = p.InputModalities ?? ["text"] }).ToArray(),
+                        ContextWindow = preferred?.ContextWindow ?? m.ContextWindowOverride,
                         MaxOutputTokens = preferred?.MaxOutputTokens,
-                        ContextSource = preferred?.ContextWindow is null ? "application_default" : "model_configuration",
+                        ContextSource = (preferred?.ContextWindow ?? m.ContextWindowOverride) is null ? "application_default" : "model_configuration",
                         ReasoningEfforts = efforts,
                         DefaultReasoningEffort = defaultEffort is { } level && efforts.Contains(level)
                             ? level : null

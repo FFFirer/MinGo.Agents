@@ -913,3 +913,64 @@ button .icon,
 #new-harnesses button:focus-visible {
   background: var(--ui-sidebar);
 }
+
+.composer-dropdown {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  min-width: min(15rem, calc(100vw - 1rem));
+  padding: .65rem;
+  border: 1px solid var(--ui-border);
+  border-radius: .85rem;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: 0 .5rem 2rem #0003;
+  overflow: auto;
+}
+.composer-dropdown label { display: grid; gap: .35rem; margin-block: .6rem; }
+.composer-dropdown input { width: 100%; min-width: 0; }
+.dropdown-heading { color: var(--ui-muted); margin: 0 0 .4rem; }
+.composer-dropdown > button { display: block; width: 100%; text-align: start; }
+#attachment-picker { flex: 0 1 auto; min-width: 0; }
+#attachment-picker > section > .btn { padding: .5rem; }
+.model-table input[type="number"] { width: 10rem; }
+
+.composer-actions { flex-wrap: wrap; }
+#attachment-picker { margin-inline-end: auto; }
+.composer-selectors { flex: 0 1 auto; }
+
+#model-picker-panel { --picker-preferred-width: 34rem; }
+.model-picker-columns:has(> [aria-label="上下文大小"]) { grid-template-columns: minmax(0, 1fr) repeat(2, minmax(5rem, max-content)); }
+@media (max-width: 420px) {
+  .model-picker-columns, .model-picker-columns:has(> [aria-label="上下文大小"]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .model-picker-columns > .model-picker-results { grid-column: 1 / -1; }
+}
+
+.composer-attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  max-height: 10rem;
+  overflow-y: auto;
+  padding: .4rem;
+}
+.composer-attachment-card {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  width: 15rem;
+  max-width: 100%;
+  min-width: 0;
+  padding: .55rem .65rem;
+  border-radius: .65rem;
+  background: var(--ui-subtle);
+  border: 1px solid var(--ui-divider);
+}
+.composer-attachment-card > .icon { flex: none; width: 1.4rem; height: 1.4rem; }
+.composer-attachment-info { flex: 1; min-width: 0; display: grid; gap: .15rem; }
+.composer-attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85rem; }
+.composer-attachment-info small { color: var(--ui-muted); font-size: .75rem; }
+.composer-attachment-remove { flex: none; padding: .25rem; display: grid; place-items: center; }
+.composer-attachment-remove .icon { margin: 0; }
+.composer-attachment-error { margin: .4rem; color: var(--ui-danger); overflow-wrap: anywhere; }

@@ -410,6 +410,7 @@ export default function ComposerPicker(props: any) {
                 </Show>{" "}
               </div>
             </Show>{" "}
+            {props.children}
           </div>{" "}
           <Show when={props.onAdd}>
             <Button

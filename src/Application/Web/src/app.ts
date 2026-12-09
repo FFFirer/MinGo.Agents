@@ -1,6 +1,5 @@
 import { renderComponent } from "./render-component.tsx";
 import ModelPicker from "./ModelPicker.tsx";
-import ContextSettings from "./ContextSettings.tsx";
 import AttachmentPicker from "./AttachmentPicker.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
 import Transcript from "./Transcript.tsx";
@@ -65,17 +64,10 @@ function syncControls() {
   const existing = activeId !== null;
   renderComponent(el("attachment-picker"), AttachmentPicker, {
     files: state.attachments ?? [], disabled: busy || state.uploading,
+    previewHost: el("composer-attachments"),
     allowed: (() => { const model = models.find(m => m.id === (state.session?.modelId ?? selectedModelId)); return (model?.protocols?.find(p => p.id === state.session?.route?.protocol) ?? model?.protocols?.[0])?.inputModalities ?? ["text"]; })(),
     onChange: files => { state.attachments = files; show(state); },
     onBusy: uploading => { state.uploading = uploading; show(state); },
-  });
-  renderComponent(el("context-settings"), ContextSettings, {
-    session: state.session,
-    model: (() => { const model = models.find(model => model.id === state.session?.modelId); return {
-      ...model, ...model?.protocols?.find(p => p.id === state.session?.route?.protocol),
-    }; })(),
-    disabled: busy || state.session?.runs?.some(run => ["paused", "waiting_for_human"].includes(run.status)),
-    onSaved: session => { state.session = session; show(state); },
   });
   if (busy || !existing) el("rename-form").hidden = true;
   renderComponent(el("models"), ModelPicker, {
@@ -86,8 +78,28 @@ function syncControls() {
       : selectedReasoningEffort,
     disabled: busy || state.session?.runs?.some(run => ["paused", "waiting_for_human"].includes(run.status)),
     selectedProtocol: state.session?.route?.protocol,
-    contextTokens: state.session?.contextLimits?.windowTokens ?? models.find(m => m.id === state.session?.modelId)?.protocols?.find(p => p.id === state.session?.route?.protocol)?.contextWindow,
+    contextTokens: state.session?.contextLimits?.windowTokens ?? (!existing ? state.contextByModel?.[selectedModelId] : undefined) ?? models.find(m => m.id === state.session?.modelId)?.protocols?.find(p => p.id === state.session?.route?.protocol)?.contextWindow,
     onProtocol: existing ? protocol => changeModel(state.session.modelId, undefined, protocol) : undefined,
+    onContext: async tokens => {
+      if (!existing) {
+        state.contextByModel ??= {};
+        state.contextByModel[selectedModelId] = tokens;
+        syncControls();
+        return;
+      }
+      const sessionId = activeId;
+      state.action = true;
+      show(state);
+      try {
+        const model = models.find(m => m.id === state.session.modelId);
+        const profile = model?.protocols?.find(p => p.id === state.session.route?.protocol);
+        state.session = await json(`/sessions/${encodeURIComponent(sessionId)}/configuration`, "PATCH", {
+          contextTokens: tokens,
+          outputTokens: Math.min(state.session.contextLimits?.reservedOutputTokens ?? profile?.maxOutputTokens ?? model?.maxOutputTokens ?? 4096, tokens - 1),
+        });
+      } catch (error) { state.feedback = { text: error.message, level: "error" }; }
+      finally { state.action = false; if (activeId === sessionId) show(state); }
+    },
     onSelect: changeModel,
   });
   async function changeModel(id, effort, protocol = undefined) {
@@ -794,6 +806,7 @@ el("composer").onsubmit = async (event) => {
       id = session.id;
       state = view(id);
       state.session = session;
+      state.pendingContextTokens = draft.contextByModel?.[session.modelId];
       state.attachments = draft.attachments;
       if (views.get(null) === draft) views.delete(null);
       if (activeId === null && sequence === navigation) {
@@ -810,6 +823,26 @@ el("composer").onsubmit = async (event) => {
     } finally {
       draft.action = false;
       show(draft);
+    }
+  }
+  if (state.pendingContextTokens) {
+    state.action = true;
+    show(state);
+    try {
+      const model = models.find(m => m.id === state.session.modelId);
+      const profile = model?.protocols?.find(p => p.id === state.session.route?.protocol);
+      state.session = await json(`/sessions/${encodeURIComponent(id)}/configuration`, "PATCH", {
+        contextTokens: state.pendingContextTokens,
+        outputTokens: Math.min(profile?.maxOutputTokens ?? model?.maxOutputTokens ?? 4096, state.pendingContextTokens - 1),
+      });
+      delete state.pendingContextTokens;
+    } catch (error) {
+      state.draft = submittedDraft;
+      state.feedback = { text: error.message, level: "error" };
+      return;
+    } finally {
+      state.action = false;
+      show(state);
     }
   }
   await generate(id, state, submittedDraft);

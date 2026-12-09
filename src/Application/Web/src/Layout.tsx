@@ -147,6 +147,7 @@ export default function Layout(p: {
             </nav>
             <nav aria-label="会话列表" id="sessions" />
             <div class="sidebar-footer">
+              <PwaActions />
               <a
                 class="sidebar-link sidebar-settings"
                 href="/settings/providers"
@@ -157,7 +158,6 @@ export default function Layout(p: {
               </a>
             </div>
           </Show>
-          <PwaActions />
         </aside>
       </dialog>
       <div

@@ -86,7 +86,8 @@ export default function ChatPage(p: {
           </Button>{" "}
         </section>{" "}
         <form id="composer">
-          <div id="attachment-picker"></div>
+          <div id="composer-attachments"></div>
+
           {" "}
           <textarea
             disabled
@@ -98,11 +99,11 @@ export default function ChatPage(p: {
             rows={3}
           ></textarea>{" "}
           <div class="composer-actions">
+            <div id="attachment-picker"></div>
             {" "}
             <div class="composer-selectors">
               {" "}
               <div id="models"></div>{" "}
-              <div id="context-settings"></div>
               <div id="workspace-select" hidden></div>{" "}
             </div>{" "}
             <Button id="stop" type="button" hidden>

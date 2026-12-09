@@ -1,6 +1,9 @@
-import { createSignal, For } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
+import { Portal } from "solid-js/web";
 import Button from "./Button.tsx";
-export default function AttachmentPicker(p: { files: any[]; disabled: boolean; allowed: string[]; onChange: (files: any[]) => void; onBusy: (busy: boolean) => void }) {
+import Icon from "./Icon.tsx";
+import ComposerDropdown from "./ComposerDropdown.tsx";
+export default function AttachmentPicker(p: { previewHost: HTMLElement; files: any[]; disabled: boolean; allowed: string[]; onChange: (files: any[]) => void; onBusy: (busy: boolean) => void }) {
   let input!: HTMLInputElement;
   const [error, setError] = createSignal("");
   async function upload(list: FileList | null) {
@@ -20,8 +23,25 @@ export default function AttachmentPicker(p: { files: any[]; disabled: boolean; a
     finally { busy(false); }
   }
   return <section aria-label="消息附件">
-    <Button type="button" disabled={p.disabled} onClick={() => input.click()}>添加文件或图片</Button><input ref={input} hidden aria-label="添加文件或图片" type="file" multiple disabled={p.disabled} accept={["text/*,.cs,.js,.ts,.tsx,.json,.md,.py,.razor,.xml,.yaml,.yml,.csv", ...p.allowed.filter(m => m.startsWith("image/") || m === "application/pdf"), ...(p.allowed.includes("image") ? ["image/png,image/jpeg,image/gif,image/webp"] : []), ...(p.allowed.includes("file") || p.allowed.includes("pdf") ? ["application/pdf"] : [])].join(",")} onChange={e => { void upload(e.currentTarget.files); e.currentTarget.value = ""; }} />
-    <For each={p.files}>{file => <div>{file.name} · {file.size} 字节 <Button type="button" disabled={p.disabled} aria-label={`移除附件 ${file.name}`} onClick={() => p.onChange(p.files.filter(f => f.id !== file.id))}>移除</Button></div>}</For>
-    <p role="alert">{error()}</p>
+    <ComposerDropdown label="添加附件" trigger={<Icon name="plus" />} disabled={p.disabled}>
+      <p class="dropdown-heading">添加</p>
+      <Button type="button" disabled={p.disabled} onClick={e => { e.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover(); input.click(); }}>文件或图片</Button>
+    </ComposerDropdown><input ref={input} hidden aria-label="添加文件或图片" type="file" multiple disabled={p.disabled} accept={["text/*,.cs,.js,.ts,.tsx,.json,.md,.py,.razor,.xml,.yaml,.yml,.csv", ...p.allowed.filter(m => m.startsWith("image/") || m === "application/pdf"), ...(p.allowed.includes("image") ? ["image/png,image/jpeg,image/gif,image/webp"] : []), ...(p.allowed.includes("file") || p.allowed.includes("pdf") ? ["application/pdf"] : [])].join(",")} onChange={e => { void upload(e.currentTarget.files); e.currentTarget.value = ""; }} />
+    <Portal mount={p.previewHost}>
+      <Show when={p.files.length}>
+        <section class="composer-attachment-list" aria-label="已上传附件">
+          <For each={p.files}>{file => <div class="composer-attachment-card">
+            <Icon name="file" />
+            <div class="composer-attachment-info">
+              <span class="composer-attachment-name" title={file.name}>{file.name}</span>
+              <small>{file.size < 1024 ? `${file.size} B` : file.size < 1048576 ? `${+(file.size / 1024).toFixed(1)} KB` : `${+(file.size / 1048576).toFixed(1)} MB`}</small>
+            </div>
+            <Button class="composer-attachment-remove" type="button" disabled={p.disabled}
+              aria-label={`移除附件 ${file.name}`} title="移除附件" onClick={() => p.onChange(p.files.filter(f => f.id !== file.id))}><Icon name="close" /></Button>
+          </div>}</For>
+        </section>
+      </Show>
+      <Show when={error()}><p class="composer-attachment-error" role="alert">{error()}</p></Show>
+    </Portal>
   </section>;
 }

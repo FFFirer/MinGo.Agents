@@ -148,7 +148,7 @@ public abstract class OpenCodeSupplier(string id, string name, string address)
         Func<HttpRequestMessage, CancellationToken, ValueTask> authenticate, CancellationToken ct)
     {
         var models = await base.DiscoverAsync(provider, http, authenticate, ct);
-        if (!models.Any(model => model.Protocols?.Any(protocol => protocol.ReasoningEfforts is null) == true))
+        if (!models.Any(model => model.Protocols?.Any(protocol => protocol.ReasoningEfforts is null || protocol.ContextWindow is null) == true))
             return models;
 
         // The Console inventory can provide capability details absent from the inference inventory.
@@ -168,7 +168,20 @@ public abstract class OpenCodeSupplier(string id, string name, string address)
 
             var catalog = ReadModels(provider, JsonSerializer.SerializeToElement(
                 details.EnumerateObject().Select(model => model.Value).ToArray())).ToDictionary(model => model.Id);
-            return models.Select(model => catalog.TryGetValue(model.Id, out var detailed) ? detailed : model).ToArray();
+            return models.Select(model => !catalog.TryGetValue(model.Id, out var detailed) ? model : model with
+            {
+                Protocols = model.Protocols?.Select(route =>
+                {
+                    var extra = detailed.Protocols?.FirstOrDefault(p => p.Id == route.Id);
+                    return extra is null ? route : route with
+                    {
+                        ContextWindow = route.ContextWindow ?? extra.ContextWindow,
+                        MaxOutputTokens = route.MaxOutputTokens ?? extra.MaxOutputTokens,
+                        ReasoningEfforts = route.ReasoningEfforts ?? extra.ReasoningEfforts,
+                        DefaultReasoningEffort = route.DefaultReasoningEffort ?? extra.DefaultReasoningEffort
+                    };
+                }).ToArray()
+            }).ToArray();
         }
         catch (HttpRequestException) { return models; }
         catch (JsonException) { return models; }
