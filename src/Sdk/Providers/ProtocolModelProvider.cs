@@ -57,9 +57,11 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
 
     private sealed class BoundProvider(
         ModelContextLimits contextLimits,
+        IReadOnlyList<string> inputModalities,
         Func<ModelRequest, Func<string, ValueTask>?, CancellationToken, Task<AgentMessage>> complete) : IModelProvider
     {
         public ModelContextLimits ContextLimits => contextLimits;
+        public IReadOnlyList<string> InputModalities => inputModalities;
 
         public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta,
             CancellationToken cancellationToken) => complete(request, onDelta, cancellationToken);
@@ -101,8 +103,9 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
             throw new InvalidOperationException("The session's bound model route configuration has changed.");
         var limits = new ModelContextLimits(selected.ContextWindow ?? ModelContextLimits.Default.WindowTokens,
             maxOutputTokens ?? selected.MaxOutputTokens ?? ModelContextLimits.Default.ReservedOutputTokens);
-        return (current, new BoundProvider(limits, (request, onDelta, ct) =>
+        return (current, new BoundProvider(limits, selected.InputModalities ?? ["text"], (request, onDelta, ct) =>
         {
+            foreach (var message in request.Messages) AgentAttachment.Validate(message.Attachments, selected.InputModalities ?? ["text"]);
             if (request.ReasoningEffort is { } effort && selected.ReasoningEfforts?.Contains(effort) != true)
                 throw new InvalidOperationException("The bound model protocol does not support the session's reasoning effort.");
             var call = new ProtocolCall(id, http, uri, request.SessionId, model, ModelCompletion.WithSystemPrompt(request),

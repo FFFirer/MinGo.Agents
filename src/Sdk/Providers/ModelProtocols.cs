@@ -189,7 +189,9 @@ internal sealed class ResponsesProtocol : SseModelProtocol
             yield return new { type = "function_call_output", call_id = message.Call!.Id, output = message.Text };
             yield break;
         }
-        if (message.Text.Length > 0)
+        if (message.Role == "user" && message.Attachments.Count > 0)
+            yield return new { role = "user", content = AttachmentWire.Encode(message, "responses") };
+        else if (message.Text.Length > 0)
             yield return new { role = message.Role, content = message.Text };
         foreach (var call in message.ToolCalls)
             yield return new { type = "function_call", call_id = call.Id, name = call.Name, arguments = call.Arguments };
@@ -279,7 +281,7 @@ internal sealed class MessagesProtocol : SseModelProtocol
             yield break;
         }
 
-        if (message.Text.Length > 0) yield return new { type = "text", text = message.Text };
+        foreach (var part in AttachmentWire.Encode(message, "messages")) yield return part;
         foreach (var call in message.ToolCalls)
             yield return new { type = "tool_use", id = call.Id, name = call.Name, input = Arguments(call) };
     }
@@ -355,7 +357,7 @@ internal sealed class GenerateContentProtocol : SseModelProtocol
             yield break;
         }
 
-        if (message.Text.Length > 0) yield return new { text = message.Text };
+        foreach (var part in AttachmentWire.Encode(message, "generate-content")) yield return part;
         foreach (var call in message.ToolCalls)
         {
             var functionCall = new { name = call.Name, args = Arguments(call) };

@@ -27,6 +27,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
     private static IReadOnlyList<AgentMessage> FreezeMessages(IReadOnlyList<AgentMessage> messages) =>
         Array.AsReadOnly(messages.Select(message => message with
         {
+            Attachments = Array.AsReadOnly(message.Attachments.ToArray()),
             Calls = message.Calls is { } calls ? Array.AsReadOnly(calls.ToArray()) : null
         }).ToArray());
 

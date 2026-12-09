@@ -15,6 +15,7 @@ internal static class AgentApi
     public static void MapAgentApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
+        AttachmentUploads.Map(api);
         var settings = api.MapGroup("/settings");
         settings.AddEndpointFilter(async (context, next) =>
         {
@@ -285,7 +286,8 @@ internal static class AgentApi
 
     private static AgentSession PublicSession(AgentSession session) => session with
     {
-        Runs = session.Runs.Select(run => run with { Continuation = null, ToolMessages = [], ProjectRuleText = null, Tools = run.Tools.Select(tool => tool.ForPublicView()).ToArray() }).ToArray()
+        Messages = session.Messages.Select(m => m with { Attachments = m.Attachments.Select(a => a with { Data = "" }).ToArray() }).ToArray(),
+        Runs = session.Runs.Select(run => run with { Attachments = run.Attachments.Select(a => a with { Data = "" }).ToArray(), Continuation = null, ToolMessages = [], ProjectRuleText = null, Tools = run.Tools.Select(tool => tool.ForPublicView()).ToArray() }).ToArray()
     };
 
     private static object ProviderView(ProviderSetting provider, ProviderSettings store) => new
@@ -337,15 +339,19 @@ internal static class AgentApi
         }
     }
 
-    private static IResult StartTurn(Guid id, SendTurn request, RunHost turns)
+    private static async Task<IResult> StartTurn(Guid id, SendTurn request, RunHost turns, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 32000)
+        if ((string.IsNullOrWhiteSpace(request.Text) && request.AttachmentIds is not { Length: > 0 }) || request.Text?.Length > 32000)
             return Results.BadRequest(new { message = "消息需要 1–32000 字。" });
         if (request.TaskId?.Trim().Length > 120 || request.TaskId?.Trim() == "~unassigned")
             return Results.BadRequest(new { message = "请输入有效任务标识，最多 120 字。" });
 
+        AgentAttachment[] attachments;
+        try { attachments = AttachmentUploads.Resolve(request.AttachmentIds); await turns.ValidateAttachmentsAsync(id, attachments, ct); }
+        catch (KeyNotFoundException) { return Results.NotFound(); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or FormatException) { return Results.Json(new { message = "附件已失效或当前模型协议不支持，请移除附件或检查模型配置。" }, statusCode: 422); }
         return StartExecution(request.ExecutionId,
-            () => turns.Submit(id, request.ExecutionId, request.Text, request.TaskId?.Trim()));
+            () => turns.Submit(id, request.ExecutionId, request.Text ?? "", request.TaskId?.Trim(), attachments));
     }
 
     private static IResult StartDecision(Guid id, Guid runId, ApprovalRequest request,
@@ -435,5 +441,5 @@ internal static class AgentApi
     internal sealed record SteeringRequest(Guid RunId, string? Text);
     internal sealed record ContinueRequest(int Revision, Guid ExecutionId);
     internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved, Guid ExecutionId);
-    internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default);
+    internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default, string[]? AttachmentIds = null);
 }

@@ -132,6 +132,7 @@ app.MapFallbackToFile("/h/{harnessId}", IndexFile);
 app.MapFallbackToFile("/h/{harnessId}/sessions/{id:guid}", IndexFile);
 app.MapFallbackToFile(ProvidersSettingsRoute, IndexFile);
 app.MapFallbackToFile("/settings/tools", IndexFile);
+app.MapFallbackToFile("/settings/appearance", IndexFile);
 app.MapFallbackToFile("/settings/workspaces", IndexFile);
 app.MapFallbackToFile("/settings/harnesses", IndexFile);
 app.MapFallbackToFile("/settings/workflows", IndexFile);

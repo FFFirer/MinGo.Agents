@@ -107,6 +107,8 @@ public sealed class OpenAiCompatibleProvider(string model, HttpClient http, Uri 
 
     private static object ToWireMessage(AgentMessage message)
     {
+        if (message.Role == "user" && message.Attachments.Count > 0)
+            return new { role = "user", content = AttachmentWire.Encode(message, "chat") };
         if (message.Role == "tool")
             return new { role = "tool", content = message.Text, tool_call_id = message.Call!.Id };
 

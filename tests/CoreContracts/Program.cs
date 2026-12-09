@@ -21,6 +21,7 @@ if (args is ["sqlite-crash", var crashDatabase])
 
 await ExtensionContracts.VerifyAsync();
 await ContextContracts.VerifyAsync();
+await MultimodalContracts.VerifyAsync();
 await RefactoringContracts.VerifyAsync();
 
 var tool = new ToolCall("one", "missing", "{}");

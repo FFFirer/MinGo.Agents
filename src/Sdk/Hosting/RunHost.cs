@@ -49,8 +49,10 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
         lock (gate) return active.ContainsKey(id) || agent.IsRunning(id);
     }
 
-    public bool Submit(Guid sessionId, Guid executionId, string prompt, string? taskId = null) =>
-        Start(sessionId, executionId, prompt.Trim(), ct => agent.RunAsync(sessionId, prompt, taskId, ct));
+    public Task ValidateAttachmentsAsync(Guid id, IReadOnlyList<AgentAttachment> attachments, CancellationToken ct) => agent.ValidateAttachmentsAsync(id, attachments, ct);
+    public bool Submit(Guid sessionId, Guid executionId, string prompt, string? taskId = null, IReadOnlyList<AgentAttachment>? attachments = null) =>
+        Start(sessionId, executionId, prompt.Trim(), ct => attachments is { Count: > 0 }
+            ? agent.RunWithAttachmentsAsync(sessionId, prompt, attachments, taskId, ct) : agent.RunAsync(sessionId, prompt, taskId, ct));
 
     public bool Decide(Guid sessionId, Guid executionId, Guid runId, ApprovalDecision decision) =>
         Start(sessionId, executionId, null, ct => agent.DecideAsync(sessionId, runId, decision, ct));

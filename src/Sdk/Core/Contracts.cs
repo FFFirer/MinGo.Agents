@@ -2,6 +2,7 @@ namespace MinGo.Agents.Core;
 
 public sealed record AgentMessage(string Role, string Text, ToolCall? Call = null)
 {
+    public IReadOnlyList<AgentAttachment> Attachments { get; init; } = [];
     public IReadOnlyList<ToolCall>? Calls { get; init; }
     internal IReadOnlyList<ToolCall> ToolCalls => Calls ?? (Call is { } call ? [call] : []);
     public bool ToolError { get; init; }
@@ -31,9 +32,13 @@ public sealed record AgentModel(string Id, string Provider, string Name)
     public string? DefaultReasoningEffort { get; init; }
 }
 public sealed record AgentModelProtocol(string Id, IReadOnlyList<string> ReasoningEfforts, string? DefaultReasoningEffort,
-    int? ContextWindow, int? MaxOutputTokens);
+    int? ContextWindow, int? MaxOutputTokens)
+{
+    public IReadOnlyList<string> InputModalities { get; init; } = ["text"];
+}
 public interface IModelProvider
 {
+    IReadOnlyList<string> InputModalities => ["text"];
     ModelContextLimits? ContextLimits => null;
 
     Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta,

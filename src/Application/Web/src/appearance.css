@@ -1,0 +1,13 @@
+:root[data-theme="dark"] { color-scheme: dark; color: #e2eee8; background: #14221e; }
+:root[data-theme="dark"] :is(.app-navigation, .app-sidebar) { background: #1b3028; color: #e2eee8; }
+:root[data-theme="dark"] :is(input, select, textarea, dialog, .composer-picker-panel, .session-actions-panel, .usage-inspect, .provider-detail, .tool-call-details, pre, code) { background: #20392f; color: #e2eee8; border-color: #536b60; }
+:root[data-theme="dark"] :is(form, .message) { background: #20392f; color: #e2eee8; border-color: #536b60; }
+:root[data-theme="dark"] :is(small, .message-author, .run-status, .server-meta, .tool-schema, .model-count, .model-empty) { color: #acc6b8; }
+:root[data-theme="dark"] :is(button, a, input, select, textarea):focus-visible { outline-color: #a7ddc4; }
+:root[data-theme="dark"] :is(button:hover, .button-link:hover, a[aria-current="page"], .message.user) { background: #2b4c3d; color: #effff5; }
+:root[data-theme="dark"] :is(.feedback, .chat-heading, .settings-heading, .tool-name) { color: inherit; }
+:root[data-theme="dark"] a { color: #a7ddc4; }
+:root[data-theme="dark"] :is(.activity-error, .danger-action, [role="alert"]) { color: #ffb5ad; }
+[aria-label="应用安装与更新"] { position: fixed; right: 1rem; bottom: .5rem; z-index: 100; background: inherit; }
+[aria-label="消息附件"] { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: .85rem; }
+[aria-label="消息附件"] input { max-width: min(100%, 20rem); }

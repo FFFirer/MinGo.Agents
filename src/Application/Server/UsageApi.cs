@@ -8,7 +8,7 @@ internal static class UsageApi
         app.MapGet("/api/sessions/{sessionId:guid}/runs/{runId:guid}",
             async (Guid sessionId, Guid runId, SessionQueries queries, CancellationToken ct) =>
                 await queries.GetRunAsync(sessionId, runId, ct) is { } run
-                    ? Results.Ok(run with { Continuation = null, ToolMessages = [], ProjectRuleText = null }) : Results.NotFound());
+                    ? Results.Ok(run with { Attachments = run.Attachments.Select(a => a with { Data = "" }).ToArray(), Continuation = null, ToolMessages = [], ProjectRuleText = null }) : Results.NotFound());
         app.MapGet("/api/usage", QueryAsync);
     }
 

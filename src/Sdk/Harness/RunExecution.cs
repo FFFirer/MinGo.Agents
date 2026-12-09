@@ -15,7 +15,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
         var revision = request.Revision;
         var invocationId = request.InvocationId;
         var taskId = request.TaskId;
-        if (resumeId is null) ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
+        if (resumeId is null && request.Attachments.Count == 0) ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
         using var operation = operations.Enter(id, running: true);
         string? admittedProvider = null;
         AgentSession? session = null;
@@ -94,7 +94,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             options.Admission?.Enter(model.Provider);
             admittedProvider = model.Provider;
             var history = session.Messages.ToList();
-            history.Add(new AgentMessage("user", input));
+            var attachments = previous?.Attachments ?? request.Attachments;
+            history.Add(new AgentMessage("user", input) { Attachments = attachments });
             var preset = HarnessPlan.Compile(session.Plan);
             if (previous?.PlanId is { } planId && planId != preset.Id ||
                 previous?.PlanVersion is { } planVersion && planVersion != preset.Version)
@@ -115,6 +116,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 !allowedTools.ContainsKey(pending.Pending[0].Call.Name))
                 throw new ApprovalConflictException();
 
+            AgentAttachment.Validate(attachments, provider!.InputModalities);
             provider = pipeline.Wrap(provider ?? throw new InvalidOperationException("The model provider is unavailable."));
             allowedTools = allowedTools.ToDictionary(entry => entry.Key, entry => pipeline.Wrap(entry.Value), StringComparer.Ordinal);
 
@@ -123,6 +125,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             run = previous is null ? new AgentRun(invocationId ?? Guid.NewGuid(), model.Id, input, DateTimeOffset.UtcNow, "running", [])
             {
                 ProjectRuleSource = rules?.Source, ProjectRuleText = rules?.Text,
+                Attachments = attachments,
                 ContextLimits = session.ContextLimits ?? provider.ContextLimits ?? ModelContextLimits.Default,
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
                 TraceId = trace?.TraceId.ToString(), PlanId = preset.Id, PlanVersion = preset.Version

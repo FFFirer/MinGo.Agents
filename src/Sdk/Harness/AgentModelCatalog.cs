@@ -39,6 +39,7 @@ public sealed class AgentModelCatalog
                 throw new ArgumentException($"Model '{model.Id}' has an unsupported default reasoning effort.", nameof(models));
             return model with { ReasoningEfforts = Array.AsReadOnly(model.ReasoningEfforts.ToArray()),
                 Protocols = Array.AsReadOnly(model.Protocols.Select(p => p with {
+                    InputModalities = Array.AsReadOnly(p.InputModalities.ToArray()),
                     ReasoningEfforts = Array.AsReadOnly(p.ReasoningEfforts.ToArray()) }).ToArray()) };
         }).ToDictionary(model => model.Id, StringComparer.Ordinal);
     }

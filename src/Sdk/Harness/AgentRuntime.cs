@@ -163,6 +163,20 @@ public sealed class AgentRuntime
         Pipeline.Run(request, token => new RunExecution(store, registrations, operations, options, Pipeline)
             .ExecuteAsync(request, token), ct);
 
+    public IAsyncEnumerable<AgentEvent> RunWithAttachmentsAsync(Guid id, string prompt, IReadOnlyList<AgentAttachment> attachments,
+        string? taskId = null, CancellationToken ct = default) => Execute(new(id, null, prompt) { Attachments = attachments.ToArray(), TaskId = taskId }, ct);
+
+    public async Task ValidateAttachmentsAsync(Guid id, IReadOnlyList<AgentAttachment> attachments, CancellationToken ct)
+    {
+        var session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
+        var model = registrations.Catalog.Models[session.ModelId];
+        var registration = registrations.Catalog.Providers[model.Provider];
+        var tools = registrations.ResolveTools(session, HarnessPlan.Compile(session.Plan), options);
+        var provider = registration.Resolver?.BindRoute(model.Name, session.Route, tools.Count > 0).Provider ?? registration.Provider!;
+        AgentAttachment.Validate(attachments, provider.InputModalities);
+        foreach (var message in session.Messages) AgentAttachment.Validate(message.Attachments, provider.InputModalities);
+    }
+
 }
 
 public sealed class SessionBusyException() : Exception("This session already has an active operation.");

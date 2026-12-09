@@ -167,7 +167,7 @@ internal sealed class ProviderSettings
                     return new AgentModel($"{id}/{m.Id}", id, m.Id)
                     {
                         Protocols = routes.Select(p => new AgentModelProtocol(p.Id, p.ReasoningEfforts ?? [], p.DefaultReasoningEffort,
-                            p.ContextWindow, p.MaxOutputTokens)).ToArray(),
+                            p.ContextWindow, p.MaxOutputTokens) { InputModalities = p.InputModalities ?? ["text"] }).ToArray(),
                         ContextWindow = preferred?.ContextWindow,
                         MaxOutputTokens = preferred?.MaxOutputTokens,
                         ContextSource = preferred?.ContextWindow is null ? "application_default" : "model_configuration",

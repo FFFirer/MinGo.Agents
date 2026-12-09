@@ -18,6 +18,10 @@ public sealed record ModelContextLimits(int WindowTokens, int ReservedOutputToke
         foreach (var message in request.Messages)
         {
             tokens += 8 + Estimate(message.Role) + Estimate(message.Text);
+            foreach (var attachment in message.Attachments)
+                tokens += attachment.MediaType == "text/plain"
+                    ? Estimate(Encoding.UTF8.GetString(Convert.FromBase64String(attachment.Data)))
+                    : 1024L + (attachment.Data.Length * 3L / 4 / 1024) * 256;
             foreach (var call in message.ToolCalls)
                 tokens += 8 + Estimate(call.Id) + Estimate(call.Name) +
                     Estimate(message.Role == "tool" ? null : call.Arguments) + Estimate(call.ThoughtSignature);
