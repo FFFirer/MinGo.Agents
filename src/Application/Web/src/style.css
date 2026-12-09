@@ -7,6 +7,7 @@
 @import "./app.css";
 @import "./settings.css";
 @import "./usage.css";
+@import "./component-styles.css";
 /* daisyUI 提供组件语义，原版无层样式定义最终外观。 */
 :where(.btn) {
   all: revert;
@@ -16,9 +17,7 @@
   display: none !important;
 }
 
-@import "./component-styles.css";
 :root {
-  color-scheme: normal;
   scrollbar-color: auto;
   scrollbar-gutter: auto;
 }

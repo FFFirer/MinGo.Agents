@@ -1,3 +1,4 @@
+import PwaActions from "./PwaActions.tsx";
 import Button from "./Button.tsx";
 import { JSX, Show, For, createSignal, onMount, onCleanup } from "solid-js";
 import Icon from "./Icon.tsx";
@@ -156,6 +157,7 @@ export default function Layout(p: {
               </a>
             </div>
           </Show>
+          <PwaActions />
         </aside>
       </dialog>
       <div

@@ -1,13 +1,50 @@
-:root[data-theme="dark"] { color-scheme: dark; color: #e2eee8; background: #14221e; }
-:root[data-theme="dark"] :is(.app-navigation, .app-sidebar) { background: #1b3028; color: #e2eee8; }
-:root[data-theme="dark"] :is(input, select, textarea, dialog, .composer-picker-panel, .session-actions-panel, .usage-inspect, .provider-detail, .tool-call-details, pre, code) { background: #20392f; color: #e2eee8; border-color: #536b60; }
-:root[data-theme="dark"] :is(form, .message) { background: #20392f; color: #e2eee8; border-color: #536b60; }
-:root[data-theme="dark"] :is(small, .message-author, .run-status, .server-meta, .tool-schema, .model-count, .model-empty) { color: #acc6b8; }
-:root[data-theme="dark"] :is(button, a, input, select, textarea):focus-visible { outline-color: #a7ddc4; }
-:root[data-theme="dark"] :is(button:hover, .button-link:hover, a[aria-current="page"], .message.user) { background: #2b4c3d; color: #effff5; }
-:root[data-theme="dark"] :is(.feedback, .chat-heading, .settings-heading, .tool-name) { color: inherit; }
-:root[data-theme="dark"] a { color: #a7ddc4; }
-:root[data-theme="dark"] :is(.activity-error, .danger-action, [role="alert"]) { color: #ffb5ad; }
-[aria-label="应用安装与更新"] { position: fixed; right: 1rem; bottom: .5rem; z-index: 100; background: inherit; }
+:root {
+  color-scheme: light;
+  --ui-text: #182b28;
+  --ui-page: #f8faf8;
+  --ui-sidebar: #eaf1ed;
+  --ui-surface: #ffffff;
+  --ui-border: #d1ded6;
+  --ui-divider: #dce7e0;
+  --ui-muted: #49665e;
+  --ui-accent: #205f4e;
+  --ui-primary: #205f4e;
+  --ui-primary-hover: #194c3e;
+  --ui-hover: #e7f1eb;
+  --ui-selected: #d6e8df;
+  --ui-subtle: #eef4f0;
+  --ui-danger: #9e2921;
+  --ui-warning: #78520a;
+  --ui-warning-bg: #fff2cf;
+  --ui-danger-bg: #fff1ee;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ui-text: #e2eee8;
+  --ui-page: #14221e;
+  --ui-sidebar: #1b3028;
+  --ui-surface: #20392f;
+  --ui-border: #536b60;
+  --ui-divider: #40594d;
+  --ui-muted: #acc6b8;
+  --ui-accent: #a7ddc4;
+  --ui-primary: #205f4e;
+  --ui-primary-hover: #28765f;
+  --ui-hover: #2b4c3d;
+  --ui-selected: #345c49;
+  --ui-subtle: #1b3028;
+  --ui-danger: #ffb5ad;
+  --ui-warning: #f1cb83;
+  --ui-warning-bg: #49391d;
+  --ui-danger-bg: #492c28;
+}
+input, select, textarea { color: inherit; background: var(--ui-surface); }
+input::placeholder, textarea::placeholder { color: var(--ui-muted); opacity: 1; }
+a { color: var(--ui-accent); }
+:where(input, select, textarea, summary, a):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+[aria-label="应用安装与更新"] { flex: 0 0 auto; margin-top: auto; padding-top: .5rem; }
 [aria-label="消息附件"] { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: .85rem; }
 [aria-label="消息附件"] input { max-width: min(100%, 20rem); }
+
+[aria-label="消息附件"] p:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }

@@ -62,8 +62,8 @@
 .usage-trend {
   margin: 0 0 0.65rem;
   padding: 0.7rem;
-  background: white;
-  border: 1px solid #dce7e0;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-divider);
   border-radius: 0.6rem;
 }
 .usage-trend figcaption {
@@ -81,7 +81,7 @@
   border-radius: 0.15rem;
 }
 .trend-input {
-  --trend-color: #205f4e;
+  --trend-color: var(--ui-accent);
 }
 .trend-output {
   --trend-color: #3476aa;
@@ -109,7 +109,7 @@
   display: flex;
   flex-direction: column-reverse;
   height: 11rem;
-  border-bottom: 1px solid #d1ded6;
+  border-bottom: 1px solid var(--ui-border);
 }
 .trend-track div {
   background: var(--trend-color);
@@ -120,7 +120,7 @@
   display: none;
   position: absolute;
   inset: 0.25rem 0 auto;
-  background: white;
+  background: var(--ui-surface);
 }
 .trend-track:is(:hover, :focus) .trend-value {
   display: block;

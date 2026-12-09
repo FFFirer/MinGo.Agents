@@ -1,6 +1,5 @@
 import Button from "./Button.tsx";
 import AppearancePage, { applyAppearance } from "./AppearancePage.tsx";
-import PwaActions from "./PwaActions.tsx";
 import { render } from "solid-js/web";
 import { Show, Switch, Match, onMount } from "solid-js";
 import Layout, { Route } from "./Layout.tsx";
@@ -132,7 +131,6 @@ function App() {
           </Show>
         )}
       </Layout>
-      <PwaActions />
       <Show when={notice()}>
         <div class="toast toast-end">
           <div role="status">{notice()}</div>

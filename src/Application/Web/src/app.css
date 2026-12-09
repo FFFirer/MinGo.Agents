@@ -3,8 +3,8 @@
 }
 :root {
   font-family: system-ui, "Microsoft YaHei", sans-serif;
-  color: #182b28;
-  background: #f8faf8;
+  color: var(--ui-text);
+  background: var(--ui-page);
 }
 body {
   margin: 0;
@@ -26,7 +26,7 @@ body {
   padding: 0;
   border: 0;
   color: inherit;
-  background: #eaf1ed;
+  background: var(--ui-sidebar);
 }
 .app-sidebar {
   height: 100%;
@@ -35,7 +35,7 @@ body {
   flex-direction: column;
   overflow: hidden;
   padding: 0.75rem;
-  border-inline-end: 1px solid #dce7e0;
+  border-inline-end: 1px solid var(--ui-divider);
 }
 .brand {
   display: flex;
@@ -63,9 +63,9 @@ textarea {
   color: inherit;
 }
 select {
-  border: 1px solid #d1ded6;
+  border: 1px solid var(--ui-border);
   border-radius: 0.6rem;
-  background: white;
+  background: var(--ui-surface);
   padding: 0.5rem 0.75rem;
 }
 button,
@@ -78,11 +78,11 @@ button,
 }
 button:where(:enabled:hover),
 .button-link:where(:hover) {
-  background: #e7f1eb;
+  background: var(--ui-hover);
 }
 button:focus-visible,
 .button-link:focus-visible {
-  outline: 2px solid #205f4e;
+  outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
 button:disabled {
@@ -105,7 +105,7 @@ button:disabled {
 #sessions {
   margin-top: 0.55rem;
   padding: 0.55rem 0.15rem 0.15rem;
-  border-top: 1px solid #dce7e0;
+  border-top: 1px solid var(--ui-divider);
   overflow: auto;
   min-height: 0;
 }
@@ -154,8 +154,8 @@ button:disabled {
   overflow-wrap: anywhere;
   padding: 0.1rem 0.35rem;
   border-radius: 0.35rem;
-  background: #dceae2;
-  color: #205f4e;
+  background: var(--ui-selected);
+  color: var(--ui-accent);
   font-size: 0.75rem;
 }
 .session-activity {
@@ -184,16 +184,16 @@ button:disabled {
 }
 .sidebar-link:where(:not(:disabled):hover),
 #sessions a:hover {
-  background: #dceae2;
+  background: var(--ui-selected);
 }
 .sidebar-link:focus-visible,
 #sessions a:focus-visible {
-  outline: 2px solid #205f4e;
+  outline: 2px solid var(--ui-accent);
   outline-offset: -2px;
 }
 .sidebar-link[aria-current],
 #sessions a[aria-current] {
-  background: #d6e8df;
+  background: var(--ui-selected);
   font-weight: 600;
 }
 .chat-page {
@@ -208,7 +208,7 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  border-bottom: 1px solid #dce7e0;
+  border-bottom: 1px solid var(--ui-divider);
   padding: 0.55rem var(--page-gutter);
 }
 h1 {
@@ -218,7 +218,7 @@ h1 {
 }
 small,
 .feedback {
-  color: #49665e;
+  color: var(--ui-muted);
 }
 .composer-actions {
   display: flex;
@@ -241,8 +241,8 @@ small,
   min-width: 8rem;
   display: grid;
   padding: 0.35rem;
-  background: white;
-  border: 1px solid #d1ded6;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
   border-radius: 0.75rem;
   box-shadow: 0 0.5rem 1.5rem #182b2820;
 }
@@ -252,10 +252,10 @@ small,
   border-color: transparent;
 }
 .session-actions-panel button:hover {
-  background: #eaf4ee;
+  background: var(--ui-subtle);
 }
 .session-actions-panel #delete {
-  color: #a32c2c;
+  color: var(--ui-danger);
 }
 #transcript {
   overflow: auto;
@@ -278,20 +278,20 @@ footer {
   line-height: 1.6;
   padding: 0.65rem 0.8rem;
   margin-bottom: 0.65rem;
-  background: white;
-  border: 1px solid #e1ebe5;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-divider);
   border-radius: 0.8rem;
 }
 .message.user {
   max-width: calc(100% - min(12vw, 5rem));
   margin-inline-start: auto;
-  background: #eaf4ee;
+  background: var(--ui-subtle);
 }
 .message-author {
   display: block;
   margin-bottom: 0.35rem;
   font-size: 0.85rem;
-  color: #365c50;
+  color: var(--ui-muted);
 }
 .message-markdown {
   white-space: normal;
@@ -303,7 +303,7 @@ footer {
   margin-bottom: 0;
 }
 .message-markdown a {
-  color: #205f4e;
+  color: var(--ui-accent);
 }
 .message-markdown img {
   max-width: 100%;
@@ -312,19 +312,19 @@ footer {
 .message-markdown blockquote {
   margin-inline: 0;
   padding-inline-start: 0.9rem;
-  border-inline-start: 0.2rem solid #d1ded6;
-  color: #49665e;
+  border-inline-start: 0.2rem solid var(--ui-border);
+  color: var(--ui-muted);
 }
 .message-markdown code {
   padding: 0.1em 0.3em;
   border-radius: 0.25rem;
-  background: #eef4f0;
+  background: var(--ui-subtle);
 }
 .message-markdown pre {
   overflow-x: auto;
   padding: 0.75rem;
   border-radius: 0.5rem;
-  background: #eef4f0;
+  background: var(--ui-subtle);
   white-space: pre;
   overflow-wrap: normal;
 }
@@ -341,13 +341,13 @@ footer {
 .message-markdown th,
 .message-markdown td {
   padding: 0.35rem 0.6rem;
-  border: 1px solid #d1ded6;
+  border: 1px solid var(--ui-border);
 }
 .message-markdown th {
-  background: #eef4f0;
+  background: var(--ui-subtle);
 }
 .tool {
-  color: #49665e;
+  color: var(--ui-muted);
   font-size: 0.85rem;
   margin: 0.5rem 0;
 }
@@ -359,8 +359,8 @@ footer {
   margin: 0.25rem 0;
 }
 form {
-  background: white;
-  border: 1px solid #d1ded6;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
   border-radius: 0.85rem;
   padding: 0.45rem;
 }
@@ -412,7 +412,7 @@ textarea {
 .workspace-dialog {
   width: min(34rem, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
-  border: 1px solid #d1ded6;
+  border: 1px solid var(--ui-border);
   border-radius: 0.75rem;
 }
 .workspace-dialog::backdrop {
@@ -424,8 +424,8 @@ textarea {
   margin: auto;
   overflow: auto;
   padding: 0.75rem;
-  background: #fff;
-  color: #182b28;
+  background: var(--ui-surface);
+  color: var(--ui-text);
 }
 .directory-picker-dialog h2 {
   margin: 0 0 0.5rem;
@@ -448,7 +448,7 @@ textarea {
   overflow-wrap: anywhere;
 }
 #harness-status {
-  color: #49665e;
+  color: var(--ui-muted);
   font-size: 0.85rem;
   text-align: end;
 }
@@ -466,7 +466,7 @@ textarea {
 }
 #new:hover:enabled,
 #send:hover:enabled {
-  background: #194c3e;
+  background: var(--ui-primary-hover);
 }
 [hidden] {
   display: none !important;
@@ -553,7 +553,7 @@ textarea {
   min-width: 0;
 }
 .model-picker-selection > span:last-child {
-  color: #526c63;
+  color: var(--ui-muted);
 }
 .model-picker-chevron {
   flex: none;
@@ -574,15 +574,15 @@ textarea {
   );
   max-height: var(--picker-available-height, calc(100dvh - 16px));
   overflow: auto;
-  background: white;
-  border: 1px solid #d1ded6;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
   border-radius: 0.75rem;
   box-shadow: 0 0.5rem 1.5rem #182b2820;
   padding: 0.5rem;
 }
 .model-picker-panel input[type="search"] {
   width: 100%;
-  border: 1px solid #d1ded6;
+  border: 1px solid var(--ui-border);
   border-radius: 0.45rem;
   padding: 0.55rem 0.65rem;
   font: inherit;
@@ -594,7 +594,7 @@ textarea {
 }
 .model-picker-results h3 {
   font-size: 0.8rem;
-  color: #49665e;
+  color: var(--ui-muted);
   margin: 0.5rem 0.5rem 0.2rem;
   overflow-wrap: anywhere;
 }
@@ -613,7 +613,7 @@ textarea {
   overflow-wrap: anywhere;
 }
 .model-picker-option[aria-pressed="true"] {
-  background: #d6e8df;
+  background: var(--ui-selected);
 }
 .model-picker-columns {
   display: grid;
@@ -626,7 +626,7 @@ textarea {
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
-  border-inline-start: 1px solid #d1ded6;
+  border-inline-start: 1px solid var(--ui-border);
   padding: 0.25rem 0.5rem;
   text-align: center;
   font-size: 0.85rem;
@@ -642,7 +642,7 @@ textarea {
   block-size: 1.5rem;
   inline-size: auto;
   margin: 0.4rem 0;
-  accent-color: #205f4e;
+  accent-color: var(--ui-accent);
 }
 .model-picker-effort-stops {
   display: flex;
@@ -654,7 +654,7 @@ textarea {
   text-align: start;
 }
 .model-picker-effort-stops button[aria-pressed="true"] {
-  background: #d6e8df;
+  background: var(--ui-selected);
   font-weight: 600;
 }
 
@@ -682,14 +682,14 @@ button .icon,
 }
 
 .feedback[data-state="success"] {
-  color: #205f4e;
+  color: var(--ui-accent);
 }
 .feedback[data-state="warning"] {
-  color: #78520a;
+  color: var(--ui-warning);
 }
 .feedback[data-state="error"],
 .field-error {
-  color: #9e2921;
+  color: var(--ui-danger);
 }
 .field-error {
   display: block;
@@ -705,7 +705,7 @@ button .icon,
   margin-right: 0.45em;
   vertical-align: -0.05em;
   border: 2px solid #b7cfc4;
-  border-top-color: #205f4e;
+  border-top-color: var(--ui-accent);
   border-radius: 50%;
   animation: feedback-spin 0.65s linear infinite;
 }
@@ -729,7 +729,7 @@ button .icon,
 .tool-activity,
 .run-status,
 .run-error {
-  color: #49665e;
+  color: var(--ui-muted);
   font-size: 0.85rem;
 }
 .tool-activity:not(:last-child),
@@ -753,7 +753,7 @@ button .icon,
   margin: 0.4rem 0 0 0.35rem;
   padding: 0 0 0 0.8rem;
   list-style: none;
-  border-inline-start: 1px solid #d1ded6;
+  border-inline-start: 1px solid var(--ui-border);
 }
 .tool-activity li {
   margin-block: 0.4rem;
@@ -765,7 +765,7 @@ button .icon,
 }
 .tool-call > summary:hover,
 .tool-call[open] > summary {
-  background: #eaf1ed;
+  background: var(--ui-sidebar);
 }
 .tool-name {
   font-weight: 600;
@@ -780,7 +780,7 @@ button .icon,
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: #eef4f0;
+  background: var(--ui-subtle);
   border-radius: 0.4rem;
 }
 .run-status {
@@ -801,12 +801,12 @@ button .icon,
 }
 .run-failed,
 .activity-error {
-  color: #a33837;
+  color: var(--ui-danger);
 }
 .run-stopped,
 .run-cancelled,
 .run-interrupted {
-  color: #795321;
+  color: var(--ui-warning);
 }
 .run-error > div {
   margin: 0.35rem 0;
@@ -824,9 +824,9 @@ button .icon,
   }
 }
 .confirmation-panel {
-  background: #fff;
-  color: #182b28;
-  border: 1px solid #d1ded6;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
 }
 .confirmation-panel {
   width: min(28rem, calc(100% - 2rem));
@@ -843,7 +843,7 @@ button .icon,
 }
 .feedback[data-state="warning"],
 #harness-status:not(:empty) {
-  color: #825100;
+  color: var(--ui-warning);
 }
 
 .app-content {
@@ -858,8 +858,8 @@ button .icon,
 .offline-banner {
   position: relative;
   z-index: 3;
-  background: #fff2cf;
-  color: #694200;
+  background: var(--ui-warning-bg);
+  color: var(--ui-warning);
   margin: 0;
   padding: 0.5rem 1rem;
 }
@@ -896,9 +896,9 @@ button .icon,
   max-height: 50dvh;
   overflow: auto;
   padding: 0.35rem;
-  border: 1px solid #d1ded6;
+  border: 1px solid var(--ui-border);
   border-radius: 0.6rem;
-  background: white;
+  background: var(--ui-surface);
   color: inherit;
   box-shadow: 0 0.35rem 1rem #182b2820;
 }
@@ -911,5 +911,5 @@ button .icon,
 }
 #new-harnesses button:hover,
 #new-harnesses button:focus-visible {
-  background: #eaf1ed;
+  background: var(--ui-sidebar);
 }
