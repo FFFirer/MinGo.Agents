@@ -10,6 +10,7 @@ public sealed record AgentSession(Guid Id, string Title, string ModelId,
     public required HarnessDefinition Plan { get; init; }
     public required string HarnessId { get; init; }
     public string? ReasoningEffort { get; init; }
+    public ModelContextLimits? ContextLimits { get; init; }
     public Guid? WorkspaceId { get; init; }
     public ModelRouteBinding? Route { get; init; }
 }

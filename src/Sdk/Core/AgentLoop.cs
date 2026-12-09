@@ -69,7 +69,15 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
             while (true)
             {
                 bool hasNext;
+                var dispatchLimit = false;
                 try { hasNext = await stream.MoveNextAsync(); }
+                catch (ContextLimitException)
+                {
+                    reason = AgentLoopEndReason.ContextLimit;
+                    progress = null;
+                    hasNext = false;
+                    dispatchLimit = true;
+                }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     reason = AgentLoopEndReason.Cancelled;
@@ -85,6 +93,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     reason = AgentLoopEndReason.Failed;
                     throw;
                 }
+                if (dispatchLimit) yield return new AgentLoopEvent("context_limit");
                 if (!hasNext)
                 {
                     if (reason == AgentLoopEndReason.Interrupted)
@@ -122,7 +131,15 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
             throw new ArgumentException("Tool registration keys must match their definitions.", nameof(input));
         var context = (resume?.Context ?? input.Messages).ToList();
         var originalCount = resume?.OriginalMessageCount ?? context.Count;
-        var definitions = allowedTools.Values.Select(tool => tool.Definition).ToArray();
+        if (allowedTools.Count > 0)
+        {
+            var expanded = allowedTools.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
+            if (expanded.ContainsKey(ToolResultReader.Name))
+                throw new ArgumentException("read_tool_result is reserved for the runtime.");
+            expanded.Add(ToolResultReader.Name, ToolResultReader.Create(() => context));
+            allowedTools = expanded;
+        }
+        var definitions = input.Tools.Values.Select(tool => tool.Definition).ToArray();
         var resumeRound = resume?.Round;
         progress = resume;
         if (resume?.Pending.Count == 0) resume = null;
@@ -148,15 +165,25 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 var repeated = steering is null && ToolProgress.RepeatedRound(context, originalCount);
                 if (steering is not null) context.Add(new AgentMessage("user", steering));
                 AgentMessage assistant;
-                var roundTools = options.FinishWithoutTools && round >= options.MaxToolRounds ? [] : definitions;
+                var availableDefinitions = context.Any(m => m.Role == "tool" && m.Text.Length > ToolResultReader.PageSize && m.Call?.Name != ToolResultReader.Name)
+                    && allowedTools.TryGetValue(ToolResultReader.Name, out var reader)
+                    ? definitions.Append(reader.Definition).ToArray() : definitions;
+                var roundTools = options.FinishWithoutTools && round >= options.MaxToolRounds ? [] : availableDefinitions;
                 var systemIndex = context.FindIndex(message => message.Role == "system");
                 var request = new ModelRequest(input.SessionId, systemIndex >= 0 ? context[systemIndex].Text : null,
                     context.Where((_, index) => index != systemIndex).ToArray(), roundTools)
                     { ReasoningEffort = options.ReasoningEffort };
-                var budget = (provider.ContextLimits ?? ModelContextLimits.Default).Measure(request);
+                var limits = options.ContextLimits ?? provider.ContextLimits ?? ModelContextLimits.Default;
+                var currentStart = options.CurrentTurnStartIndex ?? context.Take(originalCount).Select((m, i) => (m, i))
+                    .Where(x => x.m.Role == "user").Select(x => x.i).DefaultIfEmpty(0).Last();
+                var projected = ContextProjector.Project(request, limits,
+                    currentStart - (systemIndex >= 0 && systemIndex < currentStart ? 1 : 0));
+                request = projected.Request with { MaxOutputTokens = limits.ReservedOutputTokens };
+                var budget = projected.Diagnostics.After;
                 var modelCall = new ModelCall(Guid.NewGuid(), round, model.Provider, model.Name, DateTimeOffset.UtcNow)
                 {
                     ContextBudget = budget,
+                    ContextProjection = projected.Diagnostics,
                     RepeatedToolRound = repeated,
                     ReplayedToolIds = context.Where(message => message.Role == "tool")
                         .Select(message => message.Call!.Id).ToArray()
@@ -183,7 +210,29 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 try
                 {
                     await Checkpoint(ct);
-                    await using var stream = new ModelResponseStream(provider, request, ct);
+                    var dispatch = new PreparedModelProvider(provider, finalRequest =>
+                    {
+                        var final = ContextProjector.Project(finalRequest, limits, 0);
+                        var diagnostics = final.Diagnostics with
+                        {
+                            Before = projected.Diagnostics.Before,
+                            Messages = Array.AsReadOnly(projected.Diagnostics.Messages.Where(m => m.Removed)
+                                .Concat(final.Diagnostics.Messages).ToArray())
+                        };
+                        modelCall = modelCall with
+                        {
+                            ContextBudget = diagnostics.After,
+                            ContextProjection = diagnostics,
+                            ReplayedToolIds = final.Request.Messages.Where(m => m.Role == "tool").Select(m => m.Call!.Id).ToArray()
+                        };
+                        if (diagnostics.After.Exceeded)
+                        {
+                            modelCall = modelCall with { Status = "context_limit" };
+                            throw new ContextLimitException();
+                        }
+                        return final.Request with { MaxOutputTokens = limits.ReservedOutputTokens };
+                    });
+                    await using var stream = new ModelResponseStream(dispatch, request, ct);
                     var receivedText = false;
                     await foreach (var delta in stream.ReadAsync(ct))
                     {
@@ -219,7 +268,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     modelCall = modelCall with
                     {
                         EndedAt = DateTimeOffset.UtcNow,
-                        Status = finished ? "completed" : ct.IsCancellationRequested ? "cancelled" : "interrupted"
+                        Status = modelCall.Status == "context_limit" ? "context_limit" : finished ? "completed" : ct.IsCancellationRequested ? "cancelled" : "interrupted"
                     };
                     modelCalls[^1] = modelCall;
                     modelSpan?.SetTag("gen_ai.response.model", modelCall.ResponseModel);
@@ -297,6 +346,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 executions[index] = execution;
                 context.Add(new AgentMessage("tool", execution.Result!, execution.Call)
                 {
+                    ResultReference = Guid.NewGuid().ToString("N"),
                     ToolError = execution.Status == "failed"
                 });
                 SaveToolProgress(round, index + 1);

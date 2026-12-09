@@ -65,6 +65,30 @@ public sealed class AgentRuntime
         return await store.DeleteAsync(id, ct);
     }
 
+    public async Task<AgentSession?> ConfigureContextAsync(Guid id, ModelContextLimits? limits, CancellationToken ct = default)
+    {
+        using var operation = operations.Enter(id);
+        var session = await store.GetAsync(id, ct);
+        if (session is null) return null;
+        if (session.Runs.Any(run => RecoverInterrupted(run).Status is "paused" or "waiting_for_human"))
+            throw new SessionBusyException();
+        if (limits is not null)
+        {
+            if (!registrations.Catalog.Models.TryGetValue(session.ModelId, out var model))
+                throw new ArgumentException("The session model is unavailable.");
+            var registration = registrations.Catalog.Providers[model.Provider];
+            var provider = registration.Resolver is { } resolver
+                ? resolver.BindRoute(model.Name, session.Route, session.Plan.ToolNames.Count > 0).Provider
+                : registration.Provider;
+            var maximum = provider?.ContextLimits ?? ModelContextLimits.Default;
+            if (limits.WindowTokens < 1024 || limits.WindowTokens > maximum.WindowTokens ||
+                limits.ReservedOutputTokens < 1 || limits.ReservedOutputTokens >= limits.WindowTokens ||
+                limits.ReservedOutputTokens > maximum.ReservedOutputTokens)
+                throw new ArgumentException("Context budget exceeds the configured model limits.");
+        }
+        return await store.CommitAsync(session with { ContextLimits = limits, UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, ct);
+    }
+
     public async Task<AgentSession?> RenameAsync(Guid id, string title, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(title);

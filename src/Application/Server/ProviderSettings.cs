@@ -166,6 +166,9 @@ internal sealed class ProviderSettings
                         ? configuredEffort : preferred?.DefaultReasoningEffort;
                     return new AgentModel($"{id}/{m.Id}", id, m.Id)
                     {
+                        ContextWindow = preferred?.ContextWindow,
+                        MaxOutputTokens = preferred?.MaxOutputTokens,
+                        ContextSource = preferred?.ContextWindow is null ? "application_default" : "model_configuration",
                         ReasoningEfforts = efforts,
                         DefaultReasoningEffort = defaultEffort is { } level && efforts.Contains(level)
                             ? level : null

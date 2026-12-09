@@ -25,6 +25,14 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
     public Task<AgentSession?> RenameAsync(Guid id, string title, CancellationToken ct = default) =>
         agent.RenameAsync(id, title, ct);
     public Task<bool> DeleteAsync(Guid id, CancellationToken ct = default) => agent.DeleteAsync(id, ct);
+    public Task<AgentSession?> ConfigureContextAsync(Guid id, ModelContextLimits? limits, CancellationToken ct = default)
+    {
+        lock (gate)
+        {
+            if (active.ContainsKey(id)) throw new SessionBusyException();
+            return agent.ConfigureContextAsync(id, limits, ct);
+        }
+    }
     public bool IsRunning(Guid id)
     {
         lock (gate) return active.ContainsKey(id) || agent.IsRunning(id);

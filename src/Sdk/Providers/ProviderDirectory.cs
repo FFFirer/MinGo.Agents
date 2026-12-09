@@ -171,8 +171,10 @@ public static class ProviderDirectory
         var defaultEffort = ReadDefaultEffort(api) ?? ReadDefaultEffort(model);
         return new ModelProtocol(protocol, ReadBool(capabilities, "streaming") ?? true, tools, inputs,
             ReadString(api, "system_prompt_update"), ReadString(api, "tool_update"),
-            ReadInt(api, "context_window") ?? ReadInt(model, "context_window"),
-            ReadInt(api, "max_output_tokens") ?? ReadInt(model, "max_output_tokens"))
+            ReadInt(api, "context_window") ?? ReadInt(Property(api, "limit"), "context") ??
+                ReadInt(model, "context_window") ?? ReadInt(Property(model, "limit"), "context"),
+            ReadInt(api, "max_output_tokens") ?? ReadInt(Property(api, "limit"), "output") ??
+                ReadInt(model, "max_output_tokens") ?? ReadInt(Property(model, "limit"), "output"))
         {
             ReasoningEfforts = efforts,
             DefaultReasoningEffort = defaultEffort is not null && efforts?.Contains(defaultEffort) == true

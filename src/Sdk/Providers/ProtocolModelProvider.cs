@@ -99,7 +99,7 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
             if (request.ReasoningEffort is { } effort && selected.ReasoningEfforts?.Contains(effort) != true)
                 throw new InvalidOperationException("The bound model protocol does not support the session's reasoning effort.");
             var call = new ProtocolCall(id, http, uri, request.SessionId, model, ModelCompletion.WithSystemPrompt(request),
-                enableTools && selected.Tools != false ? request.Tools : [], maxOutputTokens, chatTokenParameter,
+                enableTools && selected.Tools != false ? request.Tools : [], request.MaxOutputTokens ?? maxOutputTokens, chatTokenParameter,
                 sendSession ? $"ses_{request.SessionId:N}" : null, AuthenticateRequestAsync,
                 IncludeUsage ?? (uri.Host is "api.openai.com" or "api.deepseek.com"))
             { ReasoningEffort = request.ReasoningEffort, DeepSeekThinking = DeepSeekThinking };

@@ -8,6 +8,7 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public IReadOnlyList<HarnessStageRun> Stages { get; init; } = [];
     public IReadOnlyList<AgentMessage> ToolMessages { get; init; } = [];
     public string? PlanId { get; init; }
+    public ModelContextLimits? ContextLimits { get; init; }
     public int? PlanVersion { get; init; }
     public Guid? ApprovalId { get; init; }
     public int Revision { get; init; }

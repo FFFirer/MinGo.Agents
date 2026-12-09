@@ -11,6 +11,8 @@ public sealed record AgentLoopOptions
     public bool FinishWithoutTools { get; init; } = true;
     public bool PauseAtBudget { get; init; }
     public string? ReasoningEffort { get; init; }
+    public ModelContextLimits? ContextLimits { get; init; }
+    public int? CurrentTurnStartIndex { get; init; }
 }
 
 /// <summary>Host behavior invoked at execution boundaries.</summary>

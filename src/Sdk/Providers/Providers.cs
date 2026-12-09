@@ -20,11 +20,11 @@ public sealed class OpenAiCompatibleProvider(string model, HttpClient http, Uri 
     public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta,
         CancellationToken cancellationToken) =>
         ModelCompletion.CollectAsync(StreamAsync(ModelCompletion.WithSystemPrompt(request), request.Tools, cancellationToken,
-                request.ReasoningEffort),
+                request.ReasoningEffort, request.MaxOutputTokens),
             onDelta, cancellationToken);
 
     internal async IAsyncEnumerable<ModelUpdate> StreamAsync(IReadOnlyList<AgentMessage> history, IReadOnlyList<AgentToolDefinition> tools,
-        [EnumeratorCancellation] CancellationToken cancellationToken, string? reasoningEffort = null)
+        [EnumeratorCancellation] CancellationToken cancellationToken, string? reasoningEffort = null, int? outputTokens = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
         if (AuthenticateAsync is { } authenticate) await authenticate(request, cancellationToken);
@@ -39,7 +39,7 @@ public sealed class OpenAiCompatibleProvider(string model, HttpClient http, Uri 
         };
         if (IncludeUsage) body["stream_options"] = new { include_usage = true };
         if (reasoningEffort is not null) body["reasoning_effort"] = reasoningEffort;
-        if (MaxOutputTokens is { } limit) body[OutputTokenParameter] = limit;
+        if ((outputTokens ?? MaxOutputTokens) is { } limit) body[OutputTokenParameter] = limit;
         if (EnableTools && tools.Count > 0)
         {
             body["tools"] = tools.Select(tool => new { type = "function", function = tool });

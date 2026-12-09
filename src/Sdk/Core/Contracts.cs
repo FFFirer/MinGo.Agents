@@ -5,6 +5,9 @@ public sealed record AgentMessage(string Role, string Text, ToolCall? Call = nul
     public IReadOnlyList<ToolCall>? Calls { get; init; }
     internal IReadOnlyList<ToolCall> ToolCalls => Calls ?? (Call is { } call ? [call] : []);
     public bool ToolError { get; init; }
+    public string? ResultReference { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsResultPreview { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ModelResponseMetadata? ModelResponse { get; init; }
 }
@@ -15,10 +18,14 @@ public sealed record ModelRequest(Guid SessionId, string? SystemPrompt, IReadOnl
     IReadOnlyList<AgentToolDefinition> Tools)
 {
     public string? ReasoningEffort { get; init; }
+    public int? MaxOutputTokens { get; init; }
 }
 
 public sealed record AgentModel(string Id, string Provider, string Name)
 {
+    public int? ContextWindow { get; init; }
+    public int? MaxOutputTokens { get; init; }
+    public string ContextSource { get; init; } = "application_default";
     public IReadOnlyList<string> ReasoningEfforts { get; init; } = [];
     public string? DefaultReasoningEffort { get; init; }
 }

@@ -8,6 +8,7 @@ using MinGo.Agents.Core;
 
 internal static class AgentApi
 {
+    private sealed record ContextConfiguration(int? ContextTokens, int? OutputTokens);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static void MapAgentApi(this WebApplication app)
@@ -224,6 +225,29 @@ internal static class AgentApi
             catch (SessionBusyException) { return Busy(); }
         });
 
+        api.MapPatch("/sessions/{id:guid}/configuration", async (Guid id, ContextConfiguration request, RunHost agent, CancellationToken ct) =>
+        {
+            try
+            {
+                var limits = request.ContextTokens is { } window
+                    ? new ModelContextLimits(window, request.OutputTokens ?? 4096) : null;
+                if (request.ContextTokens is null && request.OutputTokens is not null)
+                    return Results.BadRequest(new { message = "请同时提供上下文总预算。" });
+                return await agent.ConfigureContextAsync(id, limits, ct) is { } session
+                    ? Results.Ok(PublicSession(session)) : Results.NotFound();
+            }
+            catch (SessionBusyException) { return Busy(); }
+            catch (ArgumentException) { return Results.BadRequest(new { message = "预算需在模型配置上限内，且输出预留须小于总预算。" }); }
+        });
+        api.MapGet("/sessions/{id:guid}/runs/{runId:guid}/tools/{reference}/result",
+            async (Guid id, Guid runId, string reference, int? offset, int? limit, SessionQueries queries, CancellationToken ct) =>
+            {
+                var run = await queries.GetRunAsync(id, runId, ct);
+                var result = run?.Tools.LastOrDefault(t => t.Call.Id == reference)?.Result;
+                if (result is null) return Results.NotFound();
+                try { return Results.Ok(ToolResultReader.Read(result, reference, offset ?? 0, limit ?? ToolResultReader.PageSize)); }
+                catch (ArgumentOutOfRangeException) { return Results.BadRequest(new { message = "读取范围无效。" }); }
+            });
         api.MapPost("/sessions/{id:guid}/turns", StartTurn);
         api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/decision", StartDecision);
         api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/continue", StartContinuation);

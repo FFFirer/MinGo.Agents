@@ -16,6 +16,7 @@ public sealed record ModelCost(decimal Amount, string Currency, string PriceVers
 public sealed record ModelCall(Guid Id, int Round, string Provider, string RequestedModel, DateTimeOffset StartedAt)
 {
     public ContextBudget? ContextBudget { get; init; }
+    public ContextProjection? ContextProjection { get; init; }
     public bool RepeatedToolRound { get; init; }
     public string? StageId { get; init; }
     public string? ResponseModel { get; init; }

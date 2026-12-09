@@ -30,13 +30,19 @@ internal sealed class HarnessPipeline(RunMiddleware[] runs, ModelMiddleware[] mo
         return tool with { Execute = execute };
     }
 
-    private sealed class ModelPipeline(IModelProvider provider, ModelMiddleware[] middleware) : IModelProvider
+    private sealed class ModelPipeline(IModelProvider provider, ModelMiddleware[] middleware) : IPreparedModelProvider
     {
         public ModelContextLimits? ContextLimits => provider.ContextLimits;
 
         public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta, CancellationToken ct)
+            => CompletePreparedAsync(request, onDelta, input => input, ct);
+
+        public Task<AgentMessage> CompletePreparedAsync(ModelRequest request, Func<string, ValueTask>? onDelta,
+            Func<ModelRequest, ModelRequest> prepare, CancellationToken ct)
         {
-            ModelNext execute = provider.CompleteAsync;
+            ModelNext execute = (input, output, token) => provider is IPreparedModelProvider pipeline
+                ? pipeline.CompletePreparedAsync(input, output, prepare, token)
+                : provider.CompleteAsync(prepare(input), output, token);
             foreach (var layer in middleware.Reverse())
             {
                 var next = execute;

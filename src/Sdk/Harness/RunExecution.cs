@@ -123,6 +123,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             run = previous is null ? new AgentRun(invocationId ?? Guid.NewGuid(), model.Id, input, DateTimeOffset.UtcNow, "running", [])
             {
                 ProjectRuleSource = rules?.Source, ProjectRuleText = rules?.Text,
+                ContextLimits = session.ContextLimits ?? provider.ContextLimits ?? ModelContextLimits.Default,
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
                 TraceId = trace?.TraceId.ToString(), PlanId = preset.Id, PlanVersion = preset.Version
             } : previous with
@@ -187,6 +188,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                     {
                         MaxToolRounds = run.ToolRoundBudget.Value,
                         ReasoningEffort = session.ReasoningEffort,
+                        ContextLimits = run.ContextLimits,
+                        CurrentTurnStartIndex = Array.FindIndex(context.ToArray(), m => ReferenceEquals(m, modelHistory[^1])),
                         PauseAtBudget = true
                     },
                     new AgentLoopActions
