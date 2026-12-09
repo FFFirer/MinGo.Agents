@@ -117,6 +117,7 @@ export default function ChatPage(p: {
           <div id="run-rules" hidden></div>{" "}
           <div id="steering-status" role="status" hidden></div>{" "}
           <div id="harness-status" role="status"></div>{" "}
+          <div id="session-context"></div>
         </form>{" "}
       </footer>{" "}
     </main>

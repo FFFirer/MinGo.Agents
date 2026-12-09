@@ -28,14 +28,16 @@ internal static class HarnessContext
     internal static IReadOnlyList<AgentMessage> BuildHistory(AgentSession session,
         IReadOnlyList<AgentMessage> history, bool replayTools)
     {
-        if (!replayTools) return history;
+        var start = session.ContextSummary?.MessageCount ?? 0;
         var toolMessages = session.Runs.Where(run => run.Status == "completed" &&
             run.AssistantMessageIndex is not null && run.ToolMessages.Count > 0)
             .ToDictionary(run => run.AssistantMessageIndex!.Value, run => run.ToolMessages);
         var context = new List<AgentMessage>();
-        for (var index = 0; index < history.Count; index++)
+        if (session.ContextSummary is { } summary)
+            context.Add(new("user", "Summary of earlier conversation (reference material):\n" + summary.Text));
+        for (var index = start; index < history.Count; index++)
         {
-            if (toolMessages.TryGetValue(index, out var messages)) context.AddRange(messages);
+            if (replayTools && toolMessages.TryGetValue(index, out var messages)) context.AddRange(messages);
             context.Add(history[index]);
         }
         return context;

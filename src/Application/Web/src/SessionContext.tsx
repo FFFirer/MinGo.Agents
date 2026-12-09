@@ -1,0 +1,86 @@
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import Button from "./Button.tsx";
+import { json } from "./api.ts";
+import { formatTokens } from "./format-tokens.ts";
+
+export default function SessionContext(p: {
+  sessionId: string | null; revision?: number; busy: boolean;
+  onBusy: (busy: boolean) => void; onCompressed: (session: any) => void;
+}) {
+  const [snapshot, setSnapshot] = createSignal<any>();
+  const [error, setError] = createSignal("");
+  const [compressionMessage, setCompressionMessage] = createSignal("");
+  const [compressionError, setCompressionError] = createSignal("");
+  const [loading, setLoading] = createSignal(false);
+  const [compressing, setCompressing] = createSignal(false);
+  const [open, setOpen] = createSignal(false);
+  let generation = 0;
+  createEffect(() => { p.sessionId; setCompressionMessage(""); setCompressionError(""); });
+  async function refresh() {
+    const id = p.sessionId;
+    const ticket = ++generation;
+    if (!id) { setSnapshot(undefined); return; }
+    setLoading(true);
+    try {
+      const value = await json(`/sessions/${encodeURIComponent(id)}/context`);
+      if (ticket === generation && id === p.sessionId) { setSnapshot(value); setError(""); }
+    } catch (e) {
+      if (ticket === generation && id === p.sessionId) setError(e instanceof Error ? e.message : "读取上下文失败");
+    } finally { if (ticket === generation) setLoading(false); }
+  }
+  createEffect(() => {
+    p.sessionId; p.revision; p.busy;
+    setSnapshot(undefined);
+    void refresh();
+  });
+  const timer = setInterval(() => { if (open() && !compressing()) void refresh(); }, 5000);
+  onCleanup(() => { ++generation; clearInterval(timer); });
+  const budget = () => snapshot()?.projection.before;
+  const percent = () => budget() ? Math.round(100 * budget().estimatedInputTokens / budget().windowTokens) : 0;
+  const entries = () => {
+    const d = snapshot()?.projection;
+    return d ? [["系统提示与结构", d.systemTokens], ["工具定义", d.toolDefinitionTokens], ["消息与摘要", d.messageTokens]] as const : [];
+  };
+  async function compress() {
+    const id = p.sessionId;
+    if (!id || p.busy || compressing() || !snapshot()?.canCompress) return;
+    const onCompressed = p.onCompressed;
+    const onBusy = p.onBusy;
+    setCompressing(true); setError(""); setCompressionError(""); setCompressionMessage(""); p.onBusy(true);
+    try {
+      const session = await json(`/sessions/${encodeURIComponent(id)}/context/compress`, "POST");
+      onCompressed(session);
+      if (id === p.sessionId) setCompressionMessage("上下文已压缩，后续请求将使用新摘要。");
+    } catch (e) { if (id === p.sessionId) setCompressionError(e instanceof Error ? e.message : "压缩失败，原上下文已保留"); }
+    finally { setCompressing(false); onBusy(false); void refresh(); }
+  }
+  return <Show when={p.sessionId}><details class="session-context" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>上下文窗口 <span>{budget() ? `${percent()}%` : loading() ? "读取中…" : "暂不可用"}</span></summary>
+    <div class="session-context-panel" aria-busy={loading() || compressing()}>
+      <p>当前会话下一次请求的基础快照，不含未发送草稿及执行中的临时内容。Token 为本地估算。</p>
+      <Show when={budget()}>
+        <progress max={100} value={Math.min(100, percent())} aria-label="上下文占用" />
+        <p>{formatTokens(budget().estimatedInputTokens)} / {formatTokens(budget().windowTokens)} tokens · 输出预留 {formatTokens(budget().reservedOutputTokens)}</p>
+        <dl><For each={entries()}>{entry => <div><dt>{entry[0]}</dt><dd>{formatTokens(entry[1])} · {Math.round(100 * entry[1] / budget().windowTokens)}%</dd></div>}</For></dl>
+        <p>快照时间：{new Date(snapshot().createdAt).toLocaleTimeString()} · 版本 {snapshot().revision}</p>
+        <details><summary>查看快照内容预览</summary>
+          <p>每条内容最多预览 160 字符，完整消息保留在会话中。</p>
+          <Show when={snapshot().projection.systemPreview}><details><summary>系统提示</summary><pre>{snapshot().projection.systemPreview}</pre></details></Show>
+          <For each={snapshot().projection.messages}>{(message: any) => <details>
+            <summary>{message.index + 1} · {message.role}</summary><pre>{message.preview}</pre>
+          </details>}</For>
+        </details>
+        <Show when={snapshot()?.summary}><details><summary>当前压缩摘要</summary><pre>{snapshot().summary.text}</pre></details></Show>
+      </Show>
+      <p>压缩将调用当前模型，可能产生费用。保留最近一轮和完整聊天记录，后续请求使用早期内容摘要。</p>
+      <div class="session-context-actions">
+        <Button type="button" disabled={p.busy || compressing() || !snapshot()?.canCompress} onClick={compress}>{compressing() ? "正在压缩…" : "压缩上下文"}</Button>
+        <Button type="button" disabled={loading() || compressing()} onClick={() => void refresh()}>刷新快照</Button>
+      </div>
+      <Show when={snapshot() && !snapshot().canCompress && !compressing()}><p>执行中、等待审批或没有可压缩的早期对话时，暂不可压缩。</p></Show>
+      <Show when={error()}><p role="alert">{error()}</p></Show>
+      <Show when={compressionError()}><p role="alert">{compressionError()}</p></Show>
+      <Show when={compressionMessage()}><p role="status">{compressionMessage()}</p></Show>
+    </div>
+  </details></Show>;
+}

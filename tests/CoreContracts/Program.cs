@@ -21,6 +21,7 @@ if (args is ["sqlite-crash", var crashDatabase])
 
 await ExtensionContracts.VerifyAsync();
 await ContextContracts.VerifyAsync();
+await SessionContextContracts.VerifyAsync();
 await MultimodalContracts.VerifyAsync();
 await RefactoringContracts.VerifyAsync();
 

@@ -15,6 +15,15 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
     public AgentToolDefinition[] ListTools() => agent.ListTools();
+    public Task<SessionContextSnapshot?> GetContextAsync(Guid id, CancellationToken ct = default) => agent.GetContextAsync(id, ct);
+    public Task<AgentSession?> CompressContextAsync(Guid id, CancellationToken ct = default)
+    {
+        lock (gate)
+        {
+            if (active.ContainsKey(id)) throw new SessionBusyException();
+            return agent.CompressContextAsync(id, ct);
+        }
+    }
     public AgentModel[] Models => agent.Models;
     public HarnessDefinition[] ListHarnesses() => agent.ListHarnesses();
     public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => agent.ListAsync(ct);

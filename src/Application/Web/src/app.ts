@@ -1,6 +1,7 @@
 import { renderComponent } from "./render-component.tsx";
 import ModelPicker from "./ModelPicker.tsx";
 import AttachmentPicker from "./AttachmentPicker.tsx";
+import SessionContext from "./SessionContext.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
 import Transcript from "./Transcript.tsx";
 import { el, json, request } from "./api.ts";
@@ -62,6 +63,11 @@ function syncControls() {
   const state = view(activeId);
   const busy = Boolean(state.loading || state.action || state.turn);
   const existing = activeId !== null;
+  renderComponent(el("session-context"), SessionContext, {
+    sessionId: activeId, revision: state.session?.revision, busy,
+    onBusy: value => { state.action = value; show(state); },
+    onCompressed: session => { state.session = session; show(state); },
+  });
   renderComponent(el("attachment-picker"), AttachmentPicker, {
     files: state.attachments ?? [], disabled: busy || state.uploading,
     previewHost: el("composer-attachments"),

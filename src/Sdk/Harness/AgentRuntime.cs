@@ -3,7 +3,7 @@ using static MinGo.Agents.Harness.RunRecovery;
 
 namespace MinGo.Agents.Harness;
 
-public sealed class AgentRuntime
+public sealed partial class AgentRuntime
 {
     private readonly ISessionStore store;
     private readonly RuntimeRegistrations registrations;
