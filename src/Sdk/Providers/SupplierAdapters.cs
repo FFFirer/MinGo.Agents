@@ -177,6 +177,7 @@ public abstract class OpenCodeSupplier(string id, string name, string address)
                     {
                         ContextWindow = route.ContextWindow ?? extra.ContextWindow,
                         MaxOutputTokens = route.MaxOutputTokens ?? extra.MaxOutputTokens,
+                        MaxInputTokens = route.MaxInputTokens ?? extra.MaxInputTokens,
                         ReasoningEfforts = route.ReasoningEfforts ?? extra.ReasoningEfforts,
                         DefaultReasoningEffort = route.DefaultReasoningEffort ?? extra.DefaultReasoningEffort
                     };

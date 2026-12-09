@@ -3,9 +3,11 @@ import Button from "./Button.tsx";
 import { formatTokens } from "./format-tokens.ts";
 
 export default function ContextScale(p: { maximum: number; value: number; disabled?: boolean; onSelect: (tokens: number) => void }) {
-  const stops = createMemo(() => [...new Set(
-    [200_000, 400_000, 1_000_000].map(n => Math.min(n, p.maximum)),
-  )].filter(n => n >= 1024).sort((a, b) => a - b));
+  const stops = createMemo(() => {
+    const presets = [8_000, 16_000, 32_000, 64_000, 128_000, 200_000, 400_000, 1_000_000]
+      .filter(n => n <= p.maximum);
+    return presets.length ? presets : p.maximum >= 1024 ? [p.maximum] : [];
+  });
   const index = () => stops().reduce((closest, n, i, values) =>
     Math.abs(n - p.value) < Math.abs(values[closest] - p.value) ? i : closest, 0);
   return <div class="model-picker-efforts" role="group" aria-label="上下文大小">

@@ -8,6 +8,7 @@ public sealed record ModelProtocol(string Id, bool Streaming = true, bool? Tools
     string[]? InputModalities = null, string? SystemPromptUpdate = null, string? ToolUpdate = null,
     int? ContextWindow = null, int? MaxOutputTokens = null)
 {
+    public int? MaxInputTokens { get; init; }
     public string[]? ReasoningEfforts { get; init; }
     public string? DefaultReasoningEffort { get; init; }
 }
@@ -101,8 +102,12 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
         var current = new ModelRouteBinding(id, model, selected.Id, revision);
         if (binding is not null && current != binding)
             throw new InvalidOperationException("The session's bound model route configuration has changed.");
-        var limits = new ModelContextLimits(selected.ContextWindow ?? ModelContextLimits.Default.WindowTokens,
-            maxOutputTokens ?? selected.MaxOutputTokens ?? ModelContextLimits.Default.ReservedOutputTokens);
+        var window = selected.ContextWindow ?? ModelContextLimits.Default.WindowTokens;
+        var output = maxOutputTokens ?? Math.Min(selected.MaxOutputTokens ?? 4096, Math.Min(4096, Math.Max(1, window / 4)));
+        if (window < 2 || output < 1 || output >= window || selected.MaxOutputTokens is { } cap && output > cap)
+            throw new InvalidOperationException("Invalid model window or output configuration.");
+        var limits = new ModelContextLimits(window, output) { MaxInputTokens = selected.MaxInputTokens,
+            MaxOutputTokens = selected.MaxOutputTokens, SafetyMarginTokens = Math.Min(2048, window / 20) };
         return (current, new BoundProvider(limits, selected.InputModalities ?? ["text"], (request, onDelta, ct) =>
         {
             foreach (var message in request.Messages) AgentAttachment.Validate(message.Attachments, selected.InputModalities ?? ["text"]);

@@ -8,7 +8,7 @@ SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Applicat
 
 - Pi Coding Agent 的 SDK 暴露进程内会话、模型和工具，调用方可以订阅运行事件。这里用 `AgentRuntime` 和 `IAsyncEnumerable<AgentEvent>` 提供对应的进程内入口，存储通过 `ISessionStore` 注入。[Pi Coding Agent SDK](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md)
 - OpenCode v2 把服务端能力通过面向资源的客户端和事件流暴露给交互层。这里将模型与会话作为 HTTP 资源，Web UI 使用同一套公开 API，通过 SSE 读取每轮事件。[OpenCode v2 官方仓库中的客户端说明](https://github.com/anomalyco/opencode/blob/dev/packages/core/src/plugin/skill/opencode.md)
-- 最小闭环是选择模型 → 创建或恢复会话 → 提交消息 → 流式返回文本及工具事件 → 持久化本轮 → 继续对话。会话固定模型，可使用内存、JSON 或 SQLite 存储，支持宿主注册工具及查询运行记录。
+- 最小闭环是选择模型 → 创建或恢复会话 → 提交消息 → 流式返回文本及工具事件 → 持久化本轮 → 继续对话。会话可在空闲时切换模型，可使用内存、JSON 或 SQLite 存储，支持宿主注册工具及查询运行记录。
 
 | 模块 | 职责 |
 | --- | --- |
@@ -201,3 +201,13 @@ Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮�
 - Server 默认审批 `workspace_edit`。聊天页面显示待执行参数。嵌入宿主用 `requiresApproval` 提供策略，并用 `DecideAsync` 恢复运行。服务配置 `Agent:Approval:RequireWorkspaceEdit=false` 可关闭其默认策略。
 - 流中收到 `approval_required` 后，本次流结束。用 `GET /api/sessions/{id}/runs/{runId}` 获取 `approvalId` 和 `revision`，向同一路径追加 `/decision` 并提交 `POST`。JSON 请求体为 `{ "id": "<approvalId>", "revision": 1, "approved": true }`。批准或拒绝继续同一 Run，并通过 SSE 返回结果或下一项审批。
 - 等待审批可跨进程重启恢复，文件存储继续按单实例独占写入。相同决定可重复提交，冲突决定返回 409。执行中断且工具结果无法确认时，保留待核对记录，后续运行不会自动重放该工具。
+
+## 会话上下文
+
+SDK 的 `AgentRuntime` 默认在新运行开始前接近有效输入预算时压缩早期历史。`ConfigureAutoContextAsync(id, false)` 可关闭自动压缩；`CompressContextAsync(id)` 可手动压缩；`GetContextAsync(id)` 查询基础占用、最近操作和策略。压缩调用可能产生费用，记录在会话 `ContextOperations`，用量查询也会统计。失败或取消保留原消息及摘要，操作记录仍会写入。
+
+`ModelContextLimits(window, output)` 保持兼容，补充可选的最大输入、最大输出能力和安全余量。输出预留与请求的输出参数一致。会话预算为 null 时继承提供商当前默认，接受新运行时解析并冻结；恢复沿用原运行预算。独立使用 `AgentLoop` 不会自动发起摘要；可用 `AllowHistoryTrimming` 控制完整历史轮次裁剪。会话运行不静默裁剪，无法容纳时返回 `context_limit`。
+
+应用通过 `PATCH /api/sessions/{id}/context/policy` 的 `{ "autoCompress": true }` 保存策略；`GET .../context` 返回基础快照；`POST .../context/compress` 手动压缩。运行 SSE 提供 `context_compression_start/completed/failed`，完成及失败事件附带结构化操作记录。工具循环内部、等待审批和恢复期间不触发压缩。基础快照不包含草稿、后续阶段产物或 middleware 临时内容。媒体及文本 token 均为本地估算，不能保证上游接受。
+
+分阶段提案和验收见 [上下文设计](docs/context-management-plan.md)，暂不实施的目标见 [backlog](docs/context-management-backlog.md)。

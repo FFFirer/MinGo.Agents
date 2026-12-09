@@ -4,8 +4,31 @@ using MinGo.Agents.Harness;
 
 internal static class ContextContracts
 {
+    private static void Budget_RespectsInputCapAndProtectsSummary()
+    {
+        var limits = ModelContextLimits.Resolve(new(8192, 512), new(16384, 4096)
+            { MaxInputTokens = 2048, MaxOutputTokens = 8192, SafetyMarginTokens = 100 });
+        var request = new ModelRequest(Guid.NewGuid(), "rules", [
+            new("user", "critical summary") { PreserveInContext = true },
+            new("user", new string('x', 9000)), new("assistant", "old"), new("user", "current")], []);
+        var result = ContextProjector.Project(request, limits, 3);
+        Require(result.Diagnostics.After.InputLimit == 1948 && !result.Diagnostics.After.Exceeded,
+            "Independent input cap or margin was lost.");
+        Require(result.Request.Messages.Select(m => m.Text).SequenceEqual(new[] { "critical summary", "current" }),
+            "Pruning discarded the summary or kept an overflowing historical turn.");
+        using var http = new HttpClient();
+        var factory = new MinGo.Agents.Providers.ProtocolModelProvider("test", http,
+            new Dictionary<string, MinGo.Agents.Providers.ModelRoute> { ["m"] = new("chat",
+                [new("chat", ContextWindow: 8192, MaxOutputTokens: 32768) { MaxInputTokens = 6000 }]) },
+            () => null, (_, _) => new Uri("https://example.invalid"), false, false, null, "max_tokens");
+        var bound = factory.BindRoute("m", null, false).Provider.ContextLimits!;
+        Require(bound.ReservedOutputTokens == 2048 && bound.MaxOutputTokens == 32768 && bound.MaxInputTokens == 6000,
+            "Model output capability became mandatory output reservation.");
+    }
+
     public static async Task VerifyAsync()
     {
+        Budget_RespectsInputCapAndProtectsSummary();
         var full = new string('x', 14000) + "END";
         var call = new ToolCall("saved", "large", "{}");
         AgentMessage[] evidence = [new("tool", full, call)];

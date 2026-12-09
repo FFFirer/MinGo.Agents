@@ -9,6 +9,10 @@ internal static class SessionContextContracts
         await Compress_PersistsSummaryAndUsesItOnNextTurn();
         await Compress_FailurePreservesOriginalContext();
         await Compress_BlocksConcurrentChanges();
+        await AutoCompression_RespectsSessionPolicyAndPersistsUsage();
+        await Compression_CancellationPreservesHistory();
+        await AutoCompression_StopsOnFailureAndSkipsOversizedCurrentInput();
+        await Compression_ChecksMiddlewareAndSerializesEvidence();
         Console.WriteLine("Session context: persisted summary, preserved transcript, next-request replay, atomic failure and concurrent exclusion");
     }
 
@@ -62,7 +66,7 @@ internal static class SessionContextContracts
             try { await runtime.CompressContextAsync(original.Id); throw new Exception("Invalid compression committed."); }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
             var saved = (await runtime.GetAsync(original.Id))!;
-            Require(saved.Revision == original.Revision && saved.ContextSummary is null && JsonSerializer.Serialize(saved.Messages) == JsonSerializer.Serialize(original.Messages),
+            Require(saved.Revision == original.Revision + 1 && saved.ContextOperations.Single().Status == "failed" && saved.ContextSummary is null && JsonSerializer.Serialize(saved.Messages) == JsonSerializer.Serialize(original.Messages),
                 "Failed compression mutated persistent context.");
         }
     }
@@ -85,13 +89,133 @@ internal static class SessionContextContracts
         await pending;
     }
 
+    private static async Task AutoCompression_RespectsSessionPolicyAndPersistsUsage()
+    {
+        foreach (var enabled in new[] { true, false })
+        {
+            var store = new InMemorySessionStore();
+            var provider = new Probe("goals retained");
+            var runtime = Runtime(store, provider);
+            var session = await Seed(runtime, store);
+            session = await store.CommitAsync(session with { Messages = [new("user", new string('x', 9000)),
+                new("assistant", "old"), new("user", "recent"), new("assistant", "recent answer")] }, session.Revision, default);
+            await runtime.ConfigureContextAsync(session.Id, new(2048, 256));
+            await runtime.ConfigureAutoContextAsync(session.Id, enabled);
+            var events = new List<AgentEvent>();
+            await foreach (var item in runtime.RunAsync(session.Id, "next")) events.Add(item);
+            var saved = (await runtime.GetAsync(session.Id))!;
+            Require(saved.AutoCompressContext == enabled && saved.Messages.Count == (enabled ? 6 : 4), "Auto policy or transcript changed.");
+            Require(saved.ContextOperations.Count == (enabled ? 1 : 0), "Automatic compression ignored policy.");
+            if (!enabled)
+            {
+                Require(events.Any(e => e.Type == "context_limit"), "Disabled auto compression silently discarded history.");
+                continue;
+            }
+            var operation = saved.ContextOperations.Single();
+            Require(operation.Reason == "threshold" && operation.Status == "completed" && operation.AfterTokens < operation.BeforeTokens &&
+                operation.Calls.All(c => c.Purpose == "compaction" && c.Usage?.Input == 100 && c.Usage.Output == 20), "Summary usage or result missing.");
+            Require(events.Any(e => e.Type == "context_compression_completed" && e.ContextOperation?.Id == operation.Id) &&
+                provider.Requests.Last().Messages.Any(m => m.Text.Contains("goals retained")), "SDK omitted compression event or next request summary.");
+            var usage = await new MinGo.Agents.Hosting.UsageQueries(new(store)).QueryAsync(DateTimeOffset.UtcNow.AddHours(-1),
+                DateTimeOffset.UtcNow.AddHours(1), null, null, session.Id, TimeZoneInfo.Utc, null, 0, default);
+            var report = JsonSerializer.SerializeToElement(usage);
+            Require(report.GetProperty("callCount").GetInt32() == operation.Calls.Count + 1 &&
+                report.GetProperty("summary").GetProperty("compactions").GetInt32() == 1, "Usage queries omitted compaction work.");
+            var json = JsonSerializer.Serialize(saved);
+            Require(JsonSerializer.Deserialize<AgentSession>(json)!.ContextOperations.Single().Calls.Count == operation.Calls.Count,
+                "Compression ledger cannot roundtrip.");
+        }
+    }
+
+    private static async Task Compression_CancellationPreservesHistory()
+    {
+        var store = new InMemorySessionStore();
+        var provider = new BlockingProbe();
+        var runtime = Runtime(store, provider);
+        var original = await Seed(runtime, store);
+        using var cancellation = new CancellationTokenSource();
+        var pending = runtime.CompressContextAsync(original.Id, cancellation.Token);
+        await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        try { await pending; throw new Exception("Cancelled compression succeeded."); }
+        catch (OperationCanceledException) { }
+        var saved = (await runtime.GetAsync(original.Id))!;
+        Require(saved.ContextSummary is null && JsonSerializer.Serialize(saved.Messages) == JsonSerializer.Serialize(original.Messages) &&
+            saved.ContextOperations.Single().Status == "cancelled" && saved.ContextOperations.Single().Calls.Single().Status == "cancelled",
+            "Cancellation lost transcript or attempt accounting.");
+        Require(!runtime.IsRunning(original.Id), "Cancellation leaked the operation lease.");
+    }
+
+    private static async Task Compression_ChecksMiddlewareAndSerializesEvidence()
+    {
+        foreach (var overflow in new[] { false, true })
+        {
+            var store = new InMemorySessionStore();
+            var provider = new Probe("short factual summary");
+            var runtime = new HarnessBuilder().AddModels([new("fake", provider)], [new("fake", "fake", "fake")])
+                .AddPreset(new("general", "General", "", [], 0))
+                .UseModel((request, delta, next, ct) => next(overflow ? request with { SystemPrompt = new string('z', 20000) } : request, delta, ct))
+                .Build(store);
+            var original = await Seed(runtime, store);
+            original = await store.CommitAsync(original with { Messages = original.Messages.Select((m, i) => i == 0 ? m with {
+                Attachments = [AgentAttachment.FromBytes("notes.txt", System.Text.Encoding.UTF8.GetBytes("attachment conclusion"))],
+                Calls = [new("evidence-id", "read_file", "{\"path\":\"sample.cs\"}")] } : m).ToArray() }, original.Revision, default);
+            await runtime.ConfigureContextAsync(original.Id, new(2048, 256));
+            if (overflow)
+            {
+                try { await runtime.CompressContextAsync(original.Id); throw new Exception("Middleware bypassed summary budget."); }
+                catch (ArgumentException) { }
+                Require(provider.Requests.Count == 0 && (await runtime.GetAsync(original.Id))!.ContextSummary is null,
+                    "Overflowing middleware request reached provider or committed summary.");
+            }
+            else
+            {
+                await runtime.CompressContextAsync(original.Id);
+                var material = string.Join("", provider.Requests.SelectMany(r => r.Messages).Select(m => m.Text));
+                Require(material.Contains("read_file") && material.Contains("sample.cs") && material.Contains("evidence-id") &&
+                    material.Contains("notes.txt") && material.Contains("attachment conclusion"), "Compression omitted tool or attachment material.");
+            }
+        }
+    }
+
+    private static async Task AutoCompression_StopsOnFailureAndSkipsOversizedCurrentInput()
+    {
+        foreach (var oversized in new[] { false, true })
+        {
+            var store = new InMemorySessionStore();
+            var provider = new Probe("");
+            var runtime = Runtime(store, provider);
+            var original = await Seed(runtime, store);
+            original = await store.CommitAsync(original with { Messages = [new("user", new string('x', 9000)),
+                new("assistant", "old"), new("user", "recent"), new("assistant", "answer")] }, original.Revision, default);
+            await runtime.ConfigureContextAsync(original.Id, new(2048, 256));
+            var events = new List<AgentEvent>();
+            var failed = false;
+            try
+            {
+                await foreach (var item in runtime.RunAsync(original.Id, oversized ? new string('z', 9000) : "next")) events.Add(item);
+            }
+            catch (InvalidOperationException) when (!oversized) { failed = true; }
+            Require(failed == !oversized, "Unexpected automatic compression submission outcome.");
+            var saved = (await runtime.GetAsync(original.Id))!;
+            Require(saved.ContextSummary is null && JsonSerializer.Serialize(saved.Messages) == JsonSerializer.Serialize(original.Messages),
+                "Failed preflight changed the transcript.");
+            if (oversized)
+                Require(provider.Requests.Count == 0 && saved.ContextOperations.Count == 0 && events.Any(e => e.Type == "context_limit"),
+                    "An oversized current message caused futile summary calls.");
+            else
+                Require(saved.Runs.Count == 0 && saved.ContextOperations.Single().Status == "failed" &&
+                    events.Any(e => e.Type == "context_compression_failed"), "Failed summary dispatched a run or omitted SDK outcome.");
+        }
+    }
+
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
     private static async Task Drain<T>(IAsyncEnumerable<T> stream) { await foreach (var _ in stream) { } }
     private sealed class Probe(string reply) : IModelProvider
     {
         public List<ModelRequest> Requests { get; } = [];
         public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? delta, CancellationToken ct)
-        { Requests.Add(request); return Task.FromResult(new AgentMessage("assistant", reply)); }
+        { Requests.Add(request); return Task.FromResult(new AgentMessage("assistant", reply) { ModelResponse = new(new(100, 20), "fake", "summary-response") }); }
     }
     private sealed class BlockingProbe : IModelProvider
     {

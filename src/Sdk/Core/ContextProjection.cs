@@ -9,7 +9,7 @@ public sealed record ContextProjection(ContextBudget Before, ContextBudget After
 public static class ContextProjector
 {
     public static (ModelRequest Request, ContextProjection Diagnostics) Project(ModelRequest original,
-        ModelContextLimits limits, int currentTurnStart)
+        ModelContextLimits limits, int currentTurnStart, bool allowHistoryTrimming = true)
     {
         var before = limits.Measure(original);
         var indexed = original.Messages.Select((m, i) => (Message: m, Index: i)).ToList();
@@ -22,16 +22,16 @@ public static class ContextProjector
             preview = 512;
             request = Build();
         }
-        while (limits.Measure(request).Exceeded)
+        while (allowHistoryTrimming && limits.Measure(request).Exceeded)
         {
             // Drop one complete historical user turn, including its tool call/result pairs.
-            var first = indexed.FindIndex(x => x.Message.Role == "user");
+            var first = indexed.FindIndex(x => x.Message.Role == "user" && !x.Message.PreserveInContext);
             if (first < 0 || indexed[first].Index >= currentTurnStart) break;
             var next = indexed.FindIndex(first + 1, x => x.Message.Role == "user");
             if (next < 0 || indexed[next].Index > currentTurnStart) break;
             var from = indexed[first].Index;
             var to = indexed[next].Index;
-            indexed.RemoveAll(x => x.Index >= from && x.Index < to && x.Message.Role != "system");
+            indexed.RemoveAll(x => x.Index >= from && x.Index < to && x.Message.Role != "system" && !x.Message.PreserveInContext);
             request = Build();
         }
         var retained = indexed.Select(x => x.Index).ToHashSet();

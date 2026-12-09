@@ -7,8 +7,10 @@ public interface IPreparedModelProvider : IModelProvider
         Func<ModelRequest, ModelRequest> prepare, CancellationToken ct);
 }
 
-internal sealed class PreparedModelProvider(IModelProvider provider, Func<ModelRequest, ModelRequest> prepare) : IModelProvider
+public sealed class PreparedModelProvider(IModelProvider provider, Func<ModelRequest, ModelRequest> prepare) : IModelProvider
 {
+    public ModelContextLimits? ContextLimits => provider.ContextLimits;
+    public IReadOnlyList<string> InputModalities => provider.InputModalities;
     public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta, CancellationToken ct) =>
         provider is IPreparedModelProvider pipeline
             ? pipeline.CompletePreparedAsync(request, onDelta, prepare, ct)

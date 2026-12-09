@@ -9,6 +9,7 @@ public sealed record AgentMessage(string Role, string Text, ToolCall? Call = nul
     public string? ResultReference { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsResultPreview { get; init; }
+    public bool PreserveInContext { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ModelResponseMetadata? ModelResponse { get; init; }
 }
@@ -34,6 +35,7 @@ public sealed record AgentModel(string Id, string Provider, string Name)
 public sealed record AgentModelProtocol(string Id, IReadOnlyList<string> ReasoningEfforts, string? DefaultReasoningEffort,
     int? ContextWindow, int? MaxOutputTokens)
 {
+    public int? MaxInputTokens { get; init; }
     public IReadOnlyList<string> InputModalities { get; init; } = ["text"];
 }
 public interface IModelProvider

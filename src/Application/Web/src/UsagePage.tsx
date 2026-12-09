@@ -537,7 +537,7 @@ export default function UsagePage(props: any) {
                                 outcomes({
                                   [row.call.status]: 1,
                                 }),
-                                inspect(row, row.call.round),
+                                row.contextOperationId ? "上下文压缩" : inspect(row, row.call.round),
                               ],
                             }))}
                           ></Table>

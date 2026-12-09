@@ -23,6 +23,15 @@ try {
     $null = Invoke-RestMethod "$base/settings/providers" -Method Put -ContentType 'application/json' -Body (ConvertTo-Json -InputObject $providers -Depth 20)
     $session = Invoke-RestMethod "$base/sessions" -Method Post -ContentType 'application/json' -Body '{"modelId":"fixture/fixture","harnessId":"general"}'
     $id = $session.id
+    $context = Invoke-RestMethod "$base/sessions/$id/context"
+    Assert-That ($context.autoCompress -eq $true -and $context.projection.before.inputLimit -gt 0) 'Initial context policy or input limit missing.'
+    $null = Invoke-RestMethod "$base/sessions/$id/context/policy" -Method Patch -ContentType 'application/json' -Body '{"autoCompress":false}'
+    $context = Invoke-RestMethod "$base/sessions/$id/context"
+    Assert-That ($context.autoCompress -eq $false) 'Context policy did not save.'
+    $missingPolicy = Invoke-WebRequest "$base/sessions/$id/context/policy" -Method Patch -ContentType 'application/json' -Body '{}' -SkipHttpErrorCheck
+    Assert-That ($missingPolicy.StatusCode -eq 400) 'Missing policy silently changed setting.'
+    $emptyCompression = Invoke-WebRequest "$base/sessions/$id/context/compress" -Method Post -SkipHttpErrorCheck
+    Assert-That ($emptyCompression.StatusCode -eq 400) 'Empty compression accepted.'
     $saved = Invoke-RestMethod "$base/sessions/$id/configuration" -Method Patch -ContentType 'application/json' -Body '{"contextTokens":2048,"outputTokens":256}'
     Assert-That ($saved.contextLimits.windowTokens -eq 2048) 'Budget update failed.'
     $saved = Invoke-RestMethod "$base/sessions/$id/model" -Method Patch -ContentType 'application/json' -Body '{"modelId":"fixture/fixture","protocol":"responses","reasoningEffort":"low"}'
@@ -58,6 +67,13 @@ try {
     $invalid = Invoke-WebRequest "$base/sessions/$id/configuration" -Method Patch -ContentType 'application/json' -Body '{"contextTokens":2048,"outputTokens":2048}' -SkipHttpErrorCheck
     Assert-That ($invalid.StatusCode -eq 400) 'Invalid budget accepted.'
     $path = Join-Path $fixtureRoot "data/harness-sessions/$id.json"
+    $compressionSeed = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+    $compressionSeed.Messages = @(@{Role='user';Text=('old material '*150)},@{Role='assistant';Text='old answer'},@{Role='user';Text='recent'},@{Role='assistant';Text='recent answer'})
+    $compressionSeed | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $path -Encoding utf8
+    $failedCompression = Invoke-WebRequest "$base/sessions/$id/context/compress" -Method Post -SkipHttpErrorCheck
+    Assert-That ($failedCompression.StatusCode -eq 502 -and $failedCompression.Content.Contains('原上下文已保留')) 'Upstream compression failure was not actionable.'
+    $failedState = Invoke-RestMethod "$base/sessions/$id"
+    Assert-That ($failedState.messages.Count -eq 4 -and $failedState.contextOperations[0].status -eq 'failed') 'Failed compression lost history or ledger.'
     $snapshot = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
     $runId = [guid]::NewGuid().ToString()
     $snapshot.Runs = @(@{ id=$runId;modelId='fixture/fixture';input='fixture';startedAt=[DateTimeOffset]::UtcNow.ToString('O');status='completed';tools=@(@{round=0;call=@{id='long-result';name='fixture';arguments='{}'};status='completed';result=('x'*9000+'END')});modelCalls=@(@{id=[guid]::NewGuid().ToString();round=0;provider='fixture';requestedModel='fixture';startedAt=[DateTimeOffset]::UtcNow.ToString('O');contextProjection=@{before=@{estimatedInputTokens=10;windowTokens=2048;reservedOutputTokens=256};after=@{estimatedInputTokens=10;windowTokens=2048;reservedOutputTokens=256};toolPreviewCharacters=4000;systemTokens=2;toolDefinitionTokens=3;messageTokens=5;messages=@()}}) })
@@ -82,11 +98,16 @@ try {
     Assert-That ($saved.contextLimits.windowTokens -eq 2048) 'Budget lost after restart.'
     $saved = Invoke-RestMethod "$base/sessions/$id/model" -Method Patch -ContentType 'application/json' -Body '{"modelId":"fixture/fixture","protocol":"responses"}'
     Assert-That ($saved.contextLimits.windowTokens -eq 3072) 'Protocol preferences lost after restart.'
+    $context = Invoke-RestMethod "$base/sessions/$id/context"
+    Assert-That ($context.autoCompress -eq $false) 'Context policy was lost on restart.'
     $paused = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
     $paused.Runs[0].Status = 'paused'
     $paused | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $path -Encoding utf8
     $conflict = Invoke-WebRequest "$base/sessions/$id/model" -Method Patch -ContentType 'application/json' -Body '{"modelId":"fixture/second"}' -SkipHttpErrorCheck
     Assert-That ($conflict.StatusCode -eq 409) 'Paused run allowed model changes.'
+    $conflict = Invoke-WebRequest "$base/sessions/$id/context/policy" -Method Patch -ContentType 'application/json' -Body '{"autoCompress":true}' -SkipHttpErrorCheck
+    Assert-That ($conflict.StatusCode -eq 409) 'Paused run allowed context policy changes.'
+    Write-Output 'HTTP context: effective input limit, automatic policy, empty compression rejection, restart and paused exclusion passed.'
     Write-Output 'HTTP stage 5-6: per-protocol/model restoration, unavailable protocol rejection, explicit/unbound/disabled workspace and restart persistence passed.'
     Write-Output 'HTTP: configuration validation, bounded result reads, session isolation and restart persistence passed.'
 } finally {

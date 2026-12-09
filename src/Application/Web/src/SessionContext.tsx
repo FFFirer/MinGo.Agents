@@ -36,11 +36,28 @@ export default function SessionContext(p: {
   const timer = setInterval(() => { if (open() && !compressing()) void refresh(); }, 5000);
   onCleanup(() => { ++generation; clearInterval(timer); });
   const budget = () => snapshot()?.projection.before;
-  const percent = () => budget() ? Math.round(100 * budget().estimatedInputTokens / budget().windowTokens) : 0;
+  const inputLimit = () => budget()?.inputLimit ?? ((budget()?.windowTokens ?? 0) - (budget()?.reservedOutputTokens ?? 0));
+  const percent = () => budget() ? Math.round(100 * budget().estimatedInputTokens / Math.max(1, inputLimit())) : 0;
   const entries = () => {
     const d = snapshot()?.projection;
     return d ? [["系统提示与结构", d.systemTokens], ["工具定义", d.toolDefinitionTokens], ["消息与摘要", d.messageTokens]] as const : [];
   };
+  const measured = (calls, field) => calls.every(call => call.usage?.[field] != null)
+    ? formatTokens(calls.reduce((sum, call) => sum + call.usage[field], 0)) : "未完整返回";
+  async function toggleAuto() {
+    const id = p.sessionId;
+    if (!id || p.busy || compressing() || !snapshot()?.canConfigure) return;
+    const enabled = !snapshot().autoCompress;
+    const onBusy = p.onBusy;
+    const onCompressed = p.onCompressed;
+    setCompressing(true); setCompressionMessage(""); setCompressionError(""); onBusy(true);
+    try {
+      const session = await json(`/sessions/${encodeURIComponent(id)}/context/policy`, "PATCH", { autoCompress: enabled });
+      onCompressed(session);
+      if (id === p.sessionId) setCompressionMessage(enabled ? "已启用自动压缩，接近预算时会调用模型整理历史。" : "已关闭自动压缩，超限时将停止发送。");
+    } catch (e) { if (id === p.sessionId) setCompressionError(e instanceof Error ? e.message : "设置保存失败"); }
+    finally { setCompressing(false); onBusy(false); void refresh(); }
+  }
   async function compress() {
     const id = p.sessionId;
     if (!id || p.busy || compressing() || !snapshot()?.canCompress) return;
@@ -56,22 +73,22 @@ export default function SessionContext(p: {
   }
   return <Show when={p.sessionId}><details class="session-context" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary>
-      <span>上下文窗口</span>
+      <span>上下文</span>
       <span class="session-context-usage" classList={{ "context-warning": percent() >= 80, "context-full": percent() >= 100 }}>
         <Show when={budget()}>
           <progress class="session-context-meter" max={100} value={Math.min(100, percent())}
-            aria-label="上下文占用" aria-valuetext={`${percent()}%，${budget()?.estimatedInputTokens} / ${budget()?.windowTokens} tokens`}
-            title={`${budget()?.estimatedInputTokens} / ${budget()?.windowTokens} tokens（本地估算）`} />
+            aria-label="上下文占用" aria-valuetext={`${percent()}%，${budget()?.estimatedInputTokens} / ${inputLimit()} 输入 tokens`}
+            title={`${budget()?.estimatedInputTokens} / ${inputLimit()} 输入 tokens（本地估算）`} />
         </Show>
         <span class="session-context-percent">{budget() ? `${percent()}%` : loading() ? "读取中…" : "暂不可用"}</span>
       </span>
     </summary>
     <div class="session-context-panel" aria-busy={loading() || compressing()}>
-      <p>当前会话下一次请求的基础快照，不含未发送草稿及执行中的临时内容。Token 为本地估算。</p>
+      <p>当前会话下一次请求的基础快照，不含未发送草稿及执行中的临时内容。Token 为本地估算，并非最终发送预检。</p>
       <Show when={budget()}>
         <progress max={100} value={Math.min(100, percent())} aria-label="上下文占用" />
-        <p>{formatTokens(budget().estimatedInputTokens)} / {formatTokens(budget().windowTokens)} tokens · 输出预留 {formatTokens(budget().reservedOutputTokens)}</p>
-        <dl><For each={entries()}>{entry => <div><dt>{entry[0]}</dt><dd>{formatTokens(entry[1])} · {Math.round(100 * entry[1] / budget().windowTokens)}%</dd></div>}</For></dl>
+        <p>{formatTokens(budget().estimatedInputTokens)} / {formatTokens(inputLimit())} 可用输入 tokens · 输出预留 {formatTokens(budget().reservedOutputTokens)}</p>
+        <dl><For each={entries()}>{entry => <div><dt>{entry[0]}</dt><dd>{formatTokens(entry[1])} · {Math.round(100 * entry[1] / Math.max(1, inputLimit()))}%</dd></div>}</For></dl>
         <p>快照时间：{new Date(snapshot().createdAt).toLocaleTimeString()} · 版本 {snapshot().revision}</p>
         <details><summary>查看快照内容预览</summary>
           <p>每条内容最多预览 160 字符，完整消息保留在会话中。</p>
@@ -82,6 +99,18 @@ export default function SessionContext(p: {
         </details>
         <Show when={snapshot()?.summary}><details><summary>当前压缩摘要</summary><pre>{snapshot().summary.text}</pre></details></Show>
       </Show>
+      <Show when={snapshot()}>
+        <Button type="button" disabled={p.busy || compressing() || !snapshot()?.canConfigure} aria-pressed={snapshot()?.autoCompress} onClick={toggleAuto}>
+          自动压缩：{snapshot()?.autoCompress ? "已开启" : "已关闭"}
+        </Button>
+        <p>接近预算时，在新运行开始前整理早期对话。压缩有损且可能产生费用；工具循环和恢复期间不自动压缩。</p>
+      </Show>
+      <Show when={snapshot()?.lastOperation}>{operation => <details>
+        <summary>最近压缩 · {operation().reason === "manual" ? "手动" : "自动"} · {operation().status === "completed" ? "成功" : operation().status === "cancelled" ? "已取消" : "失败"}</summary>
+        <p>{formatTokens(operation().beforeTokens)} → {formatTokens(operation().afterTokens)} tokens（估算） · {operation().calls.length} 次模型调用</p>
+        <p>实测输入 {measured(operation().calls, "input")} · 实测输出 {measured(operation().calls, "output")} tokens；缺失用量以用量分析为准。</p>
+        <Show when={operation().status !== "completed"}><p>原消息与摘要已保留，可重试手动压缩或调整预算。</p></Show>
+      </details>}</Show>
       <p>压缩将调用当前模型，可能产生费用。保留最近一轮和完整聊天记录，后续请求使用早期内容摘要。</p>
       <div class="session-context-actions">
         <Button type="button" disabled={p.busy || compressing() || !snapshot()?.canCompress} onClick={compress}>{compressing() ? "正在压缩…" : "压缩上下文"}</Button>

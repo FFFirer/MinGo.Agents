@@ -1,6 +1,6 @@
 export interface Model {
   contextWindow?: number;
-  protocols?: { id: string; reasoningEfforts: string[]; defaultReasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number; inputModalities?: string[] }[];
+  protocols?: { id: string; reasoningEfforts: string[]; defaultReasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number; maxInputTokens?: number; inputModalities?: string[] }[];
   id: string;
   name: string;
   enabled?: boolean;

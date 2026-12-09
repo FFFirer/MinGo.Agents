@@ -5,7 +5,7 @@ namespace MinGo.Agents.Hosting;
 
 public sealed class UsageQueries(SessionQueries sessionsQuery)
 {
-    private sealed record CallRow(Guid SessionId, Guid RunId, ModelCall Call);
+    private sealed record CallRow(Guid SessionId, Guid? RunId, ModelCall Call, Guid? ContextOperationId = null);
     private sealed record ToolRow(Guid SessionId, Guid RunId, ToolExecution Tool, ModelCall? Source);
 
     public async Task<object> QueryAsync(DateTimeOffset start, DateTimeOffset end, string? model,
@@ -16,6 +16,8 @@ public sealed class UsageQueries(SessionQueries sessionsQuery)
         var runs = sessions
             .SelectMany(session => session.Runs.Select(run => (session.Id, Run: run))).ToArray();
         var calls = runs.SelectMany(row => row.Run.ModelCalls.Select(call => new CallRow(row.Id, row.Run.Id, call)))
+            .Concat(sessions.SelectMany(session => session.ContextOperations.SelectMany(operation => operation.Calls
+                .Select(call => new CallRow(session.Id, null, call, operation.Id)))))
             .Where(row => InRange(row.Call.StartedAt) && Matches(row.Call)).OrderByDescending(row => row.Call.StartedAt)
             .ThenBy(row => row.Call.Id).ToArray();
         var tools = runs.SelectMany(row => row.Run.Tools.Select(tool => new ToolRow(row.Id, row.Run.Id,
@@ -78,7 +80,8 @@ public sealed class UsageQueries(SessionQueries sessionsQuery)
         return new
         {
             requests = rows.Length,
-            runs = rows.Select(row => row.RunId).Distinct().Count(),
+            runs = rows.Where(row => row.RunId is not null).Select(row => row.RunId).Distinct().Count(),
+            compactions = rows.Select(row => row.ContextOperationId).OfType<Guid>().Distinct().Count(),
             input = rows.Sum(row => row.Call.Usage?.Input ?? 0),
             output = rows.Sum(row => row.Call.Usage?.Output ?? 0),
             cacheRead = rows.Sum(row => row.Call.Usage?.CacheRead ?? 0),

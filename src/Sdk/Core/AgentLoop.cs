@@ -174,11 +174,11 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 var request = new ModelRequest(input.SessionId, systemIndex >= 0 ? context[systemIndex].Text : null,
                     context.Where((_, index) => index != systemIndex).ToArray(), roundTools)
                     { ReasoningEffort = options.ReasoningEffort };
-                var limits = options.ContextLimits ?? provider.ContextLimits ?? ModelContextLimits.Default;
+                var limits = ModelContextLimits.Resolve(options.ContextLimits, provider.ContextLimits);
                 var currentStart = options.CurrentTurnStartIndex ?? context.Take(originalCount).Select((m, i) => (m, i))
                     .Where(x => x.m.Role == "user").Select(x => x.i).DefaultIfEmpty(0).Last();
                 var projected = ContextProjector.Project(request, limits,
-                    currentStart - (systemIndex >= 0 && systemIndex < currentStart ? 1 : 0));
+                    currentStart - (systemIndex >= 0 && systemIndex < currentStart ? 1 : 0), options.AllowHistoryTrimming);
                 request = projected.Request with { MaxOutputTokens = limits.ReservedOutputTokens };
                 var budget = projected.Diagnostics.After;
                 var modelCall = new ModelCall(Guid.NewGuid(), round, model.Provider, model.Name, DateTimeOffset.UtcNow)

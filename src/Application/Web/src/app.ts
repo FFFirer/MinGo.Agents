@@ -672,6 +672,8 @@ async function followExecution(
       }
       turn.status = await readTurn(response, (update) => {
         offset++;
+        if (update.type === "context_compression_start") turn.stageName = "正在整理上下文";
+        if (update.type === "context_compression_completed") turn.stageName = null;
         if (update.type === "project_rules") turn.ruleSource = update.text;
         if (update.type === "steering_applied") {
           turn.pendingSteering = false;
@@ -710,7 +712,7 @@ async function followExecution(
     state.feedback = null;
   } catch (error) {
     sessionStorage.removeItem(executionKey(id));
-    if (!turn.accepted && body?.text && !state.draft) state.draft = body.text;
+    if ((!turn.accepted || !turn.runId) && body?.text && !state.draft) state.draft = body.text;
     turn.status = "failed";
     turn.error = error.message;
   }

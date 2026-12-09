@@ -12,6 +12,7 @@ public sealed record AgentLoopOptions
     public bool PauseAtBudget { get; init; }
     public string? ReasoningEffort { get; init; }
     public ModelContextLimits? ContextLimits { get; init; }
+    public bool AllowHistoryTrimming { get; init; } = true;
     public int? CurrentTurnStartIndex { get; init; }
 }
 

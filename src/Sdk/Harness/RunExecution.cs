@@ -112,6 +112,21 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             {
                 throw new InvalidOperationException("The session's bound model route is unavailable.");
             }
+            if (previous is null)
+            {
+                var manager = new SessionContextManager(store, registrations, options, pipeline);
+                if (manager.ShouldCompress(session, new AgentMessage("user", input) { Attachments = attachments }))
+                {
+                    yield return new AgentEvent("context_compression_start");
+                    var compression = await manager.CompressAsync(session, "threshold", ct);
+                    session = compression.Session;
+                    history = session.Messages.ToList();
+                    history.Add(new AgentMessage("user", input) { Attachments = attachments });
+                    yield return new AgentEvent(compression.Error is null ? "context_compression_completed" : "context_compression_failed")
+                        { ContextOperation = session.ContextOperations.Last() };
+                    if (compression.Error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(compression.Error).Throw();
+                }
+            }
             if (decision?.Approved == true && previous?.Continuation is { Pending.Count: > 0 } pending &&
                 !allowedTools.ContainsKey(pending.Pending[0].Call.Name))
                 throw new ApprovalConflictException();
@@ -126,7 +141,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             {
                 ProjectRuleSource = rules?.Source, ProjectRuleText = rules?.Text,
                 Attachments = attachments,
-                ContextLimits = session.ContextLimits ?? provider.ContextLimits ?? ModelContextLimits.Default,
+                ContextLimits = ModelContextLimits.Resolve(session.ContextLimits, provider.ContextLimits),
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
                 TraceId = trace?.TraceId.ToString(), PlanId = preset.Id, PlanVersion = preset.Version
             } : previous with
@@ -193,6 +208,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                         ReasoningEffort = session.ReasoningEffort,
                         ContextLimits = run.ContextLimits,
                         CurrentTurnStartIndex = Array.FindIndex(context.ToArray(), m => ReferenceEquals(m, modelHistory[^1])),
+                        AllowHistoryTrimming = false,
                         PauseAtBudget = true
                     },
                     new AgentLoopActions

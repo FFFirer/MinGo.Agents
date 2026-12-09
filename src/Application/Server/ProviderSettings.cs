@@ -149,6 +149,9 @@ internal sealed class ProviderSettings
 
             if (setting.Models.Any(m => m.ContextWindowOverride is < 1024))
                 throw new ArgumentException("最大上下文必须是至少 1024 的整数。");
+            if (setting.Models.SelectMany(m => m.Protocols ?? []).Any(p =>
+                p.ContextWindow is < 1024 || p.MaxInputTokens is <= 0 || p.MaxOutputTokens is <= 0))
+                throw new ArgumentException("模型上下文、输入或输出上限无效。");
             var effective = ViewModels(setting);
             providers.Add(new(id, ProviderDirectory.CreateAuthenticated(supplier!, setting with { Models = effective }, http, credentials, protocols: protocols)));
 
@@ -169,7 +172,7 @@ internal sealed class ProviderSettings
                     return new AgentModel($"{id}/{m.Id}", id, m.Id)
                     {
                         Protocols = routes.Select(p => new AgentModelProtocol(p.Id, p.ReasoningEfforts ?? [], p.DefaultReasoningEffort,
-                            p.ContextWindow ?? m.ContextWindowOverride, p.MaxOutputTokens) { InputModalities = p.InputModalities ?? ["text"] }).ToArray(),
+                            p.ContextWindow ?? m.ContextWindowOverride, p.MaxOutputTokens) { InputModalities = p.InputModalities ?? ["text"], MaxInputTokens = p.MaxInputTokens }).ToArray(),
                         ContextWindow = preferred?.ContextWindow ?? m.ContextWindowOverride,
                         MaxOutputTokens = preferred?.MaxOutputTokens,
                         ContextSource = (preferred?.ContextWindow ?? m.ContextWindowOverride) is null ? "application_default" : "model_configuration",

@@ -182,6 +182,8 @@ public static class ProviderDirectory
             ReadInt(api, "max_output_tokens") ?? ReadInt(Property(api, "limit"), "output") ??
                 ReadInt(model, "max_output_tokens") ?? ReadInt(Property(model, "limit"), "output"))
         {
+            MaxInputTokens = ReadInt(api, "max_input_tokens") ?? ReadInt(Property(api, "limit"), "input") ??
+                ReadInt(model, "max_input_tokens") ?? ReadInt(Property(model, "limit"), "input"),
             ReasoningEfforts = efforts,
             DefaultReasoningEffort = defaultEffort is not null && efforts?.Contains(defaultEffort) == true
                 ? defaultEffort : null

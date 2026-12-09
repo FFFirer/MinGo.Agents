@@ -83,7 +83,7 @@ public sealed partial class AgentRuntime
             var maximum = provider?.ContextLimits ?? ModelContextLimits.Default;
             if (limits.WindowTokens < 1024 || limits.WindowTokens > maximum.WindowTokens ||
                 limits.ReservedOutputTokens < 1 || limits.ReservedOutputTokens >= limits.WindowTokens ||
-                limits.ReservedOutputTokens > maximum.ReservedOutputTokens)
+                limits.ReservedOutputTokens > (maximum.MaxOutputTokens ?? maximum.ReservedOutputTokens))
                 throw new ArgumentException("Context budget exceeds the configured model limits.");
         }
         return await store.CommitAsync(session with { ContextLimits = limits, UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, ct);
@@ -122,7 +122,7 @@ public sealed partial class AgentRuntime
             throw new ArgumentException("Unsupported reasoning effort.");
         var maximum = bound?.Provider.ContextLimits ?? registration.Provider?.ContextLimits ?? ModelContextLimits.Default;
         var limits = saved?.ContextLimits;
-        if (limits is not null && (limits.WindowTokens > maximum.WindowTokens || limits.ReservedOutputTokens > maximum.ReservedOutputTokens))
+        if (limits is not null && (limits.WindowTokens > maximum.WindowTokens || limits.ReservedOutputTokens > (maximum.MaxOutputTokens ?? maximum.ReservedOutputTokens)))
             throw new ArgumentException("Saved context budget exceeds model limits.");
         return await store.CommitAsync(session with {
             ModelId = modelId, ReasoningEffort = effort, ContextLimits = limits,

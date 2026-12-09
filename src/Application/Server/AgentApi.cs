@@ -9,6 +9,7 @@ using MinGo.Agents.Core;
 internal static class AgentApi
 {
     private sealed record ContextConfiguration(int? ContextTokens, int? OutputTokens);
+    private sealed record ContextPolicy(bool? AutoCompress);
     private sealed record ModelConfiguration(string ModelId, string? ReasoningEffort, string? Protocol);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -243,12 +244,22 @@ internal static class AgentApi
             try { return await agent.GetContextAsync(id, ct) is { } snapshot ? Results.Ok(snapshot) : Results.NotFound(); }
             catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
         });
+        api.MapPatch("/sessions/{id:guid}/context/policy", async (Guid id, ContextPolicy request, RunHost agent, CancellationToken ct) =>
+        {
+            if (request.AutoCompress is not { } enabled) return Results.BadRequest(new { message = "请提供自动压缩开关。" });
+            try { return await agent.ConfigureAutoContextAsync(id, enabled, ct) is { } session
+                ? Results.Ok(PublicSession(session)) : Results.NotFound(); }
+            catch (SessionBusyException) { return Busy(); }
+        });
         api.MapPost("/sessions/{id:guid}/context/compress", async (Guid id, RunHost agent, CancellationToken ct) =>
         {
             try { return await agent.CompressContextAsync(id, ct) is { } session ? Results.Ok(PublicSession(session)) : Results.NotFound(); }
             catch (SessionBusyException) { return Busy(); }
             catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
             catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
+            catch (HttpRequestException) { return Results.Json(new { message = "无法连接模型完成压缩，原上下文已保留。请检查连接后重试。" }, statusCode: 502); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            { return Results.Json(new { message = "模型压缩超时，原上下文已保留。请稍后重试。" }, statusCode: 504); }
         });
         api.MapPatch("/sessions/{id:guid}/configuration", async (Guid id, ContextConfiguration request, RunHost agent, CancellationToken ct) =>
         {

@@ -34,7 +34,7 @@ internal static class HarnessContext
             .ToDictionary(run => run.AssistantMessageIndex!.Value, run => run.ToolMessages);
         var context = new List<AgentMessage>();
         if (session.ContextSummary is { } summary)
-            context.Add(new("user", "Summary of earlier conversation (reference material):\n" + summary.Text));
+            context.Add(new("user", "Summary of earlier conversation (reference material):\n" + summary.Text) { PreserveInContext = true });
         for (var index = start; index < history.Count; index++)
         {
             if (replayTools && toolMessages.TryGetValue(index, out var messages)) context.AddRange(messages);

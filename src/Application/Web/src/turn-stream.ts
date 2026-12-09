@@ -20,8 +20,10 @@ export async function readTurn(response, onEvent) {
         if (event.type === "stopped") return "stopped";
         if (event.type === "error") throw new Error(event.text);
         onEvent(event);
+        if (event.type === "context_compression_failed")
+          throw new Error("自动压缩未完成，原上下文已保留。请重试手动压缩或调整预算。");
         if (event.type === "context_limit")
-          throw new Error("输入超出模型上下文预算。请缩小任务范围或新建会话。");
+          throw new Error("输入超出上下文预算。请压缩历史、调大预算或缩短当前消息和附件后重试。");
         if (event.type === "run_paused") return "paused";
         if (event.type === "approval_required") return "waiting_for_human";
       }
