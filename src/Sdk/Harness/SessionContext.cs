@@ -5,6 +5,7 @@ public sealed partial class AgentRuntime
 {
     private SessionContextManager ContextManager(AgentSession session)
     {
+        RequireLocal(session);
         var effective = ForPlan(session.Plan);
         return new(store, effective.registrations, effective.options, new([], [], []));
     }
@@ -26,6 +27,7 @@ public sealed partial class AgentRuntime
         using var operation = operations.Enter(id);
         var session = await store.GetAsync(id, ct);
         if (session is null) return null;
+        RequireLocal(session);
         if (session.Runs.Any(IsBlocking)) throw new SessionBusyException();
         if (session.AutoCompressContext == enabled) return session;
         return await store.CommitAsync(session with { AutoCompressContext = enabled, UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, ct);
@@ -36,6 +38,7 @@ public sealed partial class AgentRuntime
         using var operation = operations.Enter(id, running: true);
         var session = await store.GetAsync(id, ct);
         if (session is null) return null;
+        RequireLocal(session);
         if (session.Runs.Any(IsBlocking)) throw new SessionBusyException();
         var model = registrations.Catalog.Models.GetValueOrDefault(session.ModelId)
             ?? throw new InvalidOperationException("The session model is unavailable.");

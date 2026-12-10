@@ -132,6 +132,7 @@ public sealed partial class AgentRuntime
         using var operation = operations.Enter(id);
         var session = await store.GetAsync(id, ct);
         if (session is null) return null;
+        RequireLocal(session);
         if (session.Runs.Any(IsBlocking))
             throw new SessionBusyException();
         if (session.Plan.Profile?.ContextTokens is { } cap && (limits is null || limits.WindowTokens > cap ||
@@ -175,6 +176,7 @@ public sealed partial class AgentRuntime
         using var operation = operations.Enter(id);
         var session = await store.GetAsync(id, ct);
         if (session is null) return null;
+        RequireLocal(session);
         if (session.Runs.Any(IsBlocking))
             throw new SessionBusyException();
         RequireRevision(session, expectedRevision);
@@ -255,6 +257,7 @@ public sealed partial class AgentRuntime
         ct.ThrowIfCancellationRequested();
         await InitializeModelCallsAsync(ct);
         var session = await store.GetAsync(request.SessionId, ct) ?? throw new KeyNotFoundException();
+        RequireLocal(session);
         if (request.RunId is null)
         {
             RequireRevision(session, request.ExpectedSessionRevision);
@@ -279,6 +282,7 @@ public sealed partial class AgentRuntime
     public async Task ValidateAttachmentsAsync(Guid id, IReadOnlyList<AgentAttachment> attachments, CancellationToken ct)
     {
         var session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
+        RequireLocal(session);
         var effective = ForPlan(session.Plan);
         var model = registrations.Catalog.Models[session.ModelId];
         var registration = registrations.Catalog.Providers[model.Provider];
@@ -288,6 +292,8 @@ public sealed partial class AgentRuntime
         foreach (var message in session.Messages) AgentAttachment.Validate(message.Attachments, provider.InputModalities);
     }
 
+    private static void RequireLocal(AgentSession session)
+    { if (session.Remote is not null) throw new RemoteSessionOperationException(); }
 }
 
 public sealed class SessionBusyException() : Exception("This session already has an active operation.");

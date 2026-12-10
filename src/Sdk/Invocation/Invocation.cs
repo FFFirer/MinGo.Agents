@@ -4,12 +4,33 @@ using System.Text.Json;
 
 namespace MinGo.Agents.Invocation;
 
-public sealed record InvocationCapabilities(bool HarnessInterception, bool IdempotentSubmission);
+public sealed record InvocationCapabilities(bool HarnessInterception, bool IdempotentSubmission)
+{
+    public bool Query { get; init; } = true;
+    public bool Cancel { get; init; } = true;
+    public bool Resume { get; init; } = true;
+    public bool Approval { get; init; }
+    public bool Reconciliation { get; init; }
+    public bool Inspection { get; init; }
+    public bool ModelCalls { get; init; }
+}
 public sealed record InvocationRequest(Guid SessionId, Guid InvocationId, string? Prompt = null,
-    Guid? RunId = null, int? Revision = null);
+    Guid? RunId = null, int? Revision = null)
+{
+    public InvocationDecision? Decision { get; init; }
+    public InvocationReconciliation? Reconciliation { get; init; }
+}
+public sealed record InvocationDecision(Guid Id, bool Approved);
+public sealed record InvocationReconciliation(Guid Id, string Outcome, string Evidence, string? Output = null);
+public sealed record InvocationApproval(Guid Id, string Summary);
+public sealed record InvocationModelCall(Guid Id, long Revision, DateTimeOffset StartedAt, DateTimeOffset? EndedAt,
+    string Status, long? Input, long? Output);
 public sealed record InvocationStatus(Guid InvocationId, Guid? RunId, string State, int? Revision = null)
 {
     public string? Output { get; init; }
+    public InvocationApproval? Approval { get; init; }
+    public string? Inspection { get; init; }
+    public IReadOnlyList<InvocationModelCall>? ModelCalls { get; init; }
 }
 
 public interface IAgentInvocation
@@ -19,6 +40,8 @@ public interface IAgentInvocation
     Task<InvocationStatus?> QueryAsync(Guid sessionId, Guid invocationId, CancellationToken ct = default);
     Task<InvocationStatus?> CancelAsync(Guid sessionId, Guid invocationId, CancellationToken ct = default);
     Task<InvocationStatus> ResumeAsync(InvocationRequest request, CancellationToken ct = default);
+    Task<InvocationStatus> DecideAsync(InvocationRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<InvocationStatus> ReconcileAsync(InvocationRequest request, CancellationToken ct = default) => throw new NotSupportedException();
 }
 
 // Use a dedicated directory for each backend identity. A claim is written before dispatch
@@ -30,17 +53,34 @@ public sealed class InvocationClient(string directory, IInvocationBackend backen
     public Task<InvocationStatus> SubmitAsync(InvocationRequest request, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Prompt);
-        if (request.RunId is not null || request.Revision is not null)
+        if (request.RunId is not null || request.Revision is not null || request.Decision is not null || request.Reconciliation is not null)
             throw new ArgumentException("A submission starts a new run.", nameof(request));
         return DispatchAsync(request, ct);
     }
 
     public Task<InvocationStatus> ResumeAsync(InvocationRequest request, CancellationToken ct = default)
     {
+        if (!Capabilities.Resume || request.Decision is not null || request.Reconciliation is not null) throw new NotSupportedException();
         if (request.Prompt is not null || request.RunId is null || request.RunId == Guid.Empty ||
             request.Revision is null or < 0)
             throw new ArgumentException("A resume requires a run ID and revision.", nameof(request));
         return DispatchAsync(request, ct);
+    }
+
+    public Task<InvocationStatus> DecideAsync(InvocationRequest request, CancellationToken ct = default)
+    {
+        if (!Capabilities.Approval || request.Decision is null || request.Reconciliation is not null) throw new NotSupportedException();
+        ValidateContinuation(request); return DispatchAsync(request, ct);
+    }
+    public Task<InvocationStatus> ReconcileAsync(InvocationRequest request, CancellationToken ct = default)
+    {
+        if (!Capabilities.Reconciliation || request.Reconciliation is null || request.Decision is not null) throw new NotSupportedException();
+        ValidateContinuation(request); return DispatchAsync(request, ct);
+    }
+    private static void ValidateContinuation(InvocationRequest request)
+    {
+        if (request.Prompt is not null || request.RunId is null || request.RunId == Guid.Empty || request.Revision is null or < 0)
+            throw new ArgumentException("A remote continuation requires a run ID and revision.");
     }
 
     private async Task<InvocationStatus> DispatchAsync(InvocationRequest request, CancellationToken ct)
@@ -60,10 +100,10 @@ public sealed class InvocationClient(string directory, IInvocationBackend backen
     }
 
     public Task<InvocationStatus?> QueryAsync(Guid sessionId, Guid invocationId, CancellationToken ct = default) =>
-        LookupAsync(sessionId, invocationId, backend.QueryAsync, ct);
+        LookupAsync(sessionId, invocationId, Capabilities.Query ? backend.QueryAsync : static (_, _, _) => Task.FromResult<InvocationStatus?>(null), ct);
 
     public Task<InvocationStatus?> CancelAsync(Guid sessionId, Guid invocationId, CancellationToken ct = default) =>
-        LookupAsync(sessionId, invocationId, backend.CancelAsync, ct);
+        Capabilities.Cancel ? LookupAsync(sessionId, invocationId, backend.CancelAsync, ct) : throw new NotSupportedException();
 
     private async Task<InvocationStatus?> LookupAsync(Guid sessionId, Guid invocationId,
         Func<Guid, Guid, CancellationToken, Task<InvocationStatus?>> operation, CancellationToken ct)
@@ -82,7 +122,7 @@ public sealed class InvocationClient(string directory, IInvocationBackend backen
         catch (TimeoutException) { }
         catch (HttpRequestException exception) when (exception.StatusCode is null or >= HttpStatusCode.InternalServerError) { }
 
-        if (status is not null && status.InvocationId != request.InvocationId)
+        if (status is not null && (status.InvocationId != request.InvocationId || status.RunId == Guid.Empty || status.Revision < 0))
             throw new InvalidDataException("Backend returned a different invocation ID.");
         if (status?.RunId is { } runId)
         {
@@ -150,7 +190,7 @@ public sealed class HttpInvocationBackend(HttpClient http, InvocationCapabilitie
 
     public Task<InvocationStatus?> DispatchAsync(InvocationRequest request, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, Route(request.SessionId, request.InvocationId) +
-            (request.RunId is null ? "" : "/resume"), JsonContent.Create(request), ct);
+            (request.Decision is not null ? "/decision" : request.Reconciliation is not null ? "/reconcile" : request.RunId is null ? "" : "/resume"), JsonContent.Create(request), ct);
 
     public Task<InvocationStatus?> QueryAsync(Guid sessionId, Guid invocationId, CancellationToken ct) =>
         SendAsync(HttpMethod.Get, Route(sessionId, invocationId), null, ct);
@@ -165,9 +205,10 @@ public sealed class HttpInvocationBackend(HttpClient http, InvocationCapabilitie
         CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, route) { Content = content };
-        using var response = await http.SendAsync(request, ct);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (response.StatusCode == HttpStatusCode.NotFound && content is null) return null;
         response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(2 * 1024 * 1024, ct);
         return await response.Content.ReadFromJsonAsync<InvocationStatus>(cancellationToken: ct);
     }
 }

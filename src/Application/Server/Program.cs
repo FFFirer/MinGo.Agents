@@ -39,6 +39,7 @@ builder.Services.AddSingleton<ISessionStore>(sp =>
         : new SqliteSessionStore(Path.GetFullPath(options.SessionDatabase, root));
 });
 builder.Services.AddSingleton<SessionQueries>();
+builder.Services.AddSingleton<RemoteAgents>();
 builder.Services.AddSingleton<IModelCallStore>(sp =>
 {
     var options = sp.GetRequiredService<IOptions<AgentOptions>>().Value;
@@ -145,6 +146,7 @@ app.MapUsageApi();
 app.MapGet("/settings", () => Results.Redirect(ProvidersSettingsRoute));
 app.MapGet("/settings.html", () => Results.Redirect(ProvidersSettingsRoute));
 app.MapFallbackToFile("/usage", IndexFile);
+app.MapRemoteAgents();
 app.MapFallbackToFile("/settings/usage", IndexFile);
 app.MapFallbackToFile("/settings/usage/sessions/{session:guid}/runs/{run:guid}", IndexFile);
 app.MapFallbackToFile("/", IndexFile);
@@ -159,5 +161,6 @@ app.MapFallbackToFile("/settings/harnesses", IndexFile);
 app.MapFallbackToFile("/settings/workflows", IndexFile);
 app.MapFallbackToFile("/settings/providers/new", IndexFile);
 app.MapFallbackToFile("/settings/providers/{id}/edit", IndexFile);
+_ = app.Services.GetRequiredService<RemoteAgents>();
 await app.StartAsync();
 await app.WaitForShutdownAsync();

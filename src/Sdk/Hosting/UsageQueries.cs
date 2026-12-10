@@ -47,6 +47,7 @@ public sealed class UsageQueries(SessionQueries sessionsQuery)
                 p95Ms = Percentile(ToolDurations(group), .95)
             }),
             callCount = calls.Length,
+            remoteUsageUnknownRuns = runs.Count(row => row.Run.Remote is { UsageReported: false }),
             toolCount = tools.Length,
             calls = calls.Skip(offset).Take(100).Select(row => new
             {

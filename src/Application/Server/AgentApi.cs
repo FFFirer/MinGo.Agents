@@ -21,6 +21,11 @@ internal static class AgentApi
     public static void MapAgentApi(this WebApplication app)
     {
         var api = app.MapGroup("/api");
+        api.AddEndpointFilter(async (context, next) =>
+        {
+            try { return await next(context); }
+            catch (RemoteSessionOperationException) { return Results.BadRequest(new { message = "此会话由远端 Agent 管理，请使用其声明的操作。" }); }
+        });
         AttachmentUploads.Map(api);
         var settings = api.MapGroup("/settings");
         settings.AddEndpointFilter(async (context, next) =>
@@ -196,8 +201,19 @@ internal static class AgentApi
         api.MapGet("/sessions/{id:guid}", async (Guid id, SessionQueries queries, CancellationToken ct) =>
             await queries.GetAsync(id, ct) is { } session ? Results.Ok(PublicSession(session)) : Results.NotFound());
 
-        api.MapPost("/sessions", async (CreateSession request, RunHost agent, ToolSettings store, CancellationToken ct) =>
+        api.MapPost("/sessions", async (CreateSession request, RunHost agent, ToolSettings store, RemoteAgents remotes, CancellationToken ct) =>
         {
+            if (request.BackendId is { } backend)
+            {
+                if (request.ModelId is not null || request.WorkspaceId is not null || request.ReasoningEffort is not null || request.HarnessId is not null)
+                    return Results.BadRequest(new { message = "远端会话由远端 Agent 管理模型、工具和历史。" });
+                try
+                {
+                    var remote = await remotes.Sessions.CreateAsync(backend, request.Title, ct);
+                    return Results.Created($"/api/sessions/{remote.Id}", PublicSession(remote));
+                }
+                catch (ArgumentException) { return Results.BadRequest(new { message = "请选择可用的远端 Agent，会话名最多 120 字。" }); }
+            }
             if (request.Title?.Length > 120)
                 return Results.BadRequest(new { message = "请选择可用模型，会话名称最多 120 字。" });
 
@@ -511,7 +527,7 @@ internal static class AgentApi
     internal sealed record ProviderEdit(ProviderSetting? Provider, string? ApiKey, bool ClearCredential, ModelSetting? TestModel);
     internal sealed record Credential(string? ApiKey);
     internal sealed record CreateSession(string? ModelId, string? Title, string? HarnessId, Guid? WorkspaceId,
-        string? ReasoningEffort);
+        string? ReasoningEffort, string? BackendId = null);
     internal sealed record AddWorkspace(string? Path, bool Enable);
 
     private static object WorkspaceChoices(ToolSettings store)

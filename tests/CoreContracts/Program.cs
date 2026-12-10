@@ -38,6 +38,13 @@ if (args is ["ledger-child", var ledgerBackend, var ledgerRoot])
     return;
 }
 
+if (args is ["--remote-only"])
+{
+    try { await RemoteAgentContracts.VerifyAsync(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args is ["--invocation-only"])
 {
     var fixture = Directory.CreateTempSubdirectory("mingo-invocation-contract-").FullName;
@@ -91,6 +98,7 @@ await ReconciliationContracts.VerifyAsync();
 await ModelCallLedgerContracts.VerifyAsync();
 await ProfileContracts.VerifyAsync();
 await WorkspaceContracts.VerifyAsync();
+await RemoteAgentContracts.VerifyAsync();
 
 var tool = new ToolCall("one", "missing", "{}");
 var second = new ToolCall("two", "missing", "[]");

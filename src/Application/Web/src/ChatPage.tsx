@@ -79,6 +79,7 @@ export default function ChatPage(p: {
           </Button>{" "}
         </section>{" "}
         <div id="reconciliation"></div>
+        <div id="remote-agent-panel" hidden></div>
         <section id="run-pause" aria-label="运行暂停" hidden>
           {" "}
           <p id="pause-reason"></p> <pre id="pause-tools" hidden></pre>{" "}
@@ -114,7 +115,7 @@ export default function ChatPage(p: {
             </Button>{" "}
           </div>{" "}
         </form>{" "}
-        <div class="composer-context-footer">
+        <div id="local-context-footer" class="composer-context-footer">
           <div id="session-context"></div>
           <div id="run-rules" hidden></div>
           <div id="steering-status" role="status" hidden></div>

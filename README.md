@@ -201,6 +201,8 @@ Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮�
 
 ## 循环、计划与人工审批
 
+可通过 `Agent:RemoteAgents` 接入拥有独立循环和历史的完整远端 Agent；无需本地模型即可创建会话，支持按声明查询、取消、恢复、审批和人工核对。配置、协议、用量去重与“只查询不重派”的恢复边界见[完整远端 Agent](docs/remote-agents.md)。
+
 授权器、工具结果投影、流式文本过滤和只读观察可通过 Harness Builder 注册，接口、执行顺序及恢复边界见[执行策略说明](docs/harness-execution-policies.md)。
 
 可通过 `Agent:HarnessProfilesPath` 发布声明式预设，组合宿主注册的组件、版本、参数和指令资源；Web 沿用现有新会话菜单。示例及 SDK/Server 配置见 [Harness Profile](docs/harness-profiles.md)；原有四种预设继续可用。

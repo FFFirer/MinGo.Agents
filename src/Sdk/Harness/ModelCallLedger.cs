@@ -36,7 +36,7 @@ public static class ModelCallLedger
     public static async Task RecoverAsync(IModelCallStore ledger, CancellationToken ct = default)
     {
         foreach (var entry in await ledger.ListAsync(ct: ct))
-            if (entry.Call.Status == "running")
+            if (entry.Call.Status == "running" && entry.Call.Purpose != "remote")
                 await ledger.UpsertAsync(entry with
                 {
                     Revision = checked(entry.Revision + 1),

@@ -5,6 +5,7 @@ import SessionContext from "./SessionContext.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
 import ReconciliationPanel from "./ReconciliationPanel.tsx";
 import Transcript from "./Transcript.tsx";
+import RemoteAgentPanel from "./RemoteAgentPanel.tsx";
 import { el, json, request } from "./api.ts";
 import { loadSessionLinks } from "./session-links.ts";
 import { resolvePage, sessionPath } from "./routes.ts";
@@ -19,6 +20,7 @@ let modelsLoaded = false;
 let selectedModelId = "";
 let selectedReasoningEffort = "";
 let harnesses = [];
+let remoteAgents = [];
 let harnessError = "";
 let workspaces = { enabled: false, items: [] };
 
@@ -69,6 +71,36 @@ function pendingApproval(state) {
 
 function syncControls() {
   const state = view(activeId);
+  const remoteBackendId = state.session?.remote?.backendId ?? state.remoteBackendId;
+  const isRemote = Boolean(remoteBackendId);
+  el("remote-agent-panel").hidden = !isRemote;
+  el("composer").hidden = isRemote;
+  el("local-context-footer").hidden = isRemote;
+  if (isRemote) {
+    for (const id of ["session-context", "attachment-picker", "models", "workspace-select", "reconciliation"])
+      renderComponent(el(id), null);
+    for (const id of ["approval", "run-pause", "model-setup"]) el(id).hidden = true;
+    const sequence = navigation;
+    renderComponent(el("remote-agent-panel"), RemoteAgentPanel, {
+      session: state.session, backend: remoteAgents.find(item => item.id === remoteBackendId), loading: Boolean(state.loading),
+      onSession: session => {
+        const target = state.session ? state : view(session.id);
+        if (!target.session || session.revision >= target.session.revision) target.session = session;
+        if (!state.session && views.get(null) === state && activeId === null && navigation === sequence) {
+          activeId = session.id;
+          history.pushState(null, "", sessionPath(session.id));
+          sessionStorage.setItem("mingo.chatPath", sessionPath(session.id));
+        }
+        show(target); void refreshSessions().catch(() => {});
+      },
+    });
+    el("session-actions").hidden = activeId === null;
+    el("session-actions-trigger").disabled = Boolean(state.loading);
+    setFeedback(el("status"), state.feedback?.text ?? "", state.feedback?.level);
+    syncSidebar();
+    return;
+  }
+  renderComponent(el("remote-agent-panel"), null);
   const busy = Boolean(state.loading || state.action || state.turn);
   const existing = activeId !== null;
   const savedProfile = state.session?.plan?.profile;
@@ -294,7 +326,8 @@ function show(state) {
     state.session?.title ?? (activeId ? "会话" : "新会话");
   const harnessId = state.session?.harnessId ?? state.harnessId;
   const tag = el("session-harness");
-  tag.textContent = harnessName(harnessId) ?? "";
+  tag.textContent = state.session?.remote ? state.session.plan.name
+    : state.remoteBackendId ? remoteAgents.find(item => item.id === state.remoteBackendId)?.name ?? "远端 Agent" : harnessName(harnessId) ?? "";
   tag.title = tag.textContent;
   tag.hidden = !tag.textContent;
   el("prompt").value = state.draft;
@@ -916,8 +949,9 @@ export async function startChat(page) {
   );
   void navigate(page.id ?? null);
   void refreshSessions().catch(() => {});
-  void json("/harnesses")
-    .then((items) => {
+  void Promise.all([json("/harnesses"), json("/agents")])
+    .then(([items, agents]) => {
+      remoteAgents = agents;
       harnesses = items;
       const preferred = items.find(item => item.isDefault) ?? items[0];
       view(null).harnessId ??= preferred?.harnessId;
@@ -938,8 +972,18 @@ export async function startChat(page) {
           };
           return option;
         }),
+        ...agents.map(item => {
+          const option = document.createElement("button");
+          option.type = "button"; option.textContent = item.name + " · 远端 Agent";
+          option.onclick = () => {
+            menu.hidePopover(); views.delete(null); view(null).remoteBackendId = item.id;
+            void navigate(null, activeId !== null);
+            document.querySelector<HTMLTextAreaElement>('textarea[aria-label="远端消息"]')?.focus();
+          };
+          return option;
+        }),
       );
-      el("new").disabled = items.length === 0;
+      el("new").disabled = items.length === 0 && agents.length === 0;
       if (!items.length) harnessError = "当前没有可用的 Harness。";
       show(view(activeId));
     })

@@ -1,6 +1,6 @@
 # AgentResearch 能力差距分阶段实现计划
 
-日期：2026-12-10。状态：阶段 1～8 已实施并验收；阶段 9～10 待实施前复核。
+日期：2026-12-10。状态：阶段 1～9 已实施并验收；阶段 10 待实施前复核。
 
 ## 范围与基线
 
@@ -32,7 +32,7 @@ P0：先保护副作用、恢复和实际用量。P1：完善可复用扩展、�
 | 6 | 7 | 已有会话更换与清除工作区 | P1 | 3 的恢复门控与配置版本约定 | 已验收 |
 | 7 | 8 | 供应商补充、模型容量目录与 IChatClient | P1 | 现有 Providers/多模态/预算契约 | 已验收（7A/7B/7C） |
 | 8 | 10 | OpenTelemetry 与 OTLP 导出 | P1 | 4 | 已验收 |
-| 9 | 5 | 完整远端 Agent 的会话与恢复接入 | P2 | 3、4、5 | 待复核 |
+| 9 | 5 | 完整远端 Agent 的会话与恢复接入 | P2 | 3、4、5 | 已验收 |
 | 10 | 6 | 计划执行、主管路由与任务结果语义 | P2 | 3、5；远端参与者另依赖 9 | 待复核 |
 
 建议交付顺序为 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10。依赖允许时，4、7 可独立推进，8 可在 4 后推进；这表示任务解耦，不要求并行代理。阶段 10 的本地部分可在 9 之前交付，远端验收须等 9 完成。5、6 不依赖 4，不为等待账本而阻塞。
@@ -611,10 +611,50 @@ git diff --check
 
 验收：
 
-- [ ] 本地零模型配置时可以创建远端会话并完成请求；远端输入/输出在独立进程或 HTTP 夹具中验证。
-- [ ] 服务已受理但响应丢失、临时 404、连接中断及客户端重启后，重复提交同一 ID 只查询，远端副作用为 1 次。
-- [ ] 无查询/恢复能力时界面和 API 明确限制；不可确认结果进入核对而不重新派发。
-- [ ] 取消、远端审批/等待、人工核对、重复决定和原 Run 恢复贯通 API/Web；旧本地会话、凭据隔离与账本回归通过。
+- [x] 本地零模型配置时可以创建远端会话并完成请求；远端输入/输出在独立进程或 HTTP 夹具中验证。
+- [x] 服务已受理但响应丢失、临时 404、连接中断及客户端重启后，重复提交同一 ID 只查询，远端副作用为 1 次。
+- [x] 无查询/恢复能力时界面和 API 明确限制；不可确认结果进入核对而不重新派发。
+- [x] 取消、远端审批/等待、人工核对、重复决定和原 Run 恢复贯通 API/Web；旧本地会话、凭据隔离与账本回归通过。
+
+### 阶段 9 验收记录（2026-12-10）
+
+前置复核：阶段 3 已有未知工具结果门控、证据与修订/幂等保护；阶段 4 已有独立调用账本、三种存储和启动恢复；阶段 5 已有冻结 Profile/版本及配置身份校验。现有 `InvocationClient` 已在外联前持久认领，相同请求只查询，并绑定返回的远端 Run；`HttpInvocationBackend` 已实现派发/查询/取消/恢复。缺口为应用级完整远端 Agent 目录、无模型会话、持久关联、能力门控、核对/审批转交以及 Web。工作树初始干净，基线提交为阶段 8 的 `2e9ab8a`；本轮未执行 Git 提交。
+
+实际交付：
+
+- SDK `RemoteAgentSessions` 在 Hosting 层复用 ISessionStore、IModelCallStore 和既有 InvocationClient，完整远端 Agent 不进入本地模型—工具循环。会话保存可选 Remote 绑定，Run 保存远端会话/Invocation/Run 关联、命令历史及核对证据；新建不依赖模型、工作区或本地 Profile。先持久化操作意图，再认领与外联；意图存在后，重复请求和重启只读取已确认结果或查询原操作，即使无法确定是否真正发出也不自动重派。
+- `InvocationCapabilities` 增加查询、取消、恢复、审批、核对、检查和逐调用用量能力，沿用两布尔旧构造入口。新增决定/核对请求及公开状态 DTO，HTTP 客户端保留基址前缀，响应大小有界，不复制网络客户端。不支持能力在派发前拒绝；客户端不得声称本地可拦截完整远端 Agent 的内部工具。
+- Server `Agent:RemoteAgents` 发布只读目录 `/api/agents`，现有创建会话 API 增加 backendId 分支；`/sessions/{id}/remote` 下提供派发、查询、命令和本地核对。目录、版本、目标身份与能力冻结，变化后旧会话拒绝转向新目标。凭据只从宿主环境变量读取，不出现在目录或会话；禁止不安全端点、凭据 URL、重定向和 cookie。恢复保持原本地 Run 和远端 Run，新 Invocation 只表示本次恢复操作。
+- 无响应、临时 404、断连或无查询能力时保留 pending_confirmation，并阻止普通新轮次。人工核对结案与远端回执分开：保存外部依据和本地结果，保留远端最后未知状态，不伪造远端确认，不再次查询/派发。远端主动等待核对时，只在其声明接口的情况下转交依据，由远端拥有内部工具恢复策略。决定重复幂等、冲突 409；未变化查询不增加修订。
+- 仅将远端实际报告的逐模型调用按命名空间后的稳定调用 ID 和修订写入独立账本；同一调用恢复/查询不会重复计账，已持久化的事实不依赖最终会话提交。远端 running 调用不因本地重启伪装为 interrupted。未报告逐调用时不造调用数或零 token，API 提供 remoteUsageUnknownRuns，页面明确显示未知；不套用本地模型价目。
+- Web 复用现有会话侧栏、新会话菜单、对话记录和全局 Button；远端面板提供消息、状态、能力限制、检查、取消、审批、暂停恢复及两类核对。隐藏本地模型/工作区/附件/上下文控件。异步结果更新原会话，切换后不会串入当前会话；表单保留失败输入，原生按钮与表单支持键盘操作。
+
+兼容：AgentSession/AgentRun 新增可选字段，旧 JSON/SQLite 数据默认为 null，无迁移；本地 SDK 运行、工具审批/核对和 Profile 保持既有语义，远端会话明确拒绝本地执行和模型/工作区/上下文配置。旧 Invocation 查询、工作流与资源所有权保持兼容，目录默认空；底层 Invocation HTTP 协议继续复用，新增 decision/reconcile 路由按能力声明使用。
+
+验收证据：
+
+- Release 全解构建 0 warning、0 error；前端类型检查与生产构建通过。CoreContracts 全量通过，覆盖阶段 1～8 的适用保证、本地会话/审批/核对/工作区/Profile、三种账本存储、崩溃恢复、旧 Invocation 与工作流。
+- 新增 `RemoteAgentContracts` 在内存、JSON、SQLite 同组验证：零模型创建；受理后丢响应；临时查不到；重新构造客户端/存储后只查询；阻止未知时新派发；目标版本/身份冲突；无查询能力时无查询外联；本地证据与重复/冲突决定；远端暂停、审批、核对、取消和原 Run 继续；逐调用账本去重；派发前意图保存失败零副作用，以及响应后会话保存失败只查询恢复、不再次派发。
+- `remote_agents_smoke.py` 启动实际零模型 Server 与独立 HTTP 远端夹具，对 JSON/SQLite 分别验证：远端受理后主动断连接、连续两次临时 404、强杀本地 Server、重启后重复原 ID/查询恢复完成，远端普通派发和外部副作用各 1 次；多轮沿用远端会话键；三次重复查询后用量仍为 1 调用、输入 11/输出 4；未知远端用量账本为空且未知运行数为 1；凭据/私有 JSON canary 不在公开快照。审批→暂停→继续、核对、取消、重复决定、冲突决定和不支持的恢复 API 均通过。
+- 实际浏览器操作（本地生产 Web/Server、零模型目录）通过：选择远端 Agent，用 Tab 到发送按钮并 Enter 创建/发送，显示远端答复与报告用量；未知结果禁用新派发；保存外部依据后显示已核实答复；审批进入暂停、继续原运行；转交远端核对；远端取消；无查询/恢复能力按钮禁用且有解释。慢查询期间切换会话，迟到答复未污染新会话。最终人工结案页面复核显示“人工核对已完成 · 用量未知”，保留依据、说明远端最后回执仍未知，并禁用该操作的再次查询。检查实际按钮边框为 0px，并检查窄窗口布局及无前端控制台错误。
+- 浏览器连接曾在创建/重载时超时，恢复同一标签页后完成全部验收，未以工具失败代替产品通过。HTTP 验收发现重复审批查询增加修订、导致后续恢复冲突的问题，已改为复用已确认决定和跳过未变化快照写入，并补充修订不变断言后通过。
+- 既有 JSON/SQLite 独立账本 HTTP 回归通过，包含普通/摘要、取消、强杀、重启去重及删除后保留事实；阶段 8 的本地 OTLP 三信号、脱敏、采样独立、故障有界与关闭刷新回归通过。
+
+本轮命令：
+
+```powershell
+dotnet build MinGo.Agents.slnx -c Release --no-restore -p:OutputPath="$PWD/.artifacts-agent/stage9/"
+dotnet .artifacts-agent/stage9/CoreContracts.dll
+dotnet .artifacts-agent/stage9/CoreContracts.dll --remote-only
+python tests/ServerSmoke/remote_agents_smoke.py --server .artifacts-agent/stage9/MinGo.Agents.Server.dll
+python tests/ServerSmoke/remote_agents_smoke.py --server .artifacts-agent/stage9/MinGo.Agents.Server.dll --hold
+python tests/ServerSmoke/ledger_smoke.py --server .artifacts-agent/stage9/MinGo.Agents.Server.dll
+python tests/ServerSmoke/telemetry_smoke.py --probe .artifacts-agent/stage9/CoreContracts.dll --server .artifacts-agent/stage9/MinGo.Agents.Server.dll
+npm --prefix src/Application/Web run build
+git diff --check
+```
+
+配置、SDK/API、远端协议和恢复边界见 [完整远端 Agent 会话](remote-agents.md)。限制：本轮验证协议夹具，未联调真实远端产品；远端必须实现现有 Invocation 协议或提供适配，任意模型/MCP URL 不自动适用。本地 MinGo Server 本轮作为完整远端协议的消费端，未额外发布通用远端服务端；无远端 SSE、附件或本地内部工具拦截保证。未知状态的人工结案不是远端取消，也不承诺任意远端 exactly-once。阶段结论：**阶段 9 已实施并验收**。
 
 启动提示词：
 

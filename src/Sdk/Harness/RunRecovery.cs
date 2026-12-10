@@ -9,6 +9,8 @@ public static class RunRecovery
 
     public static AgentRun RecoverInterrupted(AgentRun run)
     {
+        // A remote run is owned by the remote agent. Local process loss cannot infer its outcome.
+        if (run.Remote is not null) return run;
         if (run.Status != "running") return RequireReconciliation(run);
         if (run.Continuation is { } progress)
         {

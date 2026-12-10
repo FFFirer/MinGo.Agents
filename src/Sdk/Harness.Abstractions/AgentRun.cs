@@ -6,6 +6,7 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     string Status, IReadOnlyList<ToolExecution> Tools, string? Output = null, DateTimeOffset? EndedAt = null)
 {
     public IReadOnlyList<AgentAttachment> Attachments { get; init; } = [];
+    public RemoteAgentRun? Remote { get; init; }
     public IReadOnlyList<HarnessStageRun> Stages { get; init; } = [];
     public IReadOnlyList<AgentMessage> ToolMessages { get; init; } = [];
     public string? PlanId { get; init; }

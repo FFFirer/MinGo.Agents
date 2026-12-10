@@ -8,6 +8,7 @@ public sealed partial class AgentRuntime
         using var operation = operations.Enter(id);
         var session = await store.GetAsync(id, ct);
         if (session is null) return null;
+        RequireLocal(session);
         if (session.Runs.Any(RunRecovery.IsBlocking)) throw new SessionBusyException();
         RequireRevision(session, expectedRevision);
         var effective = ForPlan(session.Plan);

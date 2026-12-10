@@ -6,6 +6,7 @@ public sealed record AgentSession(Guid Id, string Title, string ModelId,
     DateTimeOffset UpdatedAt, IReadOnlyList<AgentMessage> Messages)
 {
     public long Revision { get; init; }
+    public RemoteAgentBinding? Remote { get; init; }
     public SessionContextSummary? ContextSummary { get; init; }
     public bool AutoCompressContext { get; init; } = true;
     public IReadOnlyList<ContextOperation> ContextOperations { get; init; } = [];
