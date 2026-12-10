@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import Button from "./Button.tsx";
 import { json } from "./api.ts";
 import { formatTokens } from "./format-tokens.ts";
@@ -15,7 +15,11 @@ export default function SessionContext(p: {
   const [compressing, setCompressing] = createSignal(false);
   const [open, setOpen] = createSignal(false);
   let generation = 0;
-  createEffect(() => { p.sessionId; setCompressionMessage(""); setCompressionError(""); });
+  let snapshotSession: string | null | undefined;
+  const sessionId = createMemo(() => p.sessionId);
+  const refreshKey = createMemo(() => ({ id: p.sessionId, revision: p.revision, busy: p.busy }), undefined,
+    { equals: (a, b) => a?.id === b.id && a?.revision === b.revision && a?.busy === b.busy });
+  createEffect(() => { sessionId(); setCompressionMessage(""); setCompressionError(""); });
   async function refresh() {
     const id = p.sessionId;
     const ticket = ++generation;
@@ -29,15 +33,15 @@ export default function SessionContext(p: {
     } finally { if (ticket === generation) setLoading(false); }
   }
   createEffect(() => {
-    p.sessionId; p.revision; p.busy;
-    setSnapshot(undefined);
-    void refresh();
+    const { id } = refreshKey();
+    if (id !== snapshotSession) { setSnapshot(undefined); snapshotSession = id; }
+    untrack(() => { void refresh(); });
   });
   const timer = setInterval(() => { if (open() && !compressing()) void refresh(); }, 5000);
   onCleanup(() => { ++generation; clearInterval(timer); });
   const budget = () => snapshot()?.projection.before;
   const inputLimit = () => budget()?.inputLimit ?? ((budget()?.windowTokens ?? 0) - (budget()?.reservedOutputTokens ?? 0));
-  const percent = () => budget() ? Math.round(100 * budget().estimatedInputTokens / Math.max(1, inputLimit())) : 0;
+  const percent = () => budget() && inputLimit() > 0 ? Math.round(100 * budget().estimatedInputTokens / inputLimit()) : 0;
   const entries = () => {
     const d = snapshot()?.projection;
     return d ? [["系统提示与结构", d.systemTokens], ["工具定义", d.toolDefinitionTokens], ["消息与摘要", d.messageTokens]] as const : [];
@@ -80,15 +84,16 @@ export default function SessionContext(p: {
             aria-label="上下文占用" aria-valuetext={`${percent()}%，${budget()?.estimatedInputTokens} / ${inputLimit()} 输入 tokens`}
             title={`${budget()?.estimatedInputTokens} / ${inputLimit()} 输入 tokens（本地估算）`} />
         </Show>
-        <span class="session-context-percent">{budget() ? `${percent()}%` : loading() ? "读取中…" : "暂不可用"}</span>
+        <span class="session-context-percent">{budget() ? inputLimit() > 0 ? `${percent()}%` : "预算无效" : loading() ? "读取中…" : "暂不可用"}</span>
       </span>
     </summary>
     <div class="session-context-panel" aria-busy={loading() || compressing()}>
       <p>当前会话下一次请求的基础快照，不含未发送草稿及执行中的临时内容。Token 为本地估算，并非最终发送预检。</p>
+      <Show when={budget() && inputLimit() <= 0}><p role="alert">当前预算未留出输入空间，请重新选择上下文档位。</p></Show>
       <Show when={budget()}>
         <progress max={100} value={Math.min(100, percent())} aria-label="上下文占用" />
         <p>{formatTokens(budget().estimatedInputTokens)} / {formatTokens(inputLimit())} 可用输入 tokens · 输出预留 {formatTokens(budget().reservedOutputTokens)}</p>
-        <dl><For each={entries()}>{entry => <div><dt>{entry[0]}</dt><dd>{formatTokens(entry[1])} · {Math.round(100 * entry[1] / Math.max(1, inputLimit()))}%</dd></div>}</For></dl>
+        <dl><For each={entries()}>{entry => <div><dt>{entry[0]}</dt><dd>{formatTokens(entry[1])} · {inputLimit() > 0 ? `${Math.round(100 * entry[1] / inputLimit())}%` : "—"}</dd></div>}</For></dl>
         <p>快照时间：{new Date(snapshot().createdAt).toLocaleTimeString()} · 版本 {snapshot().revision}</p>
         <details><summary>查看快照内容预览</summary>
           <p>每条内容最多预览 160 字符，完整消息保留在会话中。</p>
@@ -109,6 +114,7 @@ export default function SessionContext(p: {
         <summary>最近压缩 · {operation().reason === "manual" ? "手动" : "自动"} · {operation().status === "completed" ? "成功" : operation().status === "cancelled" ? "已取消" : "失败"}</summary>
         <p>{formatTokens(operation().beforeTokens)} → {formatTokens(operation().afterTokens)} tokens（估算） · {operation().calls.length} 次模型调用</p>
         <p>实测输入 {measured(operation().calls, "input")} · 实测输出 {measured(operation().calls, "output")} tokens；缺失用量以用量分析为准。</p>
+        <Show when={operation().errorCode === "summary_output_truncated"}><p>摘要生成被输出上限截断，未保存不完整摘要。请增大上下文预算后重试。</p></Show>
         <Show when={operation().status !== "completed"}><p>原消息与摘要已保留，可重试手动压缩或调整预算。</p></Show>
       </details>}</Show>
       <p>压缩将调用当前模型，可能产生费用。保留最近一轮和完整聊天记录，后续请求使用早期内容摘要。</p>

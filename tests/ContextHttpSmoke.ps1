@@ -20,7 +20,18 @@ try {
     $providers[0].models[0].protocols[0].reasoningEfforts = @('high')
     $providers[0].models[0].protocols[1].reasoningEfforts = @('low')
     $providers[0].models += @{id='second';protocol='chat';enabled=$true;protocols=@(@{id='chat';streaming=$true;tools=$true;contextWindow=16384;maxOutputTokens=1024})}
+    $providers[0].models += @{id='large-output';protocol='chat';enabled=$true;protocols=@(@{id='chat';streaming=$true;tools=$true;contextWindow=1000000;maxOutputTokens=64000})}
     $null = Invoke-RestMethod "$base/settings/providers" -Method Put -ContentType 'application/json' -Body (ConvertTo-Json -InputObject $providers -Depth 20)
+    $largeSession = Invoke-RestMethod "$base/sessions" -Method Post -ContentType 'application/json' -Body '{"modelId":"fixture/large-output","harnessId":"general"}'
+    foreach ($window in @(8000,16000,64000,1000000)) {
+        $configured = Invoke-RestMethod "$base/sessions/$($largeSession.id)/configuration" -Method Patch -ContentType 'application/json' -Body (@{contextTokens=$window} | ConvertTo-Json)
+        $expectedOutput = [Math]::Min(4096,[int]($window / 4))
+        Assert-That ($configured.contextLimits.reservedOutputTokens -eq $expectedOutput) 'Default output used model capability.'
+        $preview = Invoke-RestMethod "$base/sessions/$($largeSession.id)/context"
+        Assert-That ($preview.projection.before.inputLimit -gt 0) 'Selected window has no input room.'
+    }
+    $invalidOutput = Invoke-WebRequest "$base/sessions/$($largeSession.id)/configuration" -Method Patch -ContentType 'application/json' -Body '{"contextTokens":64000,"outputTokens":63999}' -SkipHttpErrorCheck
+    Assert-That ($invalidOutput.StatusCode -eq 400) 'Output allowance consumed all input room.'
     $session = Invoke-RestMethod "$base/sessions" -Method Post -ContentType 'application/json' -Body '{"modelId":"fixture/fixture","harnessId":"general"}'
     $id = $session.id
     $context = Invoke-RestMethod "$base/sessions/$id/context"

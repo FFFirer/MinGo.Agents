@@ -65,7 +65,14 @@ public sealed partial class AgentRuntime
         return await store.DeleteAsync(id, ct);
     }
 
-    public async Task<AgentSession?> ConfigureContextAsync(Guid id, ModelContextLimits? limits, CancellationToken ct = default)
+    public Task<AgentSession?> ConfigureContextAsync(Guid id, ModelContextLimits? limits, CancellationToken ct = default)
+        => ConfigureContextCoreAsync(id, limits, false, ct);
+
+    /// <summary>Select a session window; the SDK chooses an output allowance independently of model output capability.</summary>
+    public Task<AgentSession?> ConfigureContextWindowAsync(Guid id, int windowTokens, CancellationToken ct = default)
+        => ConfigureContextCoreAsync(id, new(windowTokens, 1), true, ct);
+
+    private async Task<AgentSession?> ConfigureContextCoreAsync(Guid id, ModelContextLimits? limits, bool defaultOutput, CancellationToken ct)
     {
         using var operation = operations.Enter(id);
         var session = await store.GetAsync(id, ct);
@@ -81,10 +88,15 @@ public sealed partial class AgentRuntime
                 ? resolver.BindRoute(model.Name, session.Route, session.Plan.ToolNames.Count > 0).Provider
                 : registration.Provider;
             var maximum = provider?.ContextLimits ?? ModelContextLimits.Default;
+            if (defaultOutput) limits = limits with { ReservedOutputTokens = Math.Min(maximum.ReservedOutputTokens, Math.Max(1, limits.WindowTokens / 4)) };
             if (limits.WindowTokens < 1024 || limits.WindowTokens > maximum.WindowTokens ||
                 limits.ReservedOutputTokens < 1 || limits.ReservedOutputTokens >= limits.WindowTokens ||
                 limits.ReservedOutputTokens > (maximum.MaxOutputTokens ?? maximum.ReservedOutputTokens))
                 throw new ArgumentException("Context budget exceeds the configured model limits.");
+            var resolved = ModelContextLimits.Resolve(limits, maximum);
+            if (new ContextBudget(0, resolved.WindowTokens, resolved.ReservedOutputTokens)
+                { MaxInputTokens = resolved.MaxInputTokens, SafetyMarginTokens = resolved.SafetyMarginTokens }.InputLimit <= 0)
+                throw new ArgumentException("Context budget must leave room for input and safety margin.");
         }
         return await store.CommitAsync(session with { ContextLimits = limits, UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, ct);
     }

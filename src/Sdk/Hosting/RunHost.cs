@@ -42,6 +42,14 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
             return agent.ConfigureAutoContextAsync(id, enabled, ct);
         }
     }
+    public Task<AgentSession?> ConfigureContextWindowAsync(Guid id, int windowTokens, CancellationToken ct = default)
+    {
+        lock (gate)
+        {
+            if (active.ContainsKey(id)) throw new SessionBusyException();
+            return agent.ConfigureContextWindowAsync(id, windowTokens, ct);
+        }
+    }
     public Task<AgentSession?> ConfigureContextAsync(Guid id, ModelContextLimits? limits, CancellationToken ct = default)
     {
         lock (gate)

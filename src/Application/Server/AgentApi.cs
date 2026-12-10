@@ -269,11 +269,13 @@ internal static class AgentApi
                     ? new ModelContextLimits(window, request.OutputTokens ?? 4096) : null;
                 if (request.ContextTokens is null && request.OutputTokens is not null)
                     return Results.BadRequest(new { message = "请同时提供上下文总预算。" });
-                return await agent.ConfigureContextAsync(id, limits, ct) is { } session
-                    ? Results.Ok(PublicSession(session)) : Results.NotFound();
+                var session = request.ContextTokens is { } tokens && request.OutputTokens is null
+                    ? await agent.ConfigureContextWindowAsync(id, tokens, ct)
+                    : await agent.ConfigureContextAsync(id, limits, ct);
+                return session is not null ? Results.Ok(PublicSession(session)) : Results.NotFound();
             }
             catch (SessionBusyException) { return Busy(); }
-            catch (ArgumentException) { return Results.BadRequest(new { message = "预算需在模型配置上限内，且输出预留须小于总预算。" }); }
+            catch (ArgumentException) { return Results.BadRequest(new { message = "预算需在模型配置上限内，且输出额度须为输入及安全余量留出空间。" }); }
         });
         api.MapGet("/sessions/{id:guid}/runs/{runId:guid}/tools/{reference}/result",
             async (Guid id, Guid runId, string reference, int? offset, int? limit, SessionQueries queries, CancellationToken ct) =>

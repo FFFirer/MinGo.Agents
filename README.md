@@ -211,3 +211,5 @@ SDK 的 `AgentRuntime` 默认在新运行开始前接近有效输入预算时压
 应用通过 `PATCH /api/sessions/{id}/context/policy` 的 `{ "autoCompress": true }` 保存策略；`GET .../context` 返回基础快照；`POST .../context/compress` 手动压缩。运行 SSE 提供 `context_compression_start/completed/failed`，完成及失败事件附带结构化操作记录。工具循环内部、等待审批和恢复期间不触发压缩。基础快照不包含草稿、后续阶段产物或 middleware 临时内容。媒体及文本 token 均为本地估算，不能保证上游接受。
 
 分阶段提案和验收见 [上下文设计](docs/context-management-plan.md)，暂不实施的目标见 [backlog](docs/context-management-backlog.md)。
+
+只更改上下文档位时，SDK 可调用 `ConfigureContextWindowAsync(id, windowTokens)`，HTTP PATCH 只传 `contextTokens`；输出额度由 SDK 按提供商默认与所选窗口解析，不使用模型最大输出能力代替默认值。显式传 `outputTokens` 的高级配置仍受输入空间和安全余量校验。相关开源机制及64K修复说明见 [输出预留调研](docs/context-output-reserve-research.md)。

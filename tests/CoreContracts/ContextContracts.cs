@@ -26,9 +26,39 @@ internal static class ContextContracts
             "Model output capability became mandatory output reservation.");
     }
 
+    private static async Task WindowSelection_DoesNotReserveModelMaximumOutput()
+    {
+        foreach (var window in new[] { 8000, 16000, 64000, 1000000 })
+        {
+            var provider = new WindowProbe();
+            var runtime = new AgentRuntime(new InMemorySessionStore(), [new("fake", provider)], [new("fake", "fake", "fake")],
+                tools: [], harnesses: [new("general", "General", "rules", [], 0)]);
+            var session = await runtime.CreateAsync("fake", null, "general");
+            var configured = (await runtime.ConfigureContextWindowAsync(session.Id, window))!;
+            var expectedOutput = Math.Min(4096, window / 4);
+            Require(configured.ContextLimits == new ModelContextLimits(window, expectedOutput), "Window selection used model maximum output.");
+            var budget = (await runtime.GetContextAsync(session.Id))!.Projection.Before;
+            Require(budget.InputLimit == window - expectedOutput - Math.Min(2048, window / 20) && !budget.Exceeded,
+                "Window selection left no usable input room.");
+            await Drain(runtime.RunAsync(session.Id, "hello"));
+            Require(provider.Requests.Single().MaxOutputTokens == expectedOutput &&
+                (await runtime.GetAsync(session.Id))!.Runs.Single().Status == "completed", "Small-window run could not start or output parameter mismatched.");
+            await Reject<ArgumentException>(() => runtime.ConfigureContextAsync(session.Id, new(window, window - 1)));
+        }
+    }
+
+    private sealed class WindowProbe : IModelProvider
+    {
+        public ModelContextLimits ContextLimits => new(1000000, 4096) { MaxOutputTokens = 64000, SafetyMarginTokens = 2048 };
+        public List<ModelRequest> Requests { get; } = [];
+        public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? delta, CancellationToken ct)
+        { Requests.Add(request); return Task.FromResult(new AgentMessage("assistant", "ok")); }
+    }
+
     public static async Task VerifyAsync()
     {
         Budget_RespectsInputCapAndProtectsSummary();
+        await WindowSelection_DoesNotReserveModelMaximumOutput();
         var full = new string('x', 14000) + "END";
         var call = new ToolCall("saved", "large", "{}");
         AgentMessage[] evidence = [new("tool", full, call)];

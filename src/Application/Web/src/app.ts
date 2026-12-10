@@ -96,11 +96,8 @@ function syncControls() {
       state.action = true;
       show(state);
       try {
-        const model = models.find(m => m.id === state.session.modelId);
-        const profile = model?.protocols?.find(p => p.id === state.session.route?.protocol);
         state.session = await json(`/sessions/${encodeURIComponent(sessionId)}/configuration`, "PATCH", {
           contextTokens: tokens,
-          outputTokens: Math.min(state.session.contextLimits?.reservedOutputTokens ?? profile?.maxOutputTokens ?? model?.maxOutputTokens ?? 4096, tokens - 1),
         });
       } catch (error) { state.feedback = { text: error.message, level: "error" }; }
       finally { state.action = false; if (activeId === sessionId) show(state); }
@@ -835,11 +832,8 @@ el("composer").onsubmit = async (event) => {
     state.action = true;
     show(state);
     try {
-      const model = models.find(m => m.id === state.session.modelId);
-      const profile = model?.protocols?.find(p => p.id === state.session.route?.protocol);
       state.session = await json(`/sessions/${encodeURIComponent(id)}/configuration`, "PATCH", {
         contextTokens: state.pendingContextTokens,
-        outputTokens: Math.min(profile?.maxOutputTokens ?? model?.maxOutputTokens ?? 4096, state.pendingContextTokens - 1),
       });
       delete state.pendingContextTokens;
     } catch (error) {

@@ -9,6 +9,7 @@ internal static class SessionContextContracts
         await Compress_PersistsSummaryAndUsesItOnNextTurn();
         await Compress_FailurePreservesOriginalContext();
         await Compress_BlocksConcurrentChanges();
+        await Compression_TruncationRetriesOnceAndPreservesHistory();
         await AutoCompression_RespectsSessionPolicyAndPersistsUsage();
         await Compression_CancellationPreservesHistory();
         await AutoCompression_StopsOnFailureAndSkipsOversizedCurrentInput();
@@ -206,6 +207,46 @@ internal static class SessionContextContracts
             else
                 Require(saved.Runs.Count == 0 && saved.ContextOperations.Single().Status == "failed" &&
                     events.Any(e => e.Type == "context_compression_failed"), "Failed summary dispatched a run or omitted SDK outcome.");
+        }
+    }
+
+    private static async Task Compression_TruncationRetriesOnceAndPreservesHistory()
+    {
+        foreach (var alwaysTruncated in new[] { false, true })
+        {
+            var store = new InMemorySessionStore();
+            var provider = new TruncationProbe(alwaysTruncated);
+            var runtime = Runtime(store, provider);
+            var original = await Seed(runtime, store);
+            var failed = false;
+            try { await runtime.CompressContextAsync(original.Id); }
+            catch (InvalidOperationException) { failed = true; }
+            var saved = (await runtime.GetAsync(original.Id))!;
+            var operation = saved.ContextOperations.Single();
+            Require(failed == alwaysTruncated && provider.Requests.Count == 2, "Truncation retry was missing or unbounded.");
+            Require(provider.Requests[0].MaxOutputTokens == 2048 && provider.Requests[1].MaxOutputTokens == 4000 &&
+                provider.Requests[0].Messages.Single().Text == provider.Requests[1].Messages.Single().Text,
+                "Retry failed to increase output or reused a truncated summary.");
+            Require(operation.Calls.Count == 2 && operation.Calls.All(c => c.Usage?.Output is not null && c.ContextBudget?.Exceeded == false) &&
+                operation.Calls[0].Status == "truncated", "Retry billing or final budget validation missing.");
+            Require(JsonSerializer.Serialize(saved.Messages) == JsonSerializer.Serialize(original.Messages), "Retry changed durable history.");
+            Require(alwaysTruncated
+                ? saved.ContextSummary is null && operation.ErrorCode == "summary_output_truncated" && operation.Status == "failed"
+                : saved.ContextSummary?.Text == "goals and constraints" && operation.Status == "completed" && operation.Calls[1].Status == "completed",
+                "Truncated summary committed or successful retry was rejected.");
+        }
+    }
+
+    private sealed class TruncationProbe(bool alwaysTruncated) : IModelProvider
+    {
+        public ModelContextLimits ContextLimits => new(8000, 2000) { MaxOutputTokens = 64000, SafetyMarginTokens = 400 };
+        public List<ModelRequest> Requests { get; } = [];
+        public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? delta, CancellationToken ct)
+        {
+            Requests.Add(request);
+            var truncated = alwaysTruncated || Requests.Count == 1;
+            return Task.FromResult(new AgentMessage("assistant", truncated ? "unfinished material" : "goals and constraints")
+                { ModelResponse = new(new(100, truncated ? request.MaxOutputTokens : 20), "fake", "summary", truncated ? "length" : "stop") });
         }
     }
 
