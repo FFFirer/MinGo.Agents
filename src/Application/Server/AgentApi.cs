@@ -10,7 +10,12 @@ internal static class AgentApi
 {
     private sealed record ContextConfiguration(int? ContextTokens, int? OutputTokens);
     private sealed record ContextPolicy(bool? AutoCompress);
-    private sealed record ModelConfiguration(string ModelId, string? ReasoningEffort, string? Protocol);
+    private sealed record ModelConfiguration(string ModelId, string? ReasoningEffort, string? Protocol, long? Revision);
+    private sealed record WorkspaceConfiguration
+    {
+        public required Guid? WorkspaceId { get; init; }
+        public required long Revision { get; init; }
+    }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static void MapAgentApi(this WebApplication app)
@@ -238,12 +243,32 @@ internal static class AgentApi
         {
             try {
                 if (string.IsNullOrWhiteSpace(request.ModelId)) return Results.BadRequest();
-                return await agent.ConfigureModelAsync(id, request.ModelId, request.ReasoningEffort, request.Protocol, ct) is { } session
+                var updated = request.Revision is { } revision
+                    ? await agent.ConfigureModelAsync(id, request.ModelId, request.ReasoningEffort, request.Protocol, revision, ct)
+                    : await agent.ConfigureModelAsync(id, request.ModelId, request.ReasoningEffort, request.Protocol, ct);
+                return updated is { } session
                     ? Results.Ok(PublicSession(session)) : Results.NotFound();
             }
             catch (SessionBusyException) { return Busy(); }
+            catch (SessionRevisionConflictException) { return RevisionConflict(); }
             catch (ArgumentException) { return Results.BadRequest(new { message = "请选择可用模型、推理强度和预算。" }); }
             catch (InvalidOperationException) { return Results.Conflict(new { message = "模型协议已变更，请检查模型配置。" }); }
+        });
+        api.MapPatch("/sessions/{id:guid}/workspace", async (Guid id, WorkspaceConfiguration request, RunHost agent, CancellationToken ct) =>
+        {
+            try
+            {
+                var current = await agent.GetAsync(id, ct);
+                if (current is null) return Results.NotFound();
+                if (request.WorkspaceId is not null && !current.Plan.ToolNames.Any(IsWorkspaceTool))
+                    return Results.BadRequest(new { message = "此预设不支持工作区。" });
+                return await agent.ConfigureWorkspaceAsync(id, request.WorkspaceId, request.Revision, ct) is { } session
+                    ? Results.Ok(PublicSession(session)) : Results.NotFound();
+            }
+            catch (SessionBusyException) { return Busy(); }
+            catch (SessionRevisionConflictException) { return RevisionConflict(); }
+            catch (ArgumentException) { return Results.BadRequest(new { message = "请选择已启用且可访问的工作区，并提供有效会话修订。" }); }
+            catch (HarnessProfileCompatibilityException) { return Results.Conflict(new { message = "此会话的 Profile 执行配置已变化，请恢复原配置后继续。" }); }
         });
         api.MapGet("/sessions/{id:guid}/context", async (Guid id, RunHost agent, CancellationToken ct) =>
         {
@@ -384,8 +409,14 @@ internal static class AgentApi
             return Results.BadRequest(new { message = "消息需要 1–32000 字。" });
         if (request.TaskId?.Trim().Length > 120 || request.TaskId?.Trim() == "~unassigned")
             return Results.BadRequest(new { message = "请输入有效任务标识，最多 120 字。" });
-        if (turns.Find(id, request.ExecutionId) is null && (await turns.GetAsync(id, ct))?.Runs.Any(RunRecovery.IsBlocking) == true)
-            return Busy();
+        if (request.SessionRevision is < 0) return Results.BadRequest(new { message = "会话修订无效。" });
+        if (turns.Find(id, request.ExecutionId) is null)
+        {
+            var session = await turns.GetAsync(id, ct);
+            if (session is null) return Results.NotFound();
+            if (session.Runs.Any(RunRecovery.IsBlocking)) return Busy();
+            if (request.SessionRevision is { } expected && session.Revision != expected) return RevisionConflict();
+        }
 
         AgentAttachment[] attachments;
         try { attachments = AttachmentUploads.Resolve(request.AttachmentIds); await turns.ValidateAttachmentsAsync(id, attachments, ct); }
@@ -393,7 +424,9 @@ internal static class AgentApi
         catch (HarnessProfileCompatibilityException) { return Results.Conflict(new { message = "此会话的 Profile 执行配置已变化，请恢复原配置后继续。" }); }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or FormatException) { return Results.Json(new { message = "附件已失效或当前模型协议不支持，请移除附件或检查模型配置。" }, statusCode: 422); }
         return StartExecution(request.ExecutionId,
-            () => turns.Submit(id, request.ExecutionId, request.Text ?? "", request.TaskId?.Trim(), attachments));
+            () => request.SessionRevision is { } revision
+                ? turns.Submit(id, request.ExecutionId, request.Text ?? "", request.TaskId?.Trim(), attachments, revision)
+                : turns.Submit(id, request.ExecutionId, request.Text ?? "", request.TaskId?.Trim(), attachments));
     }
 
     private static IResult StartDecision(Guid id, Guid runId, ApprovalRequest request,
@@ -492,5 +525,6 @@ internal static class AgentApi
     internal sealed record ContinueRequest(int Revision, Guid ExecutionId);
     internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved, Guid ExecutionId,
         string? OperationId = null, string? ArgumentsHash = null);
-    internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default, string[]? AttachmentIds = null);
+    internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default, string[]? AttachmentIds = null, long? SessionRevision = null);
+    private static IResult RevisionConflict() => Results.Conflict(new { message = "会话配置已变化，请刷新后重新确认。" });
 }

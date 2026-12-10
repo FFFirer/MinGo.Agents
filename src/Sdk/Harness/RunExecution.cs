@@ -52,6 +52,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
         try
         {
             session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
+            if (resumeId is null && request.ExpectedSessionRevision is { } expectedSession && session.Revision != expectedSession)
+                throw new SessionRevisionConflictException(id, expectedSession, session.Revision);
             session = session with { Runs = session.Runs.Select(RecoverInterrupted).ToArray() };
             var paused = session.Runs.LastOrDefault(IsBlocking);
             if (resumeId is null && paused is not null) throw new SessionBusyException();
@@ -59,6 +61,9 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             if (resumeId is not null)
             {
                 previous = session.Runs.FirstOrDefault(item => item.Id == resumeId) ?? throw new KeyNotFoundException();
+                if (previous.Workspace is { } bound && (bound.Id != session.WorkspaceId ||
+                    bound.Id is { } workspace && options.WorkspaceIdentity?.Invoke(workspace) != bound.Identity))
+                    throw new ApprovalConflictException();
                 if (previous.Status == "needs_reconciliation") throw new ReconciliationConflictException();
                 if (revision is { } expected)
                 {
@@ -141,21 +146,6 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             {
                 throw new InvalidOperationException("The session's bound model route is unavailable.");
             }
-            if (previous is null)
-            {
-                var manager = new SessionContextManager(store, registrations, options, pipeline);
-                if (manager.ShouldCompress(session, new AgentMessage("user", input) { Attachments = attachments }))
-                {
-                    yield return new AgentEvent("context_compression_start");
-                    var compression = await manager.CompressAsync(session, "threshold", ct);
-                    session = compression.Session;
-                    history = session.Messages.ToList();
-                    history.Add(new AgentMessage("user", input) { Attachments = attachments });
-                    yield return new AgentEvent(compression.Error is null ? "context_compression_completed" : "context_compression_failed")
-                        { ContextOperation = session.ContextOperations.Last() };
-                    if (compression.Error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(compression.Error).Throw();
-                }
-            }
             if (decision?.Approved == true && previous?.Continuation is { Pending.Count: > 0 } pending &&
                 !allowedTools.ContainsKey(pending.Pending[0].Call.Name))
                 throw new ApprovalConflictException();
@@ -168,6 +158,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             run = previous is null ? new AgentRun(invocationId ?? Guid.NewGuid(), model.Id, input, DateTimeOffset.UtcNow, "running", [])
             {
                 ProjectRuleSource = rules?.Source, ProjectRuleText = rules?.Text,
+                Workspace = new(session.WorkspaceId, session.WorkspaceId is { } boundWorkspace
+                    ? options.WorkspaceIdentity?.Invoke(boundWorkspace) : null, session.Revision),
                 Attachments = attachments,
                 ContextLimits = ModelContextLimits.Resolve(session.ContextLimits, provider.ContextLimits),
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
@@ -200,6 +192,35 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 run = run with { InvocationIds = [.. run.InvocationIds, invocation] };
             }
             await SaveRunAsync(session, run, ct);
+            session = session with { Revision = committedRevision!.Value,
+                Runs = session.Runs.Where(item => item.Id != run.Id).Append(run).ToArray() };
+            if (previous is null)
+            {
+                var manager = new SessionContextManager(store, registrations, options, pipeline);
+                if (manager.ShouldCompress(session, new AgentMessage("user", input) { Attachments = attachments }))
+                {
+                    yield return new AgentEvent("context_compression_start");
+                    var compression = await manager.CompressAsync(session, "threshold", ct);
+                    session = compression.Session;
+                    committedRevision = session.Revision;
+                    history = session.Messages.ToList();
+                    history.Add(new AgentMessage("user", input) { Attachments = attachments });
+                    yield return new AgentEvent(compression.Error is null ? "context_compression_completed" : "context_compression_failed")
+                        { ContextOperation = session.ContextOperations.Last() };
+                    if (compression.Error is not null)
+                    {
+                        // Admission is durable before a summary can call the model. If that
+                        // preflight fails normally, retain its independent evidence but do not
+                        // publish an ordinary Run that never started.
+                        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        session = await store.CommitAsync(session with { Runs = session.Runs.Where(item => item.Id != run.Id).ToArray() },
+                            committedRevision, cleanup.Token);
+                        committedRevision = session.Revision;
+                        saved = true;
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(compression.Error).Throw();
+                    }
+                }
+            }
             operations.Attach(id, run.Id, inbox);
             yield return new AgentEvent("run_start") { RunId = run.Id };
             if (run.ProjectRuleSource is { } source)

@@ -28,6 +28,7 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public IReadOnlyList<ModelCall> ModelCalls { get; init; } = [];
     public string? ProjectRuleSource { get; init; }
     public string? ProjectRuleText { get; init; }
+    public RunWorkspaceBinding? Workspace { get; init; }
     public IReadOnlyList<string> AppliedSteering { get; init; } = [];
     public int? AssistantMessageIndex { get; init; }
 
@@ -47,6 +48,7 @@ public sealed record HarnessStageRun(string Id, string Name, string Status, Date
 }
 
 public sealed record ProjectRules(string Source, string Text);
+public sealed record RunWorkspaceBinding(Guid? Id, string? Identity, long SessionRevision);
 
 public sealed record ApprovalDecision(Guid Id, int Revision, bool Approved)
 {

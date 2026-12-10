@@ -105,17 +105,29 @@ internal sealed class ToolSettings(IOptionsMonitor<AgentOptions> agentOptions, I
 
     public IReadOnlyList<AgentTool> ResolveWorkspace(Guid id)
     {
-        var view = Workspaces();
-        var item = view.Enabled ? view.Items.FirstOrDefault(item => item.Id == id && item.Active) : null;
-        return item is null ? [] : AvailableTools(item);
+        var root = WorkspaceRoot(id);
+        return root is null ? [] : new WorkspaceTools(root).Create().ToArray();
     }
 
-    public ProjectRules? ResolveWorkspaceRules(Guid id)
+    private string? WorkspaceRoot(Guid id)
     {
         var view = Workspaces();
         var item = view.Enabled ? view.Items.FirstOrDefault(item => item.Id == id && item.Active) : null;
         if (item is null) return null;
-        var source = Path.Combine(NormalizeDirectory(item.Root), "AGENTS.md");
+        try { return NormalizeDirectory(Path.GetFullPath(item.Root, environment.ContentRootPath)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        { return null; }
+    }
+    public bool IsWorkspaceAvailable(Guid id) => WorkspaceRoot(id) is not null;
+    public string? WorkspaceIdentity(Guid id) => WorkspaceRoot(id) is { } root
+        ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            OperatingSystem.IsWindows() ? root.ToUpperInvariant() : root))) : null;
+
+    public ProjectRules? ResolveWorkspaceRules(Guid id)
+    {
+        var root = WorkspaceRoot(id);
+        if (root is null) return null;
+        var source = Path.Combine(root, "AGENTS.md");
         var file = new FileInfo(source);
         if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0) return null;
         using var stream = file.OpenRead();

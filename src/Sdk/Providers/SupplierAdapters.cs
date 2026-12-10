@@ -10,6 +10,8 @@ public interface ISupplierAdapter
     bool SendSession { get; }
     bool IncludeChatUsage { get; }
     string ChatTokenParameter { get; }
+    void ConfigureChatReasoning(string model, string? effort, IDictionary<string, object> body)
+    { if (effort is not null) body["reasoning_effort"] = effort; }
     string? Address(ProviderSetting provider);
     string[] Protocols(ProviderSetting provider);
     string[] ConventionalProtocols(string model, string? preferred);
@@ -47,6 +49,8 @@ public abstract class SupplierAdapter(string id, string name, string? address, p
     public virtual bool SendSession => false;
     public virtual bool IncludeChatUsage => false;
     public virtual string ChatTokenParameter => "max_tokens";
+    public virtual void ConfigureChatReasoning(string model, string? effort, IDictionary<string, object> body)
+    { if (effort is not null) body["reasoning_effort"] = effort; }
     public virtual string? Address(ProviderSetting provider) => address;
     public virtual string[] Protocols(ProviderSetting provider) => [.. protocols];
     public virtual string[] ConventionalProtocols(string model, string? preferred) => [.. protocols];

@@ -15,6 +15,7 @@ public sealed record HarnessRunRequest(Guid SessionId, Guid? RunId, string? Prom
     public ApprovalDecision? Decision { get; init; }
     public int? Revision { get; init; }
     public Guid? InvocationId { get; init; }
+    public long? ExpectedSessionRevision { get; init; }
 }
 
 public delegate IAsyncEnumerable<AgentEvent> RunMiddleware(HarnessRunRequest request,

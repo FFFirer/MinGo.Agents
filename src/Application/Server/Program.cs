@@ -115,6 +115,8 @@ builder.Services.AddSingleton(sp =>
             Admission = admission,
             WorkspaceTools = sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
             WorkspaceRules = sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
+            WorkspaceAvailable = sp.GetRequiredService<ToolSettings>().IsWorkspaceAvailable,
+            WorkspaceIdentity = sp.GetRequiredService<ToolSettings>().WorkspaceIdentity,
             Price = call => UsageRate.Estimate(rates, call)
         });
 });

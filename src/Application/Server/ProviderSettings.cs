@@ -43,7 +43,7 @@ internal sealed class ProviderSettings
 
     public ModelSetting[] ViewModels(ProviderSetting provider)
     {
-        if (Snapshot(provider) is not { } snapshot) return provider.Models;
+        if (Snapshot(provider) is not { } snapshot) return provider.Models.Select(model => ModelCapacityCatalog.Default.Apply(provider, model)).ToArray();
         var configured = provider.Models.ToDictionary(model => model.Id);
         var discovered = snapshot.Models.Select(remote =>
         {
@@ -66,7 +66,8 @@ internal sealed class ProviderSettings
             return remote with { Protocol = preferred, Enabled = local.Enabled,
                 ReasoningEffortOverride = local.ReasoningEffortOverride, ContextWindowOverride = local.ContextWindowOverride };
         });
-        return [.. discovered, .. configured.Values.Select(model => model with { Unavailable = model.Discovered == true })];
+        return discovered.Concat(configured.Values.Select(model => model with { Unavailable = model.Discovered == true }))
+            .Select(model => ModelCapacityCatalog.Default.Apply(provider, model)).ToArray();
     }
 
     public ProviderSettings(IOptions<AgentOptions> options, IWebHostEnvironment environment, HttpClient http, ProviderCredentials credentials,
@@ -96,7 +97,8 @@ internal sealed class ProviderSettings
     private ProviderSetting[] ResolveProtocols(ProviderSetting[] settings) => settings.Select(provider =>
         provider?.Models is { } models
             ? provider with { Models = models.Select(model => string.IsNullOrWhiteSpace(model?.Id)
-                ? model! : ProviderDirectory.ResolveProtocols(suppliers.Find(provider.Kind), model with { Unavailable = false })).ToArray() }
+                ? model! : ModelCapacityCatalog.Default.Apply(provider,
+                    ProviderDirectory.ResolveProtocols(suppliers.Find(provider.Kind), model with { Unavailable = false }))).ToArray() }
             : provider!).ToArray();
 
     public ProviderSetting[] Current => current;
@@ -126,16 +128,18 @@ internal sealed class ProviderSettings
             if (setting.Authentication is { } authentication &&
                 (setting.Kind != ServerConstants.CompatibleProvider || authentication is not ("auto" or "none" or "bearer" or "api-key")))
                 throw new ArgumentException("提供商认证方式无效。");
-            if (setting.Kind == ServerConstants.CompatibleProvider &&
+            if ((setting.Kind == ServerConstants.CompatibleProvider || supplier is DashScopeSupplier && setting.Endpoint is not null) &&
                 (!Uri.TryCreate(setting.Endpoint, UriKind.Absolute, out var endpoint) ||
                 endpoint.Scheme is not ("https" or "http") || endpoint.UserInfo.Length != 0 ||
-                (setting.UseBaseAddress && (endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0))))
+                ((setting.UseBaseAddress || supplier is DashScopeSupplier) && (endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0))))
                 throw new ArgumentException("兼容提供商需要有效的 HTTP(S) 地址。基础地址不能包含查询或片段。");
             if (new[] { setting.ModelsEndpoint, setting.ChatEndpoint, setting.ResponsesEndpoint }.OfType<string>().Any(address =>
-                setting.Kind != ServerConstants.CompatibleProvider || !Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+                (setting.Kind != ServerConstants.CompatibleProvider && supplier is not DashScopeSupplier) || !Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
                 uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
                 uri.GetLeftPart(UriPartial.Authority) != new Uri(setting.Endpoint!).GetLeftPart(UriPartial.Authority)))
                 throw new ArgumentException("自定义接口地址必须与 API 地址使用相同的协议、主机和端口。");
+            if (supplier is DashScopeSupplier && (setting.ChatEndpoint is not null || setting.ResponsesEndpoint is not null ||
+                setting.ModelsEndpoint is not null && setting.Endpoint is null)) throw new ArgumentException("DashScope 使用基础地址与同源模型清单地址。");
             if (!setting.UseBaseAddress && (setting.ChatEndpoint is not null || setting.ResponsesEndpoint is not null))
                 throw new ArgumentException("单独配置推理接口前，请启用基础地址。");
 
@@ -152,7 +156,8 @@ internal sealed class ProviderSettings
             if (setting.Models.SelectMany(m => m.Protocols ?? []).Any(p =>
                 p.ContextWindow is < 1024 || p.MaxInputTokens is <= 0 || p.MaxOutputTokens is <= 0))
                 throw new ArgumentException("模型上下文、输入或输出上限无效。");
-            var effective = ViewModels(setting);
+            var effective = ViewModels(setting).Select(model => ModelCapacityCatalog.Default.Apply(setting,
+                ProviderDirectory.ResolveProtocols(supplier, model))).ToArray();
             providers.Add(new(id, ProviderDirectory.CreateAuthenticated(supplier!, setting with { Models = effective }, http, credentials, protocols: protocols)));
 
             models.AddRange(effective.Where(m => m.Enabled && !m.Unavailable &&
@@ -175,7 +180,9 @@ internal sealed class ProviderSettings
                             p.ContextWindow ?? m.ContextWindowOverride, p.MaxOutputTokens) { InputModalities = p.InputModalities ?? ["text"], MaxInputTokens = p.MaxInputTokens }).ToArray(),
                         ContextWindow = preferred?.ContextWindow ?? m.ContextWindowOverride,
                         MaxOutputTokens = preferred?.MaxOutputTokens,
-                        ContextSource = (preferred?.ContextWindow ?? m.ContextWindowOverride) is null ? "application_default" : "model_configuration",
+                        ContextSource = preferred?.CatalogFields?.Contains("context_window") == true
+                            ? $"catalog:{preferred.CapacitySource}@{preferred.CapacityCheckedOn}"
+                            : (preferred?.ContextWindow ?? m.ContextWindowOverride) is null ? "application_default" : "model_configuration",
                         ReasoningEfforts = efforts,
                         DefaultReasoningEffort = defaultEffort is { } level && efforts.Contains(level)
                             ? level : null

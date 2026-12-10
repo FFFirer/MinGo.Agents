@@ -127,7 +127,7 @@ function syncControls() {
         show(state);
         try {
           state.session = await json(`/sessions/${encodeURIComponent(sessionId)}/model`, "PATCH", {
-            modelId: id, reasoningEffort: effort || null,
+            modelId: id, reasoningEffort: effort || null, revision: state.session.revision,
           });
           state.feedback = { text: "模型配置已保存，下次运行生效。", level: "success" };
           void refreshSessions().catch(() => {});
@@ -148,8 +148,31 @@ function syncControls() {
     ? (state.session?.workspaceId ?? "")
     : state.workspaceId;
   const workspace = workspaces.items.find((item) => item.id === workspaceId);
+  const workspaceSessionId = state.session?.id;
+  const workspaceRevision = state.session?.revision;
+  async function changeWorkspace(id) {
+    if (!existing) { state.workspaceId = id; if (state === view(activeId)) syncControls(); return; }
+    if (!workspaceSessionId || state.action || state.turn || state.loading) return;
+    state.action = true;
+    show(state);
+    try {
+      const session = await json(`/sessions/${encodeURIComponent(workspaceSessionId)}/workspace`, "PATCH", {
+        workspaceId: id || null, revision: workspaceRevision,
+      });
+      if (session.revision >= (state.session?.revision ?? -1)) state.session = session;
+      state.feedback = { text: id ? "工作区已更新，下次运行生效。" : "工作区已清除，下次运行不使用文件工具或项目规则。", level: "success" };
+    } catch (error) {
+      if (error.status === 409) {
+        try {
+          const current = await json(`/sessions/${encodeURIComponent(workspaceSessionId)}`);
+          if (current.revision >= (state.session?.revision ?? -1)) state.session = current;
+        } catch { /* Preserve the last confirmed binding if refresh also fails. */ }
+      }
+      state.feedback = { text: error.message, level: "error" };
+    } finally { state.action = false; show(state); }
+  }
   workspaceSelect.hidden = !(existing
-    ? state.session?.plan?.toolNames.some((name) =>
+    ? Boolean(state.session?.workspaceId) || state.session?.plan?.toolNames.some((name) =>
         name.startsWith("workspace_"),
       )
     : harness?.supportsWorkspace);
@@ -159,15 +182,12 @@ function syncControls() {
     {
       workspaces,
       selectedId: workspaceId,
-      disabled: existing || busy,
-      onSelect: (id) => {
-        state.workspaceId = id;
-        syncControls();
-      },
+      viewKey: activeId ?? "new",
+      disabled: busy || profileMismatch || state.session?.runs?.some(run => ["running", "paused", "waiting_for_human", "needs_reconciliation"].includes(run.status)),
+      onSelect: changeWorkspace,
       onAdded: (result) => {
         workspaces = result.workspaces;
-        state.workspaceId = result.selectedId;
-        syncControls();
+        void changeWorkspace(result.selectedId);
       },
     },
   );
@@ -604,7 +624,7 @@ function generate(id, state, submittedDraft, approval = null) {
             revision: approval.run.revision,
             approved: approval.approved,
           }
-        : { executionId, text: prompt, attachmentIds: (state.attachments ?? []).map(file => file.id) },
+        : { executionId, text: prompt, sessionRevision: state.session?.revision, attachmentIds: (state.attachments ?? []).map(file => file.id) },
   };
   sessionStorage.setItem(executionKey(id), JSON.stringify(pending));
   return followExecution(id, state, pending);

@@ -1,0 +1,122 @@
+[
+  {
+    "supplier": "dashscope",
+    "model": "qwen3.5-plus-2026-02-15",
+    "protocol": "chat",
+    "contextWindow": 1000000,
+    "maxInputTokens": 983616,
+    "maxOutputTokens": 65536,
+    "source": "https://help.aliyun.com/en/model-studio/qwen3-5-plus",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "dashscope-hk",
+    "model": "qwen3.5-plus-2026-02-15",
+    "protocol": "chat",
+    "contextWindow": 1000000,
+    "maxInputTokens": 983616,
+    "maxOutputTokens": 65536,
+    "source": "https://help.aliyun.com/en/model-studio/qwen3-5-plus",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "dashscope-intl",
+    "model": "qwen3.5-plus-2026-02-15",
+    "protocol": "chat",
+    "contextWindow": 1000000,
+    "maxInputTokens": 983616,
+    "maxOutputTokens": 65536,
+    "source": "https://help.aliyun.com/en/model-studio/qwen3-5-plus",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "dashscope-us",
+    "model": "qwen3.5-plus-2026-02-15",
+    "protocol": "chat",
+    "contextWindow": 1000000,
+    "maxInputTokens": 983616,
+    "maxOutputTokens": 65536,
+    "source": "https://help.aliyun.com/en/model-studio/qwen3-5-plus",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "openai",
+    "model": "gpt-4.1",
+    "protocol": "chat",
+    "contextWindow": 1047576,
+    "maxInputTokens": null,
+    "maxOutputTokens": 32768,
+    "source": "https://developers.openai.com/api/docs/models/gpt-4.1",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "openai",
+    "model": "gpt-4.1",
+    "protocol": "responses",
+    "contextWindow": 1047576,
+    "maxInputTokens": null,
+    "maxOutputTokens": 32768,
+    "source": "https://developers.openai.com/api/docs/models/gpt-4.1",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "openai",
+    "model": "gpt-4.1-2025-04-14",
+    "protocol": "chat",
+    "contextWindow": 1047576,
+    "maxInputTokens": null,
+    "maxOutputTokens": 32768,
+    "source": "https://developers.openai.com/api/docs/models/gpt-4.1",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "openai",
+    "model": "gpt-4.1-2025-04-14",
+    "protocol": "responses",
+    "contextWindow": 1047576,
+    "maxInputTokens": null,
+    "maxOutputTokens": 32768,
+    "source": "https://developers.openai.com/api/docs/models/gpt-4.1",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "openai",
+    "model": "gpt-4.1-nano",
+    "protocol": "chat",
+    "contextWindow": 1047576,
+    "maxInputTokens": null,
+    "maxOutputTokens": 32768,
+    "source": "https://developers.openai.com/api/docs/models/gpt-4.1-nano",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "openai",
+    "model": "gpt-4.1-nano",
+    "protocol": "responses",
+    "contextWindow": 1047576,
+    "maxInputTokens": null,
+    "maxOutputTokens": 32768,
+    "source": "https://developers.openai.com/api/docs/models/gpt-4.1-nano",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "openai",
+    "model": "gpt-4.1-nano-2025-04-14",
+    "protocol": "chat",
+    "contextWindow": 1047576,
+    "maxInputTokens": null,
+    "maxOutputTokens": 32768,
+    "source": "https://developers.openai.com/api/docs/models/gpt-4.1-nano",
+    "checkedOn": "2026-12-10"
+  },
+  {
+    "supplier": "openai",
+    "model": "gpt-4.1-nano-2025-04-14",
+    "protocol": "responses",
+    "contextWindow": 1047576,
+    "maxInputTokens": null,
+    "maxOutputTokens": 32768,
+    "source": "https://developers.openai.com/api/docs/models/gpt-4.1-nano",
+    "checkedOn": "2026-12-10"
+  }
+]

@@ -23,3 +23,10 @@ public sealed class SessionRevisionConflictException(Guid sessionId, long? expec
 
 /// <summary>Identifies the existing session and run to resume at a specific run revision.</summary>
 public sealed record RunResumeInput(Guid SessionId, Guid RunId, int Revision);
+
+/// <summary>Starts a new turn only against the session revision the caller observed.</summary>
+public sealed record RunTurnInput(Guid SessionId, string Prompt, long ExpectedRevision)
+{
+    public IReadOnlyList<MinGo.Agents.Core.AgentAttachment> Attachments { get; init; } = [];
+    public string? TaskId { get; init; }
+}

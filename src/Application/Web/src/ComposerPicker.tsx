@@ -60,12 +60,19 @@ export default function ComposerPicker(props: any) {
     setQuery("");
     if (restoreFocus) state.trigger?.focus();
   }
-  function choose(item) {
+  async function choose(item) {
     if (props.kind === "model") {
       if (item.id !== props.selectedId) props.onSelect(item.id);
     } else {
-      props.onSelect(item.id);
+      const trigger = state.trigger;
+      const viewKey = props.viewKey;
+      const result = props.onSelect(item.id);
       close(true);
+      await result;
+      // Async saves temporarily disable the trigger. Restore lost keyboard focus
+      // after saving, but never move focus from another control or session.
+      if (viewKey === props.viewKey && !props.disabled && trigger?.isConnected && document.hasFocus() &&
+          document.activeElement === document.body) trigger.focus();
     }
   }
   effect(() => {

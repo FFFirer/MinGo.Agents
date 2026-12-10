@@ -52,7 +52,28 @@ if (args is ["--profiles-only"])
     return;
 }
 
+if (args is ["--provider-expansion-only"])
+{
+    try
+    {
+        await ProviderExpansionContracts.DashScopeAsync();
+        await ProviderExpansionContracts.CatalogAsync();
+        await ChatClientContracts.VerifyAsync();
+    }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--workspace-only"])
+{
+    await WorkspaceContracts.VerifyAsync();
+    return;
+}
+
 await ExtensionContracts.VerifyAsync();
+await ProviderExpansionContracts.DashScopeAsync();
+await ProviderExpansionContracts.CatalogAsync();
+await ChatClientContracts.VerifyAsync();
 await ContextContracts.VerifyAsync();
 await SessionContextContracts.VerifyAsync();
 await MultimodalContracts.VerifyAsync();
@@ -62,6 +83,7 @@ await PolicyContracts.VerifyAsync();
 await ReconciliationContracts.VerifyAsync();
 await ModelCallLedgerContracts.VerifyAsync();
 await ProfileContracts.VerifyAsync();
+await WorkspaceContracts.VerifyAsync();
 
 var tool = new ToolCall("one", "missing", "{}");
 var second = new ToolCall("two", "missing", "[]");

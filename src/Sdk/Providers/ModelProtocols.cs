@@ -13,6 +13,8 @@ public sealed record ProtocolCall(string ProviderId, HttpClient Http, Uri Endpoi
 {
     public string? ReasoningEffort { get; init; }
     public bool DeepSeekThinking { get; init; }
+    public bool PreserveChatReasoning { get; init; }
+    public Action<IDictionary<string, object>>? ConfigureChatReasoning { get; init; }
 }
 
 public interface IModelProtocol
@@ -35,7 +37,9 @@ internal sealed class ChatCompletionsProtocol : IModelProtocol
             IncludeUsage = call.IncludeUsage,
             MaxOutputTokens = call.MaxOutputTokens,
             OutputTokenParameter = call.ChatTokenParameter,
-            SessionHeader = call.SessionHeader
+            SessionHeader = call.SessionHeader,
+            ConfigureReasoning = call.ConfigureChatReasoning,
+            PreserveReasoning = call.PreserveChatReasoning
         }.StreamAsync(call.History, call.Tools, ct, call.ReasoningEffort);
 }
 

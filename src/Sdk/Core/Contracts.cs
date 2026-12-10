@@ -51,6 +51,7 @@ public interface IModelProvider
 
 public sealed record ToolCall(string Id, string Name, string Arguments)
 {
+    /// <summary>Provider-private tool continuation, including signatures or chat reasoning. Excluded from public views.</summary>
     public string? ThoughtSignature { get; init; }
 }
 

@@ -18,7 +18,7 @@ public sealed record ProviderSetting(string Id, string Kind, string? Endpoint,
     string? ChatEndpoint = null, string? ResponsesEndpoint = null, string? Authentication = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
-    public string CredentialScope => Kind != "compatible" ? Kind :
+    public string CredentialScope => Kind.StartsWith("dashscope", StringComparison.Ordinal) ? $"{Kind}\n{Endpoint}" : Kind != "compatible" ? Kind :
         Authentication is null or "auto" ? Endpoint ?? "" : $"{Endpoint}\n{Authentication}";
 }
 
@@ -33,7 +33,9 @@ public static class ProviderDirectory
 
     public static SupplierRegistry Suppliers { get; } = new([
         new OpenAiSupplier(), new DeepSeekSupplier(), new OpenCodeZenSupplier(),
-        new OpenCodeGoSupplier(), new CompatibleSupplier()
+        new OpenCodeGoSupplier(), new CompatibleSupplier(),
+        new DashScopeSupplier(), new DashScopeSupplier("dashscope-intl"),
+        new DashScopeSupplier("dashscope-us"), new DashScopeSupplier("dashscope-hk")
     ]);
 
     public static IReadOnlyDictionary<string, ProviderType> ListTypes() => Suppliers.ListTypes();
@@ -63,6 +65,10 @@ public static class ProviderDirectory
         Func<HttpRequestMessage, CancellationToken, ValueTask>? authenticate = null,
         IReadOnlyDictionary<string, IModelProtocol>? protocols = null)
     {
+        provider = provider with { Models = provider.Models.Select(model => ModelCapacityCatalog.Default.Apply(provider,
+            ResolveProtocols(supplier, model))).ToArray() };
+        if (supplier is DashScopeSupplier && provider.Models.Any(model => model.Protocol != "chat" || model.Protocols?.Any(route => route.Id != "chat") == true))
+            throw new ArgumentException("DashScope currently supports the chat protocol only.");
         return new ProtocolModelProvider(provider.Id, http, provider.Models.ToDictionary(model => model.Id,
             model => new ModelRoute(model.Protocol!, model.ContextWindowOverride is { } window
                 ? (model.Protocols is { Length: > 0 } ? model.Protocols : [new ModelProtocol(model.Protocol!)])
@@ -73,6 +79,8 @@ public static class ProviderDirectory
         {
             AuthenticateAsync = authenticate, IncludeUsage = supplier.IncludeChatUsage,
             DeepSeekThinking = supplier.Id == "deepseek",
+            PreserveChatReasoning = supplier is DashScopeSupplier,
+            ConfigureChatReasoning = supplier.ConfigureChatReasoning,
             ConnectionScope = supplier.Id + "\n" + supplier.Revision + "\n" + provider.CredentialScope,
             Protocols = protocols ?? ProtocolModelProvider.DefaultProtocols
         };
@@ -152,6 +160,9 @@ public static class ProviderDirectory
             routes = routes.Select(route => route.ReasoningEfforts is null
                 ? route with { ReasoningEfforts = OpenAiSupplier.DocumentedEfforts(model.Id, route.Id) }
                 : route).ToArray();
+        if (supplier is DashScopeSupplier)
+            routes = routes.Select(route => route.ReasoningEfforts is null
+                ? route with { ReasoningEfforts = DashScopeSupplier.Efforts(model.Id) } : route).ToArray();
         var preferred = routes.Any(route => route.Id == model.Protocol) ? model.Protocol : routes[0].Id;
         return model with { Protocol = preferred, Protocols = routes, ProtocolSource =
             model.Protocols is { Length: > 0 } ? model.ProtocolSource : "adapter" };

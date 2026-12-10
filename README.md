@@ -20,6 +20,7 @@ SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Applicat
 | [Orchestration](src/Sdk/Orchestration) | 工作流依赖排序、输出映射、路由和恢复；执行仅依赖 Invocation，存储通过 IWorkflowStore 注入。 |
 | [Hosting](src/Sdk/Hosting) | 后台运行、取消、事件回放、查询及本地 Invocation 后端。 |
 | [Providers](src/Sdk/Providers) | 供应商、认证、模型发现和协议适配，冻结路由配置及协议注册表。 |
+| [Providers.ExtensionsAI](src/Sdk/Providers.ExtensionsAI) | 可选 IChatClient 适配；工具执行仍由 Core 管理，支持显式声明的附件和客户端所有权。 |
 | [Tools](src/Sdk/Tools) | 工作区、网页和 MCP 工具，宿主提供目录、HTTP 客户端及访问配置。 |
 | [Server](src/Application/Server) | 装配 SDK，提供 HTTP/SSE、凭据管理、设置和静态文件。 |
 | [Web](src/Application/Web) | 消费 HTTP/SSE，提供会话、工具、模型及用量界面。 |
@@ -77,7 +78,7 @@ PWA 使用 HTTPS 或 localhost。Service Worker 缓存应用外壳和版本化�
 
 ## 接入真实模型
 
-在 **设置** 左侧添加或切换提供商，右侧管理该实例的认证、最大输出令牌数、工具调用开关和可用模型。同一类型可添加多个实例，每个实例使用不同的提供商 ID。支持 OpenAI、DeepSeek、OpenCode Zen、OpenCode Go 和自定义 OpenAI 兼容服务。
+在 **设置** 左侧添加或切换提供商，右侧管理该实例的认证、最大输出令牌数、工具调用开关和可用模型。同一类型可添加多个实例，每个实例使用不同的提供商 ID。支持 OpenAI、DeepSeek、OpenCode Zen、OpenCode Go、DashScope 四个地域预设和自定义 OpenAI 兼容服务。DashScope 专用分页、已核对的容量快照和可选 IChatClient SDK 入口见 [提供商接入说明](docs/provider-expansion.md)。
 
 打开已保存的提供商详情会自动刷新模型，也可以手动刷新。同一实例的并发刷新共享一次请求。最近成功的清单保存在 `data/providers.json.models`，其中包含上游声明或适配器推断的协议，以及上游提供的流式、工具、输入模态和令牌限制信息。部分清单或请求失败时继续使用上次成功的快照。成功刷新后，上游已移除的模型会退出新会话选择，手动模型和用户的启用设置会保留。新发现的模型默认未启用。OpenCode Go 使用独立的订阅端点，Zen 使用 Console 按量计费端点。OpenCode 免费对话模型仅供官方客户端使用。[OpenAI 模型清单](https://developers.openai.com/api/reference/resources/models/methods/list) · [DeepSeek 模型清单](https://api-docs.deepseek.com/api/list-models/) · [OpenCode 模型清单](https://opencode.ai/docs/console/api/models/)
 
@@ -121,7 +122,7 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 | `Agent__Tools__Research__AllowedHosts__0` | 允许读取指定 HTTPS 主机的文本或 HTML。按需添加 `__1` 等条目，填写精确主机名。重定向返回失败。 |
 | `Agent__Tools__Coding__WorkspaceRoot` | 列出、搜索和读取指定目录中的文件。相对路径以服务内容根目录为基准。 |
 
-在 **设置 → 工作区** 启用 Workspace Feature，可添加多个目录。新增工作区默认可用于会话。新建 Research 或 Coding 会话时可选择一个工作区，绑定随会话保存。Research 只允许列出目录、搜索内容和读取文件。内置 Coding 预设允许调用 `workspace_edit`，编辑仍要求提供读取结果中的版本哈希。Agent 可通过 `workspace_check` 选择 .NET 或 npm 的构建或测试，并传入工作区内的目标路径。检查进程继承服务权限，可执行项目自己的构建逻辑。停用工作区或关闭 Feature 后，新一轮将无法调用相应工具。
+在 **设置 → 工作区** 启用 Workspace Feature，可添加多个目录。新增工作区默认可用于会话。新建 Research 或 Coding 会话时可选择一个工作区，绑定随会话保存。已有空闲会话也可更换或清除工作区，下一次新 Run 生效；运行、审批、暂停和待核对时禁止修改，恢复继续使用原绑定和规则快照。SDK 与 API 的修订、兼容约定见 [会话工作区绑定](docs/session-workspace-binding.md)。Research 只允许列出目录、搜索内容和读取文件。内置 Coding 预设允许调用 `workspace_edit`，编辑仍要求提供读取结果中的版本哈希。Agent 可通过 `workspace_check` 选择 .NET 或 npm 的构建或测试，并传入工作区内的目标路径。检查进程继承服务权限，可执行项目自己的构建逻辑。停用工作区或关闭 Feature 后，新一轮将无法调用相应工具。
 
 服务器也可通过依赖注入注册扩展工具。嵌入宿主可通过 `AgentRuntime` 的 `tools` 和 `harnesses` 参数提供工具和预设，通过 `CreateAsync(modelId, title, harnessId, ct: ct)` 创建会话。预设按注册名限制工具，工具结果继续写入结构化运行记录。
 

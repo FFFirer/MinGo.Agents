@@ -45,6 +45,23 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
     public Task<AgentSession?> RenameAsync(Guid id, string title, CancellationToken ct = default) =>
         agent.RenameAsync(id, title, ct);
     public Task<bool> DeleteAsync(Guid id, CancellationToken ct = default) => agent.DeleteAsync(id, ct);
+    public Task<AgentSession?> ConfigureWorkspaceAsync(Guid id, Guid? workspaceId, long expectedRevision, CancellationToken ct = default)
+    {
+        lock (gate)
+        {
+            if (active.ContainsKey(id)) throw new SessionBusyException();
+            return agent.ConfigureWorkspaceAsync(id, workspaceId, expectedRevision, ct);
+        }
+    }
+    public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol,
+        long expectedRevision, CancellationToken ct = default)
+    {
+        lock (gate)
+        {
+            if (active.ContainsKey(id)) throw new SessionBusyException();
+            return agent.ConfigureModelAsync(id, modelId, reasoningEffort, protocol, expectedRevision, ct);
+        }
+    }
     public Task<AgentSession?> ConfigureAutoContextAsync(Guid id, bool enabled, CancellationToken ct = default)
     {
         lock (gate)
@@ -89,6 +106,10 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
     public bool Submit(Guid sessionId, Guid executionId, string prompt, string? taskId = null, IReadOnlyList<AgentAttachment>? attachments = null) =>
         Start(sessionId, executionId, prompt.Trim(), ct => attachments is { Count: > 0 }
             ? agent.RunWithAttachmentsAsync(sessionId, prompt, attachments, taskId, ct) : agent.RunAsync(sessionId, prompt, taskId, ct));
+
+    public bool Submit(Guid sessionId, Guid executionId, string prompt, string? taskId,
+        IReadOnlyList<AgentAttachment>? attachments, long expectedRevision) => Start(sessionId, executionId, prompt.Trim(),
+            ct => agent.RunAsync(new RunTurnInput(sessionId, prompt, expectedRevision) { Attachments = attachments ?? [], TaskId = taskId }, ct));
 
     public bool Decide(Guid sessionId, Guid executionId, Guid runId, ApprovalDecision decision) =>
         Start(sessionId, executionId, null, ct => agent.DecideAsync(sessionId, runId, decision, ct));
@@ -181,6 +202,7 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
                 KeyNotFoundException => new("error", "会话或运行记录不存在。"),
                 ApprovalConflictException => new("error", "运行状态已变更或待执行工具已不可用，请刷新会话。"),
                 ReconciliationConflictException => new("error", "此运行需要先核对未知工具结果，请刷新会话。"),
+                SessionRevisionConflictException => new("error", "会话配置已变化，请刷新后重新提交。"),
                 TurnCapacityException { Code: "provider_capacity" } => new("error", "此模型提供商正在处理较多请求，请稍后重试。"),
                 TurnCapacityException => new("error", "服务正在处理较多请求，请稍后重试。"),
                 _ => new("error", "生成失败，请检查模型配置后重试。")

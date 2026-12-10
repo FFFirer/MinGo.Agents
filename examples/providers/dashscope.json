@@ -1,0 +1,6 @@
+[
+  {"id":"qwen-cn","kind":"dashscope","endpoint":null,"models":[{"id":"qwen3-32b","protocol":"chat"}],"discoverModels":true},
+  {"id":"qwen-sg","kind":"dashscope-intl","endpoint":null,"models":[],"discoverModels":true},
+  {"id":"qwen-us","kind":"dashscope-us","endpoint":null,"models":[],"discoverModels":true},
+  {"id":"qwen-hk","kind":"dashscope-hk","endpoint":null,"models":[],"discoverModels":true}
+]

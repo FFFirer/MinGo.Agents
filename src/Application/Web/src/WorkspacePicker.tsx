@@ -7,6 +7,10 @@ import { json } from "./api.ts";
 export default function WorkspacePicker(props: any) {
   const { raw, state } = createViewState();
   const tick = () => Promise.resolve();
+  let generation = 0;
+  let disposed = false;
+  createEffect(() => { props.viewKey; generation++; setError(""); setBrowsing(false); setSaving(false); });
+  onCleanup(() => { disposed = true; generation++; });
 
   state.browsing = false;
   function setBrowsing(value) {
@@ -25,6 +29,8 @@ export default function WorkspacePicker(props: any) {
     setBrowsing(false);
   }
   async function add(path) {
+    const ticket = generation;
+    const onAdded = props.onAdded;
     setSaving(true);
     setError("");
     try {
@@ -32,18 +38,19 @@ export default function WorkspacePicker(props: any) {
         path,
         enable: !props.workspaces.enabled,
       });
-      props.onAdded(result);
-      closeDirectoryPicker();
+      onAdded(result);
+      if (!disposed && ticket === generation) closeDirectoryPicker();
     } catch (error) {
-      setError(error.message);
+      if (!disposed && ticket === generation) setError(error.message);
     } finally {
-      setSaving(false);
+      if (!disposed && ticket === generation) setSaving(false);
     }
   }
   return (
     <>
       {" "}
       <ComposerPicker
+        viewKey={props.viewKey}
         kind="workspace"
         label="工作区"
         searchLabel="按名称或目录筛选工作区"

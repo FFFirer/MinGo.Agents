@@ -73,14 +73,14 @@ def request(base, path, body=None, method=None):
         return response.status, json.loads(raw) if raw else None
 
 
-def launch(directory, endpoint, sqlite):
+def launch(directory, endpoint, sqlite, provider_settings=None):
     env = os.environ.copy()
     env.update({"Agent__ProviderSettingsPath": str(directory / "providers.json"),
                 "Agent__SessionDirectory": str(directory / "sessions"),
                 "Agent__SessionDatabase": str(directory / "sessions.db") if sqlite else "",
                 "Agent__WorkflowDirectory": str(directory / "workflows"),
                 "Logging__EventLog__LogLevel__Default": "None"})
-    (directory / "providers.json").write_text(json.dumps([{
+    (directory / "providers.json").write_text(json.dumps(provider_settings if provider_settings is not None else [{
         "id": "smoke", "kind": "compatible", "endpoint": endpoint,
         "models": [{"id": "model", "protocol": "chat"}], "discoverModels": False,
         "enableTools": True, "authentication": "none"

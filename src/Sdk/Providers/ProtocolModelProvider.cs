@@ -11,6 +11,9 @@ public sealed record ModelProtocol(string Id, bool Streaming = true, bool? Tools
     public int? MaxInputTokens { get; init; }
     public string[]? ReasoningEfforts { get; init; }
     public string? DefaultReasoningEffort { get; init; }
+    public string[]? CatalogFields { get; init; }
+    public string? CapacitySource { get; init; }
+    public string? CapacityCheckedOn { get; init; }
 }
 
 public sealed record ModelRoute(string Protocol, ModelProtocol[]? Protocols = null);
@@ -49,12 +52,14 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
     private static ModelProtocol Freeze(ModelProtocol value) => value with
     {
         InputModalities = value.InputModalities?.ToArray(),
-        ReasoningEfforts = value.ReasoningEfforts?.ToArray()
+        ReasoningEfforts = value.ReasoningEfforts?.ToArray(), CatalogFields = value.CatalogFields?.ToArray()
     };
 
     internal Func<HttpRequestMessage, CancellationToken, ValueTask>? AuthenticateAsync { get; init; }
     internal string? ConnectionScope { get; init; }
     internal bool DeepSeekThinking { get; init; }
+    internal bool PreserveChatReasoning { get; init; }
+    internal Action<string, string?, IDictionary<string, object>>? ConfigureChatReasoning { get; init; }
 
     private sealed class BoundProvider(
         ModelContextLimits contextLimits,
@@ -117,7 +122,9 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
                 enableTools && selected.Tools != false ? request.Tools : [], request.MaxOutputTokens ?? maxOutputTokens, chatTokenParameter,
                 sendSession ? $"ses_{request.SessionId:N}" : null, AuthenticateRequestAsync,
                 IncludeUsage ?? (uri.Host is "api.openai.com" or "api.deepseek.com"))
-            { ReasoningEffort = request.ReasoningEffort, DeepSeekThinking = DeepSeekThinking };
+            { ReasoningEffort = request.ReasoningEffort, DeepSeekThinking = DeepSeekThinking,
+                PreserveChatReasoning = PreserveChatReasoning,
+                ConfigureChatReasoning = body => ConfigureChatReasoning?.Invoke(model, request.ReasoningEffort, body) };
             protocol.Validate(call);
             return ModelCompletion.CollectAsync(protocol.GenerateAsync(call, ct), onDelta, ct, request.ObserveResponse);
         }));

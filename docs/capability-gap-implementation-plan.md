@@ -1,6 +1,6 @@
 # AgentResearch 能力差距分阶段实现计划
 
-日期：2026-12-10。状态：阶段 1～5 已实施并通过下述验收；阶段 6～10 待实施前复核。
+日期：2026-12-10。状态：阶段 1～7 已实施并验收；阶段 8～10 待实施前复核。
 
 ## 范围与基线
 
@@ -29,8 +29,8 @@ P0：先保护副作用、恢复和实际用量。P1：完善可复用扩展、�
 | 3 | 4 | 未知工具结果的人工核对闭环 | P0 | 1、2 | 已验收 |
 | 4 | 9 | 独立、可恢复的模型调用账本 | P0 | 现有调用 ID、存储与用量查询 | 已验收 |
 | 5 | 1 | 配置驱动的 Harness Profile 与目录 | P1 | 1、2 | 已验收 |
-| 6 | 7 | 已有会话更换与清除工作区 | P1 | 3 的恢复门控与配置版本约定 | 待复核 |
-| 7 | 8 | 供应商补充、模型容量目录与 IChatClient | P1 | 现有 Providers/多模态/预算契约 | 待复核 |
+| 6 | 7 | 已有会话更换与清除工作区 | P1 | 3 的恢复门控与配置版本约定 | 已验收 |
+| 7 | 8 | 供应商补充、模型容量目录与 IChatClient | P1 | 现有 Providers/多模态/预算契约 | 已验收（7A/7B/7C） |
 | 8 | 10 | OpenTelemetry 与 OTLP 导出 | P1 | 4 | 待复核 |
 | 9 | 5 | 完整远端 Agent 的会话与恢复接入 | P2 | 3、4、5 | 待复核 |
 | 10 | 6 | 计划执行、主管路由与任务结果语义 | P2 | 3、5；远端参与者另依赖 9 | 待复核 |
@@ -389,7 +389,7 @@ git diff --check
 
 兼容与限制：会话无表结构迁移，缺失 Profile 走旧代码路径。配置重启生效；执行组件版本由可信宿主声明，不推断捕获状态，不动态安装提供商或插件。首版对不兼容 Profile 明确拒绝，需恢复原资源/参数/组件才能继续，不在运行时重建已移除插件；未知历史组合指纹仍需原版本处理。工具预算沿用原暂停/显式续跑约定；上下文/输出受保存上限约束。资源与参数快照属于受信存储，凭据应留在宿主凭据设置。真实远端 Adapter/供应商不在本阶段验收范围。
 
-配置、SDK、接口和兼容行为见 [Harness Profile 说明](harness-profiles.md)，可直接使用 [示例目录](../examples/profiles/catalog.json)。阶段结论：已验收；阶段 6 尚未启动。
+配置、SDK、接口和兼容行为见 [Harness Profile 说明](harness-profiles.md)，可直接使用 [示例目录](../examples/profiles/catalog.json)。阶段结论：已验收；阶段 6 状态见下节。
 
 启动提示词：
 
@@ -409,10 +409,56 @@ git diff --check
 
 验收：
 
-- [ ] A → B → None → A 经重启仍正确；None 无文件工具，不读取项目规则；失效/停用目录不回退进程目录。
-- [ ] 并发修改模型和目录时旧修订返回冲突，不能覆盖彼此设置；新 Run 不能在旧配置版本上启动。
-- [ ] 活动及全部待恢复状态拒绝变更，原 Run 恢复仍使用原路径和规则快照；旧会话绑定可兼容读取。
-- [ ] 浏览器完成更换和清除，迟到响应不更新别的会话，错误提示与键盘操作符合现有交互约定。
+- [x] A → B → None → A 经重启仍正确；None 无文件工具，不读取项目规则；失效/停用目录不回退进程目录。
+- [x] 并发修改模型和目录时旧修订返回冲突，不能覆盖彼此设置；新 Run 不能在旧配置版本上启动。
+- [x] 活动及全部待恢复状态拒绝变更，原 Run 恢复仍使用原路径和规则快照；旧会话绑定可兼容读取。
+- [x] 浏览器完成更换和清除，迟到响应不更新别的会话，错误提示与键盘操作符合现有交互约定。
+
+2026-12-10 实施与验收记录：
+
+- **前置复核**：阶段 3 的 `SessionOperations` 与 `RunHost` 已覆盖执行/排队互斥，`RunRecovery.IsBlocking` 覆盖审批、预算暂停、中断恢复和待核对；三种存储已有预期会话修订 CAS。阶段 5 的保存 Profile 仍通过 `ForPlan` 解析，未绕过组件版本、模型路由和工具组合检查。原有缺口是已有会话无修改入口、模型/新轮次缺少客户端修订，以及 Run 未独立保存工作区身份。
+- **SDK/Hosting**：新增 `ConfigureWorkspaceAsync`，允许显式 null，复用门控和原子提交；带修订的 `ConfigureModelAsync`、`RunTurnInput` 与 Hosting 重载防止陈旧意图。每个新 Run 保存工作区 ID、宿主资源身份和入场会话修订；恢复校验绑定且复用原规则文本。新 Run 入场 CAS 提前至自动摘要之前，竞争失败不会先产生摘要模型调用。摘要正常失败保留账本/上下文失败证据并撤回未开始的普通 Run。
+- **API**：`PATCH /api/sessions/{id}/workspace` 必须显式提供 `workspaceId`（可 null）和 `revision`；返回公开会话，错误为 400/404/409。模型 PATCH 支持 `revision`，新轮次支持 `sessionRevision`；已存在 execution ID 保持去重。Server 仍使用目录登记 ID，既有 ID 不可改路径；失效/停用资源不回退目录。
+- **Web 实现**：已有会话选择器可更换/清除/新增，门控时禁用，保存反馈注明下一轮生效。捕获发起会话和修订；失败保留已确认绑定，409 读取该会话再提示，不自动重试；迟到响应仅写对应缓存，拒绝较旧修订。复用现有全局 Button、选择器和键盘逻辑；浏览器通过证据见下节。
+- **已通过的行为验收**：`WorkspaceContracts` 对内存/JSON/SQLite 覆盖 A/B/None、重建 Runtime、模型/协议预算偏好不丢、陈旧修订、提交失败、注入并发入场 CAS 冲突（含潜在摘要，模型调用为 0）、真实运行/审批/暂停/未知工具核对门控。恢复后仍在 A 产生一次实际文件副作用，B 为 0；根规则更改不影响恢复，旧 Run 缺失 Workspace 字段可兼容。`workspace_smoke.py` 对 JSON/SQLite 多次终止并重启真实 Server，验证 HTTP/SSE、必填字段/非法选择、修订冲突、execution 去重、真实目录读取、审批后只编辑 A、运行中拒绝与停用/失效目录。
+- **回归**：完整 `CoreContracts` 通过，覆盖阶段 1～5、压缩失败原子行为、Hosting/Invocation/Workflow；策略、人工核对、模型账本和 Profile 的 HTTP/SSE 回归通过。`ContextHttpSmoke.ps1` 的预算、协议/模型恢复、工作区及重启检查通过；初次启动遇到本机 Windows EventLog 写入权限错误，设置既有日志级别环境项后通过。最终 Release 构建 0 warning/0 error，Web 类型检查及 Vite 构建通过（仅既有 npm 用户配置提示），`git diff --check` 无空白错误。
+- **浏览器初次受阻与恢复**：初次连接/导航多次超时，阶段当时保留部分完成。续验改用所选浏览器提供的文档化 Tab/Playwright 接口，连接恢复后完成下面全部真实页面验收，原阻塞已解除。
+
+### 阶段 6 浏览器补充验收（2026-12-10）
+
+隔离 Server + 离线模型 + 最新 Web 生产构建，使用 `workspace_smoke.py --hold` 的同源控制页及真实应用 iframe。故障控制只存在于测试代理，产品不含测试开关。
+
+| 检查 | 实际操作与观察 | 结果 |
+| --- | --- | --- |
+| 更换与清除 | 已有会话 A→B→None→B→A；选择器、目录状态与下一轮生效提示一致。通过新增目录入口选择已登记 A，重新加载应用仍显示 A。 | 通过 |
+| 保存失败保留 | B 绑定下将下一次 PATCH 置为 503，选择 None 后显示错误，仍为 B，未发送草稿完整；请求记录仅一次失败。显式重试用相同会话修订清除成功，无自动重试。 | 通过 |
+| 真实修订冲突 | 代理先向 Server 提交竞争清除，再转发旧修订的 A 选择；Server 实际返回 409。页面刷新为竞争方的 None，显示重新确认提示，草稿保留，没有自动覆盖。请求样本：旧 revision 81，竞争提交后刷新 revision 82。 | 通过 |
+| 迟到响应隔离 | 将原会话 None→B 的成功响应挂起，确认保存中控件禁用；在应用侧栏切到另一会话，填写另一份草稿，再释放响应。新会话仍为原通用预设、无工作区按钮，无原会话反馈，草稿不变；返回原会话显示 B，原草稿也未丢。请求记录始终指向原会话。 | 通过 |
+| 键盘与焦点 | 通过筛选、ArrowDown/ArrowUp、Enter 更换和清除；空筛选 Enter 无误选；Escape 关闭并返回触发器，Tab/Shift+Tab 在选择器和发送按钮之间移动。发现并修复异步保存禁用触发器后丢失焦点：等待保存结束，仅同一视图、文档仍有焦点且当前焦点落在 body 时恢复触发器。最终构建重新加载复验：正常保存恢复焦点；已切到外层文档的控件时不抢回焦点。 | 通过 |
+| 样式与名称 | 工作区触发器具有可访问名称；默认背景 rgba(0,0,0,0)、边框 0px，键盘焦点为 2px 实线轮廓。 | 通过 |
+
+修复后重新运行 Web 类型检查/生产构建及三种存储 `CoreContracts --workspace-only`，均通过；浏览器重新加载最终构建复验焦点修复。共享选择器只补异步完成后的焦点恢复与视图检查，保留原选择/关闭操作。测试代理新增真实竞争提交、可释放的挂起响应和可见请求记录，便于后续复验。阶段结论：**已验收**。
+
+本轮命令（在仓库根目录）：
+
+```powershell
+dotnet build MinGo.Agents.slnx -c Release --no-restore -p:OutputPath=C:/Users/wangm19/source/repos/MinGo.Agents/.artifacts-agent/stage6-final/
+dotnet .artifacts-agent/stage6-final/CoreContracts.dll --workspace-only
+dotnet .artifacts-agent/stage6-final/CoreContracts.dll
+npm --prefix src/Application/Web run build
+python tests/ServerSmoke/workspace_smoke.py --server .artifacts-agent/stage6-final/MinGo.Agents.Server.dll
+python tests/ServerSmoke/policy_smoke.py --server .artifacts-agent/stage6-verify/MinGo.Agents.Server.dll
+python tests/ServerSmoke/reconciliation_smoke.py --server .artifacts-agent/stage6-final/MinGo.Agents.Server.dll
+python tests/ServerSmoke/ledger_smoke.py --server .artifacts-agent/stage6-verify/MinGo.Agents.Server.dll
+python tests/ServerSmoke/profiles_smoke.py --server .artifacts-agent/stage6-verify/MinGo.Agents.Server.dll
+$env:Logging__EventLog__LogLevel__Default = 'None'
+./tests/ContextHttpSmoke.ps1 -ServerDll .artifacts-agent/stage6-final/MinGo.Agents.Server.dll -Port 5201
+git diff --check
+# 浏览器续验：打开输出 base 的 /fixture-control，控制页内嵌真实应用和请求记录。
+python tests/ServerSmoke/workspace_smoke.py --server .artifacts-agent/stage6-final/MinGo.Agents.Server.dll --hold
+```
+
+兼容与限制：无存储表结构迁移；缺失 Run.Workspace 沿用旧恢复路径，新绑定检查不追溯伪造旧资源身份。原 SDK 模型/运行重载和不带修订的 HTTP 客户端仍兼容，需检测客户端陈旧意图时应传修订（Web 已传）。新 Run 使用当前目录、规则及权限，清除不会删除历史文件内容。自定义宿主须提供稳定 `WorkspaceIdentity` 或保证 ID 永不改指。沿用单 owning host 约定，不新增分布式执行锁。进一步接口和验收夹具用法见 [会话工作区绑定](session-workspace-binding.md)。本轮未提交 Git。
 
 启动提示词：
 
@@ -424,18 +470,66 @@ git diff --check
 
 目的：补充可复用接入能力，减少靠手填容量和协议细节才能使用的情况。
 
+前置复核（2026-12-10）：现有 `ISupplierAdapter`/`SupplierRegistry` 已分离供应商与四种 wire 协议，`ProtocolModelProvider` 冻结路由并在请求前校验附件/档位；`ModelCompletion` 和阶段 4 账本保留部分/未知用量。Core 保持唯一工具循环，Harness 持久化模型/协议偏好与会话预算。阶段 7 复用这些入口，未增加平行 Loop，未修改阶段 3 恢复门控；新能力不能自动扩大已保存预算。
+
 本阶段分三个交付单元，可依次实施并分别记录状态；三项都通过才完成阶段：
 
 - **7A DashScope**：供应商专用目录分页、地域/端点、推理参数编码和配置预设；兼容网关继续使用通用入口。
 - **7B 容量目录**：随包精确提供商＋模型快照、来源/日期和维护刷新入口。供应商声明优先，目录只补缺失字段，未知仍未知。目录更新不自动扩大会话已保存预算。
 - **7C IChatClient**：提供可选适配入口，映射文本流、工具调用、usage、取消和错误；声明附件及私有续传的支持边界，明确借用客户端的生命周期。
 
+### 7A 验收记录（2026-12-10）
+
+已实现独立 `DashScopeSupplier` 与北京/新加坡/弗吉尼亚/香港类型预设，复用现有 Chat 协议、鉴权和 SSE 收集器。原通用兼容网关不继承 DashScope 参数规则。专用目录使用 `page_no/page_size` 和 `output.models/total`，分页去重，任一页失败整体拒绝，不保存部分清单；代理前缀保留。已确认模型的 none/high 编码为顶层 enable_thinking，qwen3.8-max 支持已声明的 effort；未知模型不猜测推理档位。配置样本见 `examples/providers/dashscope.json`。
+
+离线 `CoreContracts --provider-expansion-only` 中 7A 已通过分页、鉴权、失败、去重、空缺/取消拒绝、代理前缀、地域与两类模型的实际请求体编码；Release 构建通过。补齐思考模式保守输入/输出限制，`reasoning_content` 使用原受保护续传字段，连空串也与“缺失”区分；JSON/SQLite 的实际 HTTP/SSE 验证了审批重启后回传且公开视图脱敏。SDK/HTTP 拒绝不支持的协议，HTTP 还覆盖错误地域、跨源目录和带查询的基础地址。依据：[模型清单](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/list-models)、[地域端点](https://docs.modelstudio.console.alibabacloud.com/en/model-studio/base-url)、[Chat 参数](https://help.aliyun.com/en/model-studio/qwen-api-via-openai-chat-completions)。7A 已验收，之后按顺序实施 7B；真实联调状态单独列于下文。
+
+### 7B 验收记录（2026-12-10）
+
+已实现内嵌 JSON 容量快照与 `ModelCapacityCatalog`，按供应商类型＋模型 ID＋协议精确匹配。首包 12 项，覆盖 GPT-4.1/GPT-4.1-nano 的明确 ID/日期快照及两协议，以及四个 DashScope 地域的 qwen3.5-plus-2026-02-15；不做模糊前缀匹配，不补兼容网关或改指代理的原厂容量。每字段只补空缺，保留上游声明和手填窗口，并提供来源 URL、核对日期、具体补充字段。SDK 和 Server 装配应用相同目录，Server 暴露容量来源。`tools/model_capacity_catalog.py` 在离线候选上校验并显示差异，显式 --write 才更新随包资源，不读取凭据、不自动联网。
+
+离线 7B 契约已通过：精确/未知/同名网关、上游逐字段优先及部分补充来源、手填窗口优先、来源日期、目录自身字段可刷新、能力刷新不扩大会话已保存 4096 token 预算。12 项快照校验通过，非法重复候选被维护命令拒绝；默认审阅不改变随包文件。实际 Server HTTP 证明原厂模型显示目录来源，同名兼容模型仍未知，原生清单刷新后会话预算保持 4096。依据来源保存在每条快照中。7B 已验收，之后按顺序实施 7C。
+
+### 7C 验收记录（2026-12-10）
+
+新增独立可选程序集 `MinGo.Agents.Providers.ExtensionsAI`，固定依赖 `Microsoft.Extensions.AI.Abstractions` 10.11.0；Core/Harness/原 Providers/Server 均不依赖它。`ChatClientModelProvider` 直接实现现有 `IModelProvider`，新建每次请求的 ChatMessage/ChatOptions，向借入客户端提供不可执行的函数声明，不包装第二个工具循环。
+
+`ChatClientContracts` 已通过真实 Core 文本→函数调用→一次副作用→同 CallId 工具结果→最终答复；验证流式文本、模型/响应关联、增量用量、缺失用量保留 null、中途失败保留观察证据、取消和枚举器清理。图片/PDF 在显式声明能力后映射 DataContent，未声明图片在客户端派发前拒绝；私有推理块不进入答复，带原厂私有工具续传的历史明确拒绝。借用客户端不释放，显式 ownsClient 在 Dispose 时只释放一次，包装器释放后拒绝新请求。7C 已验收。
+
+兼容边界：适配器要求支持流式、基于普通消息重放的客户端，不自动复用私有 ConversationId/ContinuationToken/RawRepresentation，不猜测会话推理档位映射；宿主应固定客户端策略并按既有注册契约管理版本。DashScope 首版支持 Chat，不启用未实现的 Responses/Messages 路由，也未新增 thinking_budget 配置入口；仅已核对模型显式编码推理档位。原兼容网关、四类协议和旧会话路径保留。
+
+### 阶段 7 整体验收与真实联调状态
+
+完整 `CoreContracts` 退出 0：覆盖四类协议、多模态编码/拒绝/媒体预算、阶段 1～6 的组合、核对、账本、Profile、工作区、Hosting/Invocation/Workflow。最终新增/修复后的 7A/7B/7C 专项再次通过；Release 整库构建 0 warning/0 error。JSON/SQLite 新供应商 HTTP/SSE、既有多模态上传/重启 HTTP、`ContextHttpSmoke` 的模型/协议/预算恢复与设置验证通过；Web 类型检查/生产构建通过（仅既有 npm always-auth/email 配置提示），`git diff --check` 无空白错误。还原首次受网络限制，使用已缓存的官方 NuGet 包完成，未改全局包源。
+
+真实联调：本轮模型、认证、分页、故障和私有续传均使用本地离线夹具；未使用真实 DashScope 地域密钥、未发起计费推理，也未连接真实 IChatClient 供应商。地域账号权限、供应商可用型号及真实网络联调留给部署方，不把离线通过等同于供应商服务可用性。此为本阶段约定的独立记录，不影响已完成的离线协议验收。
+
+复现命令（仓库根目录）：
+
+```powershell
+# 本轮受限环境使用本机已缓存的官方包；普通联网环境可按原流程 restore。
+dotnet restore tests/CoreContracts/CoreContracts.csproj --source "$env:USERPROFILE/.nuget/packages" -p:NuGetAudit=false
+dotnet build MinGo.Agents.slnx -c Release --no-restore -p:OutputPath=C:/Users/wangm19/source/repos/MinGo.Agents/.artifacts-agent/stage7-final/
+dotnet .artifacts-agent/stage7-final/CoreContracts.dll --provider-expansion-only
+dotnet .artifacts-agent/stage7-final/CoreContracts.dll
+python tools/model_capacity_catalog.py
+python tests/ServerSmoke/provider_expansion_smoke.py --server .artifacts-agent/stage7-final/MinGo.Agents.Server.dll
+$env:MINGO_MEDIA_SERVER = (Resolve-Path .artifacts-agent/stage7-final/MinGo.Agents.Server.dll).Path
+python tests/ServerSmoke/multimodal_smoke.py
+$env:Logging__EventLog__LogLevel__Default = 'None'
+./tests/ContextHttpSmoke.ps1 -ServerDll .artifacts-agent/stage7-final/MinGo.Agents.Server.dll -Port 5202
+npm --prefix src/Application/Web run build
+git diff --check
+```
+
+配置、维护刷新、SDK 使用和边界见 [提供商接入说明](provider-expansion.md)。阶段结论：**7A、7B、7C 全部已验收**；阶段 8 尚未启动。本轮未提交 Git。
+
 验收：
 
-- [ ] 分页去重、分页失败、代理前缀和地域配置有离线夹具；推理实际 HTTP 请求中的参数编码符合声明。
-- [ ] 精确目录匹配、上游覆盖、未知模型、同名兼容网关均得到正确容量与来源；刷新可审阅且不接触密钥。
-- [ ] IChatClient 完成文本→工具→结果→答复，保留调用关联；覆盖取消、未知 usage、多模态支持/拒绝及资源释放。
-- [ ] 四类现有协议、模型切换、媒体预算和提供商设置回归通过；真实供应商联调状态单独记录。
+- [x] 分页去重、分页失败、代理前缀和地域配置有离线夹具；推理实际 HTTP 请求中的参数编码符合声明。
+- [x] 精确目录匹配、上游覆盖、未知模型、同名兼容网关均得到正确容量与来源；刷新可审阅且不接触密钥。
+- [x] IChatClient 完成文本→工具→结果→答复，保留调用关联；覆盖取消、未知 usage、多模态支持/拒绝及资源释放。
+- [x] 四类现有协议、模型切换、媒体预算和提供商设置回归通过；真实供应商联调状态单独记录。
 
 启动提示词：
 

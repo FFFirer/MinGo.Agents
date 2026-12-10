@@ -14,6 +14,10 @@ public sealed record HarnessOptions
     public TurnAdmission? Admission { get; init; }
     public Func<Guid, IReadOnlyList<AgentTool>>? WorkspaceTools { get; init; }
     public Func<Guid, ProjectRules?>? WorkspaceRules { get; init; }
+    /// <summary>Validates workspace selection without invoking its tools.</summary>
+    public Func<Guid, bool>? WorkspaceAvailable { get; init; }
+    /// <summary>Stable identity of the directory/resource behind a workspace ID. Changes block old runs.</summary>
+    public Func<Guid, string?>? WorkspaceIdentity { get; init; }
     public Func<IReadOnlyList<AgentTool>>? GeneralTools { get; init; }
     public Func<ModelCall, ModelCost?>? Price { get; init; }
     public Func<ToolCall, bool>? RequiresApproval { get; init; }

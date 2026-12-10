@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="model-capacities.json" />
     <ProjectReference Include="../Core/MinGo.Agents.Core.csproj" />
   </ItemGroup>
 </Project>

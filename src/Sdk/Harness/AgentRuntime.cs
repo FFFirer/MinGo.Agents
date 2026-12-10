@@ -164,12 +164,20 @@ public sealed partial class AgentRuntime
         => await ConfigureModelAsync(id, modelId, reasoningEffort, null, ct);
 
     public async Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol, CancellationToken ct = default)
+        => await ConfigureModelCoreAsync(id, modelId, reasoningEffort, protocol, null, ct);
+
+    public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol,
+        long expectedRevision, CancellationToken ct = default) => ConfigureModelCoreAsync(id, modelId, reasoningEffort, protocol, expectedRevision, ct);
+
+    private async Task<AgentSession?> ConfigureModelCoreAsync(Guid id, string modelId, string? reasoningEffort, string? protocol,
+        long? expectedRevision, CancellationToken ct)
     {
         using var operation = operations.Enter(id);
         var session = await store.GetAsync(id, ct);
         if (session is null) return null;
         if (session.Runs.Any(IsBlocking))
             throw new SessionBusyException();
+        RequireRevision(session, expectedRevision);
         CheckProfileModel(session.Plan, modelId);
         if (!registrations.Catalog.Models.TryGetValue(modelId, out var model))
             throw new ArgumentException("Unknown model.");
@@ -224,6 +232,10 @@ public sealed partial class AgentRuntime
     public IAsyncEnumerable<AgentEvent> RunAsync(Guid id, string prompt, string? taskId,
         CancellationToken ct = default) => Execute(new(id, null, prompt) { TaskId = taskId }, ct);
 
+    public IAsyncEnumerable<AgentEvent> RunAsync(RunTurnInput input, CancellationToken ct = default) =>
+        Execute(new(input.SessionId, null, input.Prompt) { ExpectedSessionRevision = input.ExpectedRevision,
+            Attachments = input.Attachments.ToArray(), TaskId = input.TaskId }, ct);
+
     public IAsyncEnumerable<AgentEvent> DecideAsync(Guid id, Guid runId, ApprovalDecision decision,
         CancellationToken ct = default) => Execute(new(id, runId, null) { Decision = decision }, ct);
 
@@ -243,6 +255,11 @@ public sealed partial class AgentRuntime
         ct.ThrowIfCancellationRequested();
         await InitializeModelCallsAsync(ct);
         var session = await store.GetAsync(request.SessionId, ct) ?? throw new KeyNotFoundException();
+        if (request.RunId is null)
+        {
+            RequireRevision(session, request.ExpectedSessionRevision);
+            request = request with { ExpectedSessionRevision = request.ExpectedSessionRevision ?? session.Revision };
+        }
         var effective = ForPlan(session.Plan);
         CheckProfileModel(session.Plan, session.ModelId);
         await using var scope = await effective.Composition.OpenAsync();
