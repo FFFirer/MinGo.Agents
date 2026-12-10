@@ -63,7 +63,18 @@ public sealed class FileSessionStore : ISessionStore
                 stream.Flush(flushToDisk: true);
             }
             ct.ThrowIfCancellationRequested();
-            File.Move(temporary, SessionPath(session.Id), overwrite: true);
+            for (var attempt = 0; ; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try { File.Move(temporary, SessionPath(session.Id), overwrite: true); break; }
+                catch (Exception error) when (OperatingSystem.IsWindows() && attempt < 7 &&
+                    error is IOException or UnauthorizedAccessException && (error.HResult & 0xffff) is 5 or 32 or 33)
+                {
+                    // A reader without delete sharing (including file scanners) can briefly block
+                    // Windows atomic replacement. Retry only this prepared snapshot, never execution.
+                    await Task.Delay(TimeSpan.FromMilliseconds(25 * (attempt + 1)), ct);
+                }
+            }
             return session;
         }
         finally

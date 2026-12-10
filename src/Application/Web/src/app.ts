@@ -3,6 +3,7 @@ import ModelPicker from "./ModelPicker.tsx";
 import AttachmentPicker from "./AttachmentPicker.tsx";
 import SessionContext from "./SessionContext.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
+import ReconciliationPanel from "./ReconciliationPanel.tsx";
 import Transcript from "./Transcript.tsx";
 import { el, json, request } from "./api.ts";
 import { loadSessionLinks } from "./session-links.ts";
@@ -34,6 +35,13 @@ function harnessName(id) {
   return harnesses.find((item) => item.harnessId === id)?.name ?? id;
 }
 
+function selectProfileModel(harness) {
+  const allowed = models.filter(model => !harness?.models?.length || harness.models.includes(model.id));
+  const preferred = allowed.find(model => model.id === harness?.defaultModel)
+    ?? allowed.find(model => model.id === selectedModelId) ?? allowed[0];
+  if (preferred && preferred.id !== selectedModelId) { selectedModelId = preferred.id; selectedReasoningEffort = ""; }
+}
+
 function syncSidebar() {
   for (const link of el("sessions").querySelectorAll("a")) {
     const id = link.dataset.id ?? null;
@@ -63,6 +71,9 @@ function syncControls() {
   const state = view(activeId);
   const busy = Boolean(state.loading || state.action || state.turn);
   const existing = activeId !== null;
+  const savedProfile = state.session?.plan?.profile;
+  const profileMismatch = Boolean(existing && savedProfile && harnesses.length &&
+    !harnesses.some(item => item.profile?.executionId === savedProfile.executionId));
   renderComponent(el("session-context"), SessionContext, {
     sessionId: activeId, revision: state.session?.revision, busy,
     onBusy: value => { state.action = value; show(state); },
@@ -77,14 +88,19 @@ function syncControls() {
   });
   if (busy || !existing) el("rename-form").hidden = true;
   renderComponent(el("models"), ModelPicker, {
-    models,
+    models: (() => { const allowed = existing ? state.session?.plan?.profile?.models?.map(model => model.id)
+      : harnesses.find(item => item.harnessId === state.harnessId)?.models;
+      return allowed?.length ? models.filter(model => allowed.includes(model.id)) : models; })(),
     selectedId: state.session?.modelId ?? selectedModelId,
     selectedEffort: existing
       ? (state.session?.reasoningEffort ?? null)
       : selectedReasoningEffort,
-    disabled: busy || state.session?.runs?.some(run => ["paused", "waiting_for_human"].includes(run.status)),
+    disabled: busy || profileMismatch || state.session?.runs?.some(run => ["paused", "waiting_for_human", "needs_reconciliation"].includes(run.status)),
     selectedProtocol: state.session?.route?.protocol,
-    contextTokens: state.session?.contextLimits?.windowTokens ?? (!existing ? state.contextByModel?.[selectedModelId] : undefined) ?? models.find(m => m.id === state.session?.modelId)?.protocols?.find(p => p.id === state.session?.route?.protocol)?.contextWindow,
+    maxContextTokens: existing ? savedProfile?.contextTokens : harnesses.find(item => item.harnessId === state.harnessId)?.profile?.contextTokens,
+    contextTokens: state.session?.contextLimits?.windowTokens ?? (!existing ? state.contextByModel?.[selectedModelId]
+      ?? harnesses.find(item => item.harnessId === state.harnessId)?.profile?.contextTokens : undefined)
+      ?? models.find(m => m.id === state.session?.modelId)?.protocols?.find(p => p.id === state.session?.route?.protocol)?.contextWindow,
     onContext: async tokens => {
       if (!existing) {
         state.contextByModel ??= {};
@@ -156,6 +172,7 @@ function syncControls() {
     },
   );
   el("harness-status").textContent =
+    profileMismatch ? "此会话的 Profile 执行配置已变化，请恢复原配置后继续。" :
     !workspaceSelect.hidden && workspaceId && (!workspace || !workspaces.enabled)
       ? "绑定工作区已停用，相应工具不可用"
       : !workspaceSelect.hidden && !workspaceId
@@ -191,12 +208,23 @@ function syncControls() {
     ? "此会话绑定的模型已不可用。你可以查看历史消息，或启用模型后开启新会话。"
     : "请先添加提供商并启用至少一个模型。";
   const approval = pendingApproval(state);
+  const reconciliation = state.session?.runs?.findLast(run => run.status === "needs_reconciliation");
+  state.reconciliationDrafts ??= {};
+  renderComponent(el("reconciliation"), ReconciliationPanel, {
+    sessionId: activeId, run: reconciliation ?? state.session?.runs?.at(-1), busy,
+    drafts: state.reconciliationDrafts,
+    onBusy: value => { state.action = value; show(state); },
+    onSaved: session => {
+      if (session.id === state.session?.id && session.revision >= state.session.revision) state.session = session;
+      show(state);
+    },
+  });
   const tool = approval?.tools?.find((item) => item.status === "pending");
   el("approval").hidden = !tool;
   el("approval-tool").textContent = tool
     ? tool.call.name + "\n" + tool.call.arguments
     : "";
-  el("approve-tool").disabled = el("deny-tool").disabled = busy || modelMissing;
+  el("approve-tool").disabled = el("deny-tool").disabled = busy || modelMissing || profileMismatch;
   const paused = state.session?.runs?.findLast(
     (run) => run.status === "paused",
   );
@@ -206,6 +234,7 @@ function syncControls() {
   el("pause-reason").textContent =
     paused?.pauseReason === "tool_budget"
       ? "工具轮数预算已用完，继续将补充一轮。"
+      : paused?.pauseReason === "reconciled" ? "未知工具结果已核对，可以继续原运行。"
       : "运行已中断，可以从已保存的进度继续。";
   el("pause-tools").hidden = !unknown.length;
   el("pause-tools").textContent = unknown.length
@@ -218,14 +247,14 @@ function syncControls() {
         .join("\n")
     : "";
   el("continue-run").textContent = unknown.length
-    ? "已核对，继续运行"
+    ? "请先保存核对记录"
     : "继续运行";
-  el("continue-run").disabled = busy || modelMissing;
+  el("continue-run").disabled = busy || modelMissing || profileMismatch || unknown.length > 0;
   el("send").disabled = steering
     ? Boolean(state.turn.sendingSteering || state.turn.pendingSteering)
     : busy || state.uploading ||
-      Boolean(approval || paused) ||
-      modelMissing ||
+      Boolean(approval || paused || reconciliation) ||
+      modelMissing || profileMismatch ||
       (existing ? !state.session : !selectedModelId || !harness);
   el("session-actions").hidden = !existing;
   el("session-actions-trigger").disabled = busy || !state.session;
@@ -870,7 +899,9 @@ export async function startChat(page) {
   void json("/harnesses")
     .then((items) => {
       harnesses = items;
-      view(null).harnessId ??= items[0]?.harnessId;
+      const preferred = items.find(item => item.isDefault) ?? items[0];
+      view(null).harnessId ??= preferred?.harnessId;
+      selectProfileModel(items.find(item => item.harnessId === view(null).harnessId));
       menu.replaceChildren(
         ...items.map((item, index) => {
           const option = document.createElement("button");
@@ -881,6 +912,7 @@ export async function startChat(page) {
             menu.hidePopover();
             views.delete(null);
             view(null).harnessId = item.harnessId;
+            selectProfileModel(item);
             void navigate(null, activeId !== null);
             el("prompt").focus();
           };
@@ -909,6 +941,7 @@ export async function startChat(page) {
       models = items;
       modelsLoaded = true;
       selectedModelId = models[0]?.id ?? "";
+      selectProfileModel(harnesses.find(item => item.harnessId === view(null).harnessId));
       syncControls();
     })
     .catch((error) => {

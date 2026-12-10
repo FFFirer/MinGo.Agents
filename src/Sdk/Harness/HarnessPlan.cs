@@ -24,6 +24,15 @@ public static class HarnessPlan
         }
         return preset with
         {
+            Profile = preset.Profile is { } binding ? binding with
+            {
+                Models = Array.AsReadOnly(binding.Models.ToArray()), Resources = Array.AsReadOnly(binding.Resources.ToArray()),
+                Components = Array.AsReadOnly(binding.Components.Select(component => component with
+                {
+                    Parameters = component.Parameters.Clone(), Before = Array.AsReadOnly(component.Before.ToArray()),
+                    After = Array.AsReadOnly(component.After.ToArray())
+                }).ToArray())
+            } : null,
             ToolNames = Array.AsReadOnly(preset.ToolNames.ToArray()),
             RequiredTools = Array.AsReadOnly(preset.RequiredTools.ToArray()),
             Stages = Array.AsReadOnly(preset.Stages.Select(stage => stage with

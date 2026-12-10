@@ -19,11 +19,49 @@ if (args is ["sqlite-crash", var crashDatabase])
     return;
 }
 
+if (args is ["reconciliation-child", var step, var backend, var root])
+{
+    await ReconciliationContracts.RunChildAsync(step, backend, root);
+    return;
+}
+
+if (args is ["ledger-child", var ledgerBackend, var ledgerRoot])
+{
+    await ModelCallLedgerContracts.RunChildAsync(ledgerBackend, ledgerRoot);
+    return;
+}
+
+if (args is ["--invocation-only"])
+{
+    var fixture = Directory.CreateTempSubdirectory("mingo-invocation-contract-").FullName;
+    try { await InvocationContracts.VerifyAsync(fixture); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    finally { Directory.Delete(fixture, recursive: true); }
+    return;
+}
+
+if (args is ["--ledger-only"])
+{
+    await ModelCallLedgerContracts.VerifyAsync();
+    return;
+}
+
+if (args is ["--profiles-only"])
+{
+    await ProfileContracts.VerifyAsync();
+    return;
+}
+
 await ExtensionContracts.VerifyAsync();
 await ContextContracts.VerifyAsync();
 await SessionContextContracts.VerifyAsync();
 await MultimodalContracts.VerifyAsync();
 await RefactoringContracts.VerifyAsync();
+await CompositionContracts.VerifyAsync();
+await PolicyContracts.VerifyAsync();
+await ReconciliationContracts.VerifyAsync();
+await ModelCallLedgerContracts.VerifyAsync();
+await ProfileContracts.VerifyAsync();
 
 var tool = new ToolCall("one", "missing", "{}");
 var second = new ToolCall("two", "missing", "[]");
@@ -236,25 +274,34 @@ async Task InterruptedAndUnknownRecovery(Func<ISessionStore> openStore)
         Id = Guid.NewGuid(), Tools = [execution],
         Continuation = new ToolContinuation(0, 0, [approvalCall], [execution])
     };
-    await store.CommitAsync(initial with { Runs = [interrupted, uncertain] }, null, default);
+    await store.CommitAsync(initial, null, default);
 
     var invocations = 0;
-    var provider = new ScriptedProvider([text]);
+    var provider = new ScriptedProvider([approvalCall, text]);
     var runtime = CreateRuntime(openStore(), provider, AgentTool.UtcTime with { Execute = (_, _) =>
     {
         invocations++;
         return ValueTask.FromResult("unexpected retry");
     } });
+    await Collect(runtime.RunAsync(initial.Id, "seed current composition"));
+    var seeded = (await store.GetAsync(initial.Id, default))!;
+    var seedRun = seeded.Runs.Single();
+    execution = seedRun.Continuation!.Pending[0] with { Status = "running" };
+    uncertain = uncertain with { CompositionHash = seedRun.CompositionHash, Tools = [execution],
+        Continuation = seedRun.Continuation with { Pending = [execution] } };
+    await store.CommitAsync(seeded with { Runs = [interrupted, uncertain] }, seeded.Revision, default);
     var recovered = (await runtime.GetAsync(initial.Id))!.Runs;
     Require(recovered[0].Status == "interrupted" && recovered[0].EndedAt.HasValue &&
-        recovered[1].Status == "paused" && recovered[1].PauseReason == "interrupted" &&
+        recovered[1].Status == "needs_reconciliation" && recovered[1].PauseReason == "unknown_tool_result" &&
         recovered[1].Tools.Single().Status == "unknown", "Recovery did not distinguish interrupted and unknown.");
-    await Reject<ApprovalConflictException>(() =>
+    await Reject<ReconciliationConflictException>(() =>
         Collect(runtime.ContinueAsync(new RunResumeInput(initial.Id, uncertain.Id, uncertain.Revision))));
-    await Collect(runtime.ContinueAsync(new RunResumeInput(initial.Id, uncertain.Id, recovered[1].Revision)));
+    var verified = await runtime.ReconcileAsync(initial.Id, uncertain.Id,
+        new(Guid.NewGuid(), recovered[1].Revision, execution.OperationId, execution.ArgumentsHash!, false, "Fixture verified no external effect."));
+    await Collect(runtime.ContinueAsync(new RunResumeInput(initial.Id, uncertain.Id, verified.Runs[1].Revision)));
     var completed = (await openStore().GetAsync(initial.Id, default))!.Runs[1];
     Require(invocations == 0 && completed.Status == "completed" && completed.Continuation is null &&
-        completed.Tools.Single().Status == "unknown" &&
+        completed.Tools.Single().Status == "not_applied" && completed.Reconciliations.Single().Original.Status == "unknown" &&
         provider.Last!.Messages.Single(m => m.Role == "tool") is { ToolError: true, Call.Id: "approved" },
         "An unknown operation was retried or its outcome was lost.");
 }
@@ -403,14 +450,15 @@ async Task VerifyComposition()
         Definition = AgentTool.UtcTime.Definition with { Name = command },
         Execute = (_, _) => { invocations++; return ValueTask.FromResult("verified"); }
     };
-    runtime = Configure(new([pending])).AddModule(new ApplicationHarnesses(false))
-        .AddTools([commandTool]).RequireApproval(call => call.Name == command).Build(store);
+    var codingBuilder = Configure(new([pending])).AddModule(new ApplicationHarnesses(false))
+        .AddTools([commandTool]).RequireApproval(call => call.Name == command);
+    runtime = codingBuilder.Build(store);
     var coding = await runtime.CreateAsync("fake", null, "coding");
     await Collect(runtime.RunAsync(coding.Id, "check"));
     var waiting = (await runtime.GetAsync(coding.Id))!.Runs.Single();
     Require(waiting.Status == "waiting_for_human" && invocations == 0, "Coding policy did not suspend.");
     log.Clear();
-    // Restore with a different catalog and plan version.
+    // A saved plan remains authoritative, but replacing the execution pipeline is rejected.
     var resumedProvider = new ScriptedProvider([text]);
     var changed = new HarnessDefinition("coding", "Changed", "new instructions", [], 0) { Version = 2 };
     runtime = Configure(resumedProvider).AddPreset(changed).AddTools([commandTool])
@@ -421,10 +469,15 @@ async Task VerifyComposition()
             finally { log.Add("tool exit"); }
         })
         .Build(new FileSessionStore(directory));
+    await Reject<InvalidOperationException>(() => Collect(runtime.DecideAsync(coding.Id, waiting.Id,
+        new(waiting.ApprovalId!.Value, waiting.Revision, true))));
+    Require(invocations == 0, "Changed composition executed an approved tool.");
+    runtime = codingBuilder.Build(new FileSessionStore(directory));
+    runtime.SetModelCatalog(new([new("fake", resumedProvider)], [new("fake", "fake", "fake")]));
     await Collect(runtime.DecideAsync(coding.Id, waiting.Id, new(waiting.ApprovalId!.Value, waiting.Revision, true)));
     var restored = (await runtime.GetAsync(coding.Id))!;
     Require(restored.Plan.Version == 1 && restored.Runs.Single().PlanVersion == 1 && invocations == 1 &&
-        log.SequenceEqual(["tool enter", "tool exit"]), "Recovery used the current preset or repeated a side effect.");
+        log.Count == 0, "Recovery used a changed pipeline or repeated a side effect.");
 
     var managed = commandTool with
     {
@@ -448,7 +501,7 @@ async Task VerifyComposition()
             new(mcpWaiting.ApprovalId!.Value, mcpWaiting.Revision, true)));
         throw new Exception("Approval accepted a removed MCP tool.");
     }
-    catch (ApprovalConflictException) { }
+    catch (InvalidOperationException) { }
     Require(invocations == 1, "A removed MCP tool ran after approval.");
 
     var failedTool = AgentTool.UtcTime with
@@ -477,7 +530,7 @@ async Task VerifyComposition()
     stopped.Cancel();
     log.Clear();
     await Reject<OperationCanceledException>(() => Collect(builder.Build(store).RunAsync(research.Id, "cancel", stopped.Token)));
-    Require(log.SequenceEqual(["run+outer", "run+inner", "run-inner", "run-outer"]), "Cancelled stream leaked middleware.");
+    Require(log.Count == 0, "An already-cancelled stream entered middleware.");
 
     async IAsyncEnumerable<AgentEvent> ObserveRun(string label, Func<CancellationToken, IAsyncEnumerable<AgentEvent>> next,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)

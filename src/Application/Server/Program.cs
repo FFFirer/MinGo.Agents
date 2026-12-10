@@ -38,6 +38,14 @@ builder.Services.AddSingleton<ISessionStore>(sp =>
         : new SqliteSessionStore(Path.GetFullPath(options.SessionDatabase, root));
 });
 builder.Services.AddSingleton<SessionQueries>();
+builder.Services.AddSingleton<IModelCallStore>(sp =>
+{
+    var options = sp.GetRequiredService<IOptions<AgentOptions>>().Value;
+    var root = builder.Environment.ContentRootPath;
+    return string.IsNullOrWhiteSpace(options.SessionDatabase)
+        ? new FileModelCallStore(Path.GetFullPath(options.SessionDirectory, root) + "-model-calls")
+        : new SqliteModelCallStore(Path.GetFullPath(options.SessionDatabase, root));
+});
 builder.Services.AddSingleton<UsageQueries>();
 var dataProtection = builder.Services.AddDataProtection().SetApplicationName(ServerConstants.ApplicationName);
 if (OperatingSystem.IsWindows())
@@ -60,6 +68,7 @@ builder.Services.AddSingleton<IReadOnlyDictionary<string, IModelProtocol>>(sp =>
     sp.GetServices<IModelProtocol>().ToDictionary(protocol => protocol.Id, StringComparer.Ordinal).AsReadOnly());
 builder.Services.AddSingleton<ProviderSettings>();
 builder.Services.AddSingleton<ToolSettings>();
+builder.Services.AddSingleton<ApplicationProfileCatalog>();
 builder.Services.AddSingleton<McpSettings>();
 using var mcpHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 var mcp = builder.Configuration.GetSection(McpStartupOptions.SectionName).Get<McpStartupOptions>() ?? new();
@@ -91,15 +100,18 @@ builder.Services.AddSingleton(sp =>
         string.IsNullOrWhiteSpace(rate.Currency) || string.IsNullOrWhiteSpace(rate.Version)) ||
         rates.GroupBy(rate => (rate.Provider, rate.Model, rate.EffectiveFrom)).Any(group => group.Count() > 1))
         throw new InvalidOperationException("Invalid or conflicting Agent:UsageRates.");
-    return new HarnessBuilder()
+    var harnessBuilder = new HarnessBuilder()
         .AddModels(providers, models)
         .AddTools(sp.GetRequiredService<ToolSettings>().Build())
         .AddGeneralTools(sp.GetRequiredService<McpSettings>().Tools)
         .AddModule(new ApplicationHarnesses(!string.IsNullOrWhiteSpace(mcpEndpoint)))
         .RequireApproval(call => McpConnection.IsManagedTool(call.Name) || call.Name == WorkspaceTools.CommandToolName ||
-            call.Name == WorkspaceTools.EditToolName && options.CurrentValue.Approval.RequireWorkspaceEdit)
-        .Build(sp.GetRequiredService<ISessionStore>(), new HarnessOptions
+            call.Name == WorkspaceTools.EditToolName && options.CurrentValue.Approval.RequireWorkspaceEdit);
+    sp.GetRequiredService<ApplicationProfileCatalog>().Configure(harnessBuilder, startupOptions.HarnessProfilesPath,
+        builder.Environment.ContentRootPath, models, sp.GetRequiredService<ToolSettings>().Build());
+    return harnessBuilder.Build(sp.GetRequiredService<ISessionStore>(), new HarnessOptions
         {
+            ModelCalls = sp.GetRequiredService<IModelCallStore>(),
             Admission = admission,
             WorkspaceTools = sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
             WorkspaceRules = sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
@@ -108,7 +120,13 @@ builder.Services.AddSingleton(sp =>
 });
 
 await using var app = builder.Build();
-_ = app.Services.GetRequiredService<AgentRuntime>();
+try { await app.Services.GetRequiredService<AgentRuntime>().InitializeModelCallsAsync(); }
+catch (HarnessProfileException error)
+{
+    Console.Error.WriteLine(error.Message);
+    Environment.ExitCode = 1;
+    return;
+}
 app.UseExceptionHandler();
 var frontendDist = Path.GetFullPath("../Web/dist", app.Environment.ContentRootPath);
 if (!app.Environment.WebRootFileProvider.GetFileInfo(IndexFile).Exists && Directory.Exists(frontendDist))

@@ -78,6 +78,7 @@ export default function ChatPage(p: {
             拒绝执行
           </Button>{" "}
         </section>{" "}
+        <div id="reconciliation"></div>
         <section id="run-pause" aria-label="运行暂停" hidden>
           {" "}
           <p id="pause-reason"></p> <pre id="pause-tools" hidden></pre>{" "}

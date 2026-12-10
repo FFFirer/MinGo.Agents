@@ -15,6 +15,9 @@ public sealed record ModelCost(decimal Amount, string Currency, string PriceVers
 
 public sealed record ModelCall(Guid Id, int Round, string Provider, string RequestedModel, DateTimeOffset StartedAt)
 {
+    public Guid? LogicalCallId { get; init; }
+    public int Attempt { get; init; } = 1;
+    public double? DurationMs { get; init; }
     public string Purpose { get; init; } = "inference";
     public ContextBudget? ContextBudget { get; init; }
     public ContextProjection? ContextProjection { get; init; }

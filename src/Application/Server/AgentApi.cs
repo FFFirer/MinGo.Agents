@@ -167,13 +167,19 @@ internal static class AgentApi
             catch (ArgumentException ex) { return Results.BadRequest(new { message = ex.Message }); }
         });
         api.MapGet("/models", (RunHost agent) => agent.Models);
+        api.MapGet("/harness-components", (ApplicationProfileCatalog catalog) => catalog.Components);
         api.MapGet("/harnesses", (RunHost agent, ToolSettings store) =>
         {
             var registered = agent.ListTools().Concat(store.WorkspaceInventory())
                 .Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
-            return agent.ListHarnesses().Select(preset => new
+            return agent.ListHarnesses().OrderByDescending(preset => preset.Id == agent.DefaultHarnessId).Select(preset => new
             {
-                harnessId = preset.Id, isDefault = preset.Id == ApplicationHarnesses.DefaultId,
+                harnessId = preset.Id, isDefault = preset.Id == agent.DefaultHarnessId,
+                defaultModel = preset.Profile?.DefaultModel, models = preset.Profile?.Models.Select(model => model.Id),
+                profile = preset.Profile is { } binding ? new { binding.ExecutionId,
+                    binding.ContextTokens, binding.OutputTokens,
+                    components = binding.Components.Select(component => new { component.Id, component.Version }),
+                    resources = binding.Resources.Select(resource => new { resource.Id, resource.Version, resource.Hash }) } : null,
                 supportsWorkspace = preset.ToolNames.Any(IsWorkspaceTool), preset.Name, preset.Version, preset.Instructions, preset.ToolNames, preset.RequiredTools, preset.MaxToolRounds,
                 stages = preset.Stages.Select(stage => new { stage.Id, stage.Name, stage.ToolNames, stage.MaxToolRounds }),
                 missingTools = preset.ToolNames.Where(name => !registered.Contains(name)).ToArray()
@@ -201,11 +207,11 @@ internal static class AgentApi
             {
                 var session = await agent.CreateAsync(request.ModelId ?? "", request.Title, harness.Id,
                     request.WorkspaceId, request.ReasoningEffort, ct);
-                return Results.Created($"/api/sessions/{session.Id}", session);
+                return Results.Created($"/api/sessions/{session.Id}", PublicSession(session));
             }
             catch (ArgumentException)
             {
-                return Results.BadRequest(new { message = "请选择可用的模型和推理强度。" });
+                return Results.BadRequest(new { message = "请选择可用的模型、推理强度和预设所需的工作区。" });
             }
         });
 
@@ -289,6 +295,18 @@ internal static class AgentApi
         api.MapPost("/sessions/{id:guid}/turns", StartTurn);
         api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/decision", StartDecision);
         api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/continue", StartContinuation);
+        api.MapGet("/sessions/{id:guid}/runs/{runId:guid}/recovery", async (Guid id, Guid runId, RunHost turns, CancellationToken ct) =>
+            await turns.GetRecoveryAsync(id, runId, ct) is { } recovery ? Results.Ok(recovery) : Results.NotFound());
+        api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/reconcile", async (Guid id, Guid runId,
+            ReconciliationDecision decision, RunHost turns, CancellationToken ct) =>
+        {
+            try { return Results.Ok((await turns.ReconcileAsync(id, runId, decision, ct)).ForPublicView()); }
+            catch (KeyNotFoundException) { return Results.NotFound(); }
+            catch (HarnessProfileCompatibilityException) { return Results.Conflict(new { message = "Profile 执行配置已变化，请恢复原配置。" }); }
+            catch (ArgumentException) { return Results.BadRequest(new { message = "请选择核对结论，填写核对依据；已生效时还需填写核对结果。" }); }
+            catch (SessionBusyException) { return Busy(); }
+            catch (ReconciliationConflictException) { return Results.Conflict(new { message = "核对记录或运行版本已变化，请刷新后重新确认。" }); }
+        });
         api.MapGet("/sessions/{id:guid}/execution", (Guid id, RunHost turns) => new { execution = turns.Current(id) });
         api.MapGet("/sessions/{id:guid}/executions/{executionId:guid}",
             (Guid id, Guid executionId, RunHost turns) =>
@@ -309,11 +327,7 @@ internal static class AgentApi
 
     private static bool IsWorkspaceTool(string name) => MinGo.Agents.Tools.WorkspaceTools.Definitions.Any(tool => tool.Name == name);
 
-    private static AgentSession PublicSession(AgentSession session) => session with
-    {
-        Messages = session.Messages.Select(m => m with { Attachments = m.Attachments.Select(a => a with { Data = "" }).ToArray() }).ToArray(),
-        Runs = session.Runs.Select(run => run with { Attachments = run.Attachments.Select(a => a with { Data = "" }).ToArray(), Continuation = null, ToolMessages = [], ProjectRuleText = null, Tools = run.Tools.Select(tool => tool.ForPublicView()).ToArray() }).ToArray()
-    };
+    private static AgentSession PublicSession(AgentSession session) => session.ForPublicView();
 
     private static object ProviderView(ProviderSetting provider, ProviderSettings store) => new
     {
@@ -370,10 +384,13 @@ internal static class AgentApi
             return Results.BadRequest(new { message = "消息需要 1–32000 字。" });
         if (request.TaskId?.Trim().Length > 120 || request.TaskId?.Trim() == "~unassigned")
             return Results.BadRequest(new { message = "请输入有效任务标识，最多 120 字。" });
+        if (turns.Find(id, request.ExecutionId) is null && (await turns.GetAsync(id, ct))?.Runs.Any(RunRecovery.IsBlocking) == true)
+            return Busy();
 
         AgentAttachment[] attachments;
         try { attachments = AttachmentUploads.Resolve(request.AttachmentIds); await turns.ValidateAttachmentsAsync(id, attachments, ct); }
         catch (KeyNotFoundException) { return Results.NotFound(); }
+        catch (HarnessProfileCompatibilityException) { return Results.Conflict(new { message = "此会话的 Profile 执行配置已变化，请恢复原配置后继续。" }); }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or FormatException) { return Results.Json(new { message = "附件已失效或当前模型协议不支持，请移除附件或检查模型配置。" }, statusCode: 422); }
         return StartExecution(request.ExecutionId,
             () => turns.Submit(id, request.ExecutionId, request.Text ?? "", request.TaskId?.Trim(), attachments));
@@ -385,16 +402,24 @@ internal static class AgentApi
         if (request.Id == Guid.Empty || request.Revision <= 0 || request.Approved is not { } approved)
             return Results.BadRequest(new { message = "请提供有效的审批标识、修订号和批准或拒绝决定。" });
 
-        var decision = new ApprovalDecision(request.Id, request.Revision, approved);
+        var decision = new ApprovalDecision(request.Id, request.Revision, approved)
+            { OperationId = request.OperationId, ArgumentsHash = request.ArgumentsHash };
         return StartExecution(request.ExecutionId,
             () => turns.Decide(id, request.ExecutionId, runId, decision));
     }
 
-    private static IResult StartContinuation(Guid id, Guid runId, ContinueRequest request,
-        RunHost turns)
+    private static async Task<IResult> StartContinuation(Guid id, Guid runId, ContinueRequest request,
+        RunHost turns, CancellationToken ct)
     {
         if (request.Revision <= 0)
             return Results.BadRequest(new { message = "请提供有效的暂停版本。" });
+        if (turns.Find(id, request.ExecutionId) is null)
+        {
+            var recovery = await turns.GetRecoveryAsync(id, runId, ct);
+            if (recovery is null) return Results.NotFound();
+            if (!recovery.CanContinue || recovery.Revision != request.Revision)
+                return Results.Conflict(new { message = "运行尚需核对结果或版本已变化，请刷新后继续。" });
+        }
         return StartExecution(request.ExecutionId,
             () => turns.Resume(id, request.ExecutionId, runId, request.Revision));
     }
@@ -465,6 +490,7 @@ internal static class AgentApi
     internal sealed record RenameSession(string? Title);
     internal sealed record SteeringRequest(Guid RunId, string? Text);
     internal sealed record ContinueRequest(int Revision, Guid ExecutionId);
-    internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved, Guid ExecutionId);
+    internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved, Guid ExecutionId,
+        string? OperationId = null, string? ArgumentsHash = null);
     internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default, string[]? AttachmentIds = null);
 }

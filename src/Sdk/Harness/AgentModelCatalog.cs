@@ -17,6 +17,7 @@ public sealed class ModelProviderRegistration
         Id = id; Resolver = resolver;
     }
     public string Id { get; }
+    public string Revision { get; init; } = "1";
     internal IModelProvider? Provider { get; }
     internal IModelRouteResolver? Resolver { get; }
 }
@@ -28,7 +29,11 @@ public sealed class AgentModelCatalog
 
     public AgentModelCatalog(IEnumerable<ModelProviderRegistration> providers, IEnumerable<AgentModel> models)
     {
-        Providers = providers.ToDictionary(provider => provider.Id, StringComparer.Ordinal);
+        Providers = providers.Select(provider =>
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(provider.Revision);
+            return provider;
+        }).ToDictionary(provider => provider.Id, StringComparer.Ordinal);
         Models = models.Select(model =>
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(model.Id);

@@ -7,12 +7,14 @@ internal sealed class RuntimeRegistrations(IEnumerable<ModelProviderRegistration
 {
     internal volatile AgentModelCatalog Catalog = new(providers, models);
     internal volatile IReadOnlyDictionary<string, AgentTool> Tools = FreezeTools(tools);
-    internal IReadOnlyDictionary<string, HarnessDefinition> Plans { get; } = plans.Select(HarnessPlan.Compile)
+    internal IReadOnlyDictionary<string, HarnessDefinition> Plans { get; private set; } = plans.Select(HarnessPlan.Compile)
         .ToDictionary(plan => plan.Id, StringComparer.Ordinal);
+    internal void AddPlan(HarnessDefinition plan) => Plans = Plans.Values.Append(plan).ToDictionary(item => item.Id, StringComparer.Ordinal);
 
     internal static IReadOnlyDictionary<string, AgentTool> FreezeTools(IEnumerable<AgentTool> tools) => tools.Select(tool =>
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tool.Definition.Name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tool.Revision);
         return tool with { Definition = tool.Definition with { Parameters = tool.Definition.Parameters.Clone() } };
     }).ToDictionary(tool => tool.Definition.Name, StringComparer.Ordinal);
 

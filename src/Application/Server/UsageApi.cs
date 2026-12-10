@@ -8,8 +8,11 @@ internal static class UsageApi
         app.MapGet("/api/sessions/{sessionId:guid}/runs/{runId:guid}",
             async (Guid sessionId, Guid runId, SessionQueries queries, CancellationToken ct) =>
                 await queries.GetRunAsync(sessionId, runId, ct) is { } run
-                    ? Results.Ok(run with { Attachments = run.Attachments.Select(a => a with { Data = "" }).ToArray(), Continuation = null, ToolMessages = [], ProjectRuleText = null }) : Results.NotFound());
+                    ? Results.Ok(run.ForPublicView()) : Results.NotFound());
         app.MapGet("/api/usage", QueryAsync);
+        app.MapGet("/api/usage/calls/{callId:guid}", async (Guid callId, SessionQueries queries, CancellationToken ct) =>
+            (await queries.ReadModelCallsAsync(null, ct)).FirstOrDefault(entry => entry.Call.Id == callId) is { } entry
+                ? Results.Ok(entry) : Results.NotFound());
     }
 
     private static async Task<IResult> QueryAsync(DateTimeOffset? from, DateTimeOffset? to, string? model,

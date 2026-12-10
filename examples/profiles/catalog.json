@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "defaultHarness": "triage",
+  "resourceFiles": [{ "id": "triage-guide", "version": "1", "path": "triage.md" }],
+  "profiles": [{
+    "id": "triage",
+    "name": "问题分诊",
+    "instructions": "Clarify the problem, identify supporting evidence and propose the next action.",
+    "tools": [{ "id": "utc_time", "version": "1" }],
+    "resources": [{ "id": "triage-guide", "version": "1" }],
+    "maxToolRounds": 3,
+    "contextTokens": 8192,
+    "outputTokens": 512,
+    "components": [
+      { "id": "response-style", "version": "1", "parameters": { "text": "Use concise checklists and distinguish evidence from assumptions." } },
+      { "id": "model-instructions", "version": "1", "parameters": { "text": "State missing information that affects the next decision." } }
+    ]
+  }]
+}

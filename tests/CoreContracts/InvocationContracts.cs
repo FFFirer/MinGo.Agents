@@ -46,8 +46,12 @@ internal static class InvocationContracts
         var submitted = await runtime.CreateAsync("fake", null, plan.Id, ct: ct);
         var recovering = await runtime.CreateAsync("fake", null, plan.Id, ct: ct);
         var cancelling = await runtime.CreateAsync("blocking", null, plan.Id, ct: ct);
-        await store.CommitAsync(recovering with { Runs = [interrupted] }, recovering.Revision, ct);
-        var local = new LocalInvocationBackend(new RunHost(runtime, ct));
+        var local = new LocalInvocationBackend(new RunHost(runtime, ct,
+            reportError: (sessionId, error) =>
+            {
+                if (sessionId != cancelling.Id || error != nameof(OperationCanceledException))
+                    Console.Error.WriteLine($"Invocation fixture ({mode}, {sessionId}): {error}");
+            }));
         using var handler = new SimulatedTransport(local);
         using var http = new HttpClient(handler) { BaseAddress = new("https://invocation.invalid/") };
         IInvocationBackend backend = mode == "local" ? local :
@@ -76,7 +80,15 @@ internal static class InvocationContracts
                 client.Capabilities.IdempotentSubmission == (mode == "http-idempotent"),
                 "HTTP did not use the stable ID or sent a second submission.");
 
-        var paused = (await runtime.GetAsync(recovering.Id, ct))!.Runs.Single();
+        var submittedRun = (await runtime.GetAsync(submitted.Id, ct))!.Runs.Single();
+        execution = submittedRun.Tools.Single() with { Status = "running", Result = null, OriginalResult = null, ProjectionInput = null };
+        interrupted = interrupted with { CompositionHash = submittedRun.CompositionHash, Tools = [execution],
+            Continuation = interrupted.Continuation! with { Pending = [execution] } };
+        await store.CommitAsync(recovering with { Runs = [interrupted] }, recovering.Revision, ct);
+        var unknown = (await runtime.GetAsync(recovering.Id, ct))!.Runs.Single();
+        var verified = await runtime.ReconcileAsync(recovering.Id, unknown.Id,
+            new(Guid.NewGuid(), unknown.Revision, execution.OperationId, execution.ArgumentsHash!, false, "Fixture verified this call was not applied."), ct);
+        var paused = verified.Runs.Single();
         var resume = new InvocationRequest(recovering.Id, Guid.NewGuid(), RunId: paused.Id, Revision: paused.Revision);
         await client.ResumeAsync(resume, ct);
         var resumed = await WaitAsync(client, resume, "completed", ct);

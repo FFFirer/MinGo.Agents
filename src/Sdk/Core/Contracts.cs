@@ -19,6 +19,8 @@ public sealed record ModelResponseMetadata(ModelUsage? Usage, string? ResponseMo
 public sealed record ModelRequest(Guid SessionId, string? SystemPrompt, IReadOnlyList<AgentMessage> Messages,
     IReadOnlyList<AgentToolDefinition> Tools)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<ModelResponseMetadata, CancellationToken, ValueTask>? ObserveResponse { get; init; }
     public string? ReasoningEffort { get; init; }
     public int? MaxOutputTokens { get; init; }
 }
@@ -63,7 +65,8 @@ public enum AgentLoopEndReason
     Cancelled,
     Failed,
     Interrupted,
-    ContextLimit
+    ContextLimit,
+    ReconciliationRequired
 }
 
 public sealed record AgentLoopResult(AgentLoopEndReason Reason, string Output);

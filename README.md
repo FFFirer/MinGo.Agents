@@ -27,6 +27,8 @@ SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Applicat
 
 依赖关系、每项改造的方向与原因、SDK 迁移方式和验证结果见[核心实现重构说明](docs/core-refactoring.md)。AgentResearch 仅作为设计参考，项目不引用或依赖它。
 
+AgentResearch 对照中尚未完整对齐的 10 类能力，见[能力差距分阶段实现计划](docs/capability-gap-implementation-plan.md)，包含优先级、依赖、验收标准和每阶段启动提示词。
+
 ## 独立运行
 
 模块迁移顺序、依赖方向和各阶段验收条件见[项目结构重构设计](docs/project-structure.md)。
@@ -169,6 +171,8 @@ Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮�
 
 从 **设置 → 用量分析** 查看 Token 时间趋势和会话汇总，并按时间、模型、提供商或会话筛选。从用量明细打开 **Inspect**，可查看用户输入、模型调用、工具参数和结果，以及模型回填的关联。
 
+模型调用另存于独立账本，覆盖推理、阶段和摘要；历史提交失败后仍可统计已保存的用量。默认文件宿主和 SQLite 均启用持久账本，删除会话保留用量证据。SDK 配置、迁移与失败边界见[模型调用账本说明](docs/model-call-ledger.md)。
+
 用量来自提供商的流式响应。流被中断或者兼容端点没有报告用量时，保留调用记录，并在统计中计入「用量不全」。已知费用按币种展示。价目通过宿主配置加载，费率单位为每百万 Token。例如：
 
 ```json
@@ -196,11 +200,15 @@ Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮�
 
 ## 循环、计划与人工审批
 
+授权器、工具结果投影、流式文本过滤和只读观察可通过 Harness Builder 注册，接口、执行顺序及恢复边界见[执行策略说明](docs/harness-execution-policies.md)。
+
+可通过 `Agent:HarnessProfilesPath` 发布声明式预设，组合宿主注册的组件、版本、参数和指令资源；Web 沿用现有新会话菜单。示例及 SDK/Server 配置见 [Harness Profile](docs/harness-profiles.md)；原有四种预设继续可用。
+
 - 单轮循环达到工具预算后调用模型收尾，收尾请求不声明工具。模型结束时以最后一次无工具调用的输出为答复，之前的文本继续作为流式进度展示。
 - 新预设会话保存定义快照。定义支持版本、必需工具和阶段输入来源。自定义阶段省略 `InputsFromStages` 时读取所有已完成阶段，显式传入空列表时跳过阶段交接。预设可设置 `ReplayToolMessages`，将上一轮最终阶段的工具消息用于后续模型调用。旧会话在首次执行时保存当前定义。
 - Server 默认审批 `workspace_edit`。聊天页面显示待执行参数。嵌入宿主用 `requiresApproval` 提供策略，并用 `DecideAsync` 恢复运行。服务配置 `Agent:Approval:RequireWorkspaceEdit=false` 可关闭其默认策略。
 - 流中收到 `approval_required` 后，本次流结束。用 `GET /api/sessions/{id}/runs/{runId}` 获取 `approvalId` 和 `revision`，向同一路径追加 `/decision` 并提交 `POST`。JSON 请求体为 `{ "id": "<approvalId>", "revision": 1, "approved": true }`。批准或拒绝继续同一 Run，并通过 SSE 返回结果或下一项审批。
-- 等待审批可跨进程重启恢复，文件存储继续按单实例独占写入。相同决定可重复提交，冲突决定返回 409。执行中断且工具结果无法确认时，保留待核对记录，后续运行不会自动重放该工具。
+- 等待审批可跨进程重启恢复，文件存储继续按单实例独占写入。相同决定可重复提交，冲突决定返回 409。执行中断且工具结果无法确认时，进入待核对状态；SDK/API/Web 可保存“已生效/未生效”和依据后继续原 Run，原工具不自动重放，详见[工具结果核对说明](docs/tool-result-reconciliation.md)。
 
 ## 会话上下文
 

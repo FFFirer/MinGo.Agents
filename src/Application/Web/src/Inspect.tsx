@@ -2,6 +2,7 @@ import { createViewState, effect } from "./view-state.ts";
 import Button from "./Button.tsx";
 import ContextDiagnostics from "./ContextDiagnostics.tsx";
 import ToolResultView from "./ToolResultView.tsx";
+import ReconciliationHistory from "./ReconciliationHistory.tsx";
 import { createEffect, onCleanup, Show, For } from "solid-js";
 
 import { json } from "./api.ts";
@@ -25,6 +26,8 @@ export default function Inspect(props: any) {
             cancelled: "取消",
             skipped: "跳过",
             unknown: "结果未知",
+            needs_reconciliation: "待核对",
+            not_applied: "已核对，未生效",
             context_limit: "超出上下文预算",
             paused: "暂停",
             interrupted: "中断",
@@ -141,6 +144,7 @@ export default function Inspect(props: any) {
                       <p>请核对结果未知工具的实际影响。</p>
                     </Show>{" "}
                     <a href={"/sessions/" + props.target.session}>打开会话</a>{" "}
+                    <ReconciliationHistory records={state.run.reconciliations} />
                     <section aria-label="构建与测试检查">
                       {" "}
                       <h3>构建与测试检查</h3>{" "}

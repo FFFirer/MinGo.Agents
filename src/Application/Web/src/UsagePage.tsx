@@ -42,6 +42,8 @@ export default function UsagePage(props: any) {
             cancelled: "取消",
             skipped: "跳过",
             unknown: "结果未知",
+            needs_reconciliation: "待核对",
+            not_applied: "已核对，未生效",
             interrupted: "中断",
             running: "运行中",
             pending: "等待",
@@ -537,7 +539,21 @@ export default function UsagePage(props: any) {
                                 outcomes({
                                   [row.call.status]: 1,
                                 }),
-                                row.contextOperationId ? "上下文压缩" : inspect(row, row.call.round),
+                                <div>
+                                  <details>
+                                    <summary>调用详情</summary>
+                                    <dl>
+                                      <dt>调用 ID</dt><dd>{row.call.id}</dd>
+                                      <dt>用途</dt><dd>{row.call.purpose === "compaction" ? "上下文压缩" : "推理"}</dd>
+                                      <dt>阶段</dt><dd>{row.call.stageId ?? "—"}</dd>
+                                      <dt>逻辑调用 / 尝试</dt><dd>{row.call.logicalCallId ?? row.call.id} / {row.call.attempt ?? 1}</dd>
+                                      <dt>结束</dt><dd>{time(row.call.endedAt)}</dd>
+                                      <dt>耗时（毫秒）</dt><dd>{n(row.call.durationMs)}</dd>
+                                      <dt>价格版本</dt><dd>{row.call.cost?.priceVersion ?? "未计价"}</dd>
+                                    </dl>
+                                  </details>
+                                  <Show when={row.hasRun}><Button onClick={() => setTarget(inspect(row, row.call.round).inspect)}>Inspect</Button></Show>
+                                </div>,
                               ],
                             }))}
                           ></Table>

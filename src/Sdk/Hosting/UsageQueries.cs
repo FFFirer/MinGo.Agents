@@ -15,9 +15,8 @@ public sealed class UsageQueries(SessionQueries sessionsQuery)
         var sessionById = sessions.ToDictionary(session => session.Id);
         var runs = sessions
             .SelectMany(session => session.Runs.Select(run => (session.Id, Run: run))).ToArray();
-        var calls = runs.SelectMany(row => row.Run.ModelCalls.Select(call => new CallRow(row.Id, row.Run.Id, call)))
-            .Concat(sessions.SelectMany(session => session.ContextOperations.SelectMany(operation => operation.Calls
-                .Select(call => new CallRow(session.Id, null, call, operation.Id)))))
+        var calls = (await sessionsQuery.ReadModelCallsAsync(sessionId, ct))
+            .Select(entry => new CallRow(entry.SessionId, entry.RunId, entry.Call, entry.ContextOperationId))
             .Where(row => InRange(row.Call.StartedAt) && Matches(row.Call)).OrderByDescending(row => row.Call.StartedAt)
             .ThenBy(row => row.Call.Id).ToArray();
         var tools = runs.SelectMany(row => row.Run.Tools.Select(tool => new ToolRow(row.Id, row.Run.Id,
@@ -35,7 +34,8 @@ public sealed class UsageQueries(SessionQueries sessionsQuery)
                 .Select(group => new { group.Key.Provider, group.Key.Model, usage = Summarize(group) }),
             sessions = calls.GroupBy(row => row.SessionId).Select(group => new
             {
-                id = group.Key, sessionById[group.Key].HarnessId, title = sessionById[group.Key].Title, usage = Summarize(group)
+                id = group.Key, harnessId = sessionById.GetValueOrDefault(group.Key)?.HarnessId,
+                title = sessionById.GetValueOrDefault(group.Key)?.Title ?? "已删除的会话", usage = Summarize(group)
             }),
             tools = tools.GroupBy(row => row.Tool.Call.Name).Select(group => new
             {
@@ -48,7 +48,11 @@ public sealed class UsageQueries(SessionQueries sessionsQuery)
             }),
             callCount = calls.Length,
             toolCount = tools.Length,
-            calls = calls.Skip(offset).Take(100),
+            calls = calls.Skip(offset).Take(100).Select(row => new
+            {
+                row.SessionId, row.RunId, row.Call, row.ContextOperationId,
+                hasRun = runs.Any(run => run.Id == row.SessionId && run.Run.Id == row.RunId)
+            }),
             executions = tools.Skip(offset).Take(100).Select(row => new
             {
                 row.SessionId, row.RunId, row.Tool.Round, row.Tool.Status, row.Tool.StartedAt,
@@ -75,8 +79,8 @@ public sealed class UsageQueries(SessionQueries sessionsQuery)
     {
         var rows = source.ToArray();
         var cache = rows.Where(row => row.Call.Usage is { Input: > 0, CacheRead: not null }).ToArray();
-        var durations = rows.Where(row => row.Call.EndedAt is not null)
-            .Select(row => (row.Call.EndedAt!.Value - row.Call.StartedAt).TotalMilliseconds);
+        var durations = rows.Where(row => row.Call.EndedAt is not null && (row.Call.DurationMs is not null || row.Call.Status != "interrupted"))
+            .Select(row => row.Call.DurationMs ?? (row.Call.EndedAt!.Value - row.Call.StartedAt).TotalMilliseconds);
         return new
         {
             requests = rows.Length,

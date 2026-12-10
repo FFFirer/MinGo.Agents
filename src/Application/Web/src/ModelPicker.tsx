@@ -11,6 +11,7 @@ export default function ModelPicker(props: {
   disabled?: boolean;
   selectedProtocol?: string;
   contextTokens?: number;
+  maxContextTokens?: number;
   onContext?: (tokens: number) => void;
   onSelect: (id: string, effort?: string) => void;
 }) {
@@ -80,7 +81,7 @@ export default function ModelPicker(props: {
           <Show when={!(state.selectedModel?.protocols?.find(p => p.id === props.selectedProtocol)?.contextWindow ?? state.selectedModel?.contextWindow)}>
             <p>模型上限未知，当前使用应用默认预算。</p>
           </Show>
-          <ContextScale maximum={state.selectedModel?.protocols?.find(p => p.id === props.selectedProtocol)?.contextWindow ?? state.selectedModel?.contextWindow ?? 32768}
+          <ContextScale maximum={Math.min(props.maxContextTokens ?? Infinity, state.selectedModel?.protocols?.find(p => p.id === props.selectedProtocol)?.contextWindow ?? state.selectedModel?.contextWindow ?? 32768)}
             value={props.contextTokens ?? state.selectedModel?.contextWindow ?? 32768}
             disabled={props.disabled} onSelect={tokens => props.onContext?.(tokens)} />
         </Show>

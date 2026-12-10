@@ -17,6 +17,14 @@ public sealed record AgentSession(Guid Id, string Title, string ModelId,
     public Guid? WorkspaceId { get; init; }
     public ModelRouteBinding? Route { get; init; }
     public IReadOnlyDictionary<string, SessionModelPreference> ModelPreferences { get; init; } = new Dictionary<string, SessionModelPreference>();
+
+    /// <summary>The store and SDK queries are trusted; use this projection for application responses.</summary>
+    public AgentSession ForPublicView() => this with
+    {
+        Plan = Plan with { Profile = Plan.Profile is { } binding ? binding with { Components = [], Resources = [] } : null },
+        Messages = Messages.Select(m => m with { Attachments = m.Attachments.Select(a => a with { Data = "" }).ToArray() }).ToArray(),
+        Runs = Runs.Select(run => run.ForPublicView()).ToArray()
+    };
 }
 
 public sealed record SessionModelPreference(string? ReasoningEffort, ModelContextLimits? ContextLimits, ModelRouteBinding? Route);

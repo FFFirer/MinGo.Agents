@@ -17,6 +17,8 @@ export default function ToolActivity(props: any) {
     completed: "已完成",
     failed: "失败",
     unknown: "结果未知",
+    not_applied: "已核对，未生效",
+    projecting: "正在处理结果",
     skipped: "已跳过",
   };
   return (

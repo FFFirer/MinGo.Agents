@@ -14,6 +14,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
     private ToolContinuation? continuation;
     private ToolContinuation? progress;
     private AgentLoopResult? result;
+    private string? failureCode;
 
     /// <summary>A stable snapshot; subsequent execution never mutates a previously returned value.</summary>
     public AgentLoopSnapshot Snapshot => new(response.ToString(),
@@ -22,7 +23,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
             ReplayedToolIds = Array.AsReadOnly(call.ReplayedToolIds.ToArray())
         }).ToArray()),
         Array.AsReadOnly(executions.ToArray()), FreezeMessages(toolMessages),
-        Freeze(progress), Freeze(continuation), result);
+        Freeze(progress), Freeze(continuation), result) { FailureCode = failureCode };
 
     private static IReadOnlyList<AgentMessage> FreezeMessages(IReadOnlyList<AgentMessage> messages) =>
         Array.AsReadOnly(messages.Select(message => message with
@@ -89,8 +90,9 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     reason = AgentLoopEndReason.ToolRoundLimit;
                     throw;
                 }
-                catch (Exception)
+                catch (Exception error)
                 {
+                    failureCode = (error as AgentExecutionException)?.Code;
                     reason = AgentLoopEndReason.Failed;
                     throw;
                 }
@@ -105,6 +107,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     reason = AgentLoopEndReason.ToolRoundLimit;
                 if (stream.Current.Type == "context_limit")
                     reason = AgentLoopEndReason.ContextLimit;
+                if (stream.Current.Type == "reconciliation_required") reason = AgentLoopEndReason.ReconciliationRequired;
                 yield return stream.Current;
             }
         }
@@ -189,9 +192,32 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     ReplayedToolIds = context.Where(message => message.Role == "tool")
                         .Select(message => message.Call!.Id).ToArray()
                 };
+                modelCall = modelCall with { LogicalCallId = modelCall.Id };
+                var callClock = System.Diagnostics.Stopwatch.StartNew();
+                async Task RecordCall(CancellationToken token)
+                {
+                    modelCall = modelCall with { DurationMs = callClock.Elapsed.TotalMilliseconds };
+                    if (actions.RecordModelCall is { } record) await record(modelCall, token);
+                }
+                async ValueTask ObserveResponse(ModelResponseMetadata metadata, CancellationToken token)
+                {
+                    modelCall = modelCall with
+                    {
+                        Usage = metadata.Usage is { } usage ? modelCall.Usage is { } previous ? usage.Merge(previous) : usage : modelCall.Usage,
+                        ResponseModel = metadata.ResponseModel ?? modelCall.ResponseModel,
+                        UpstreamId = metadata.UpstreamId ?? modelCall.UpstreamId,
+                        FinishReason = metadata.FinishReason ?? modelCall.FinishReason,
+                        FirstOutputMs = metadata.FirstOutputMs ?? modelCall.FirstOutputMs
+                    };
+                    using var saving = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await RecordCall(saving.Token);
+                }
+                request = request with { ObserveResponse = ObserveResponse };
                 if (budget.Exceeded)
                 {
-                    modelCalls.Add(modelCall with { Status = "context_limit", EndedAt = DateTimeOffset.UtcNow });
+                    modelCall = modelCall with { Status = "context_limit", EndedAt = DateTimeOffset.UtcNow };
+                    await RecordCall(ct);
+                    modelCalls.Add(modelCall);
                     progress = null;
                     yield return new AgentLoopEvent("context_limit");
                     yield break;
@@ -208,8 +234,10 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 modelCall = modelCall with { SpanId = modelSpan?.SpanId.ToString() };
                 modelCalls.Add(modelCall);
                 var finished = false;
+                ModelResponseStream? activeStream = null;
                 try
                 {
+                    await RecordCall(ct);
                     await Checkpoint(ct);
                     var dispatch = new PreparedModelProvider(provider, finalRequest =>
                     {
@@ -231,33 +259,26 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                             modelCall = modelCall with { Status = "context_limit" };
                             throw new ContextLimitException();
                         }
-                        return final.Request with { MaxOutputTokens = limits.ReservedOutputTokens };
+                        return final.Request with { MaxOutputTokens = limits.ReservedOutputTokens, ObserveResponse = ObserveResponse };
                     });
                     await using var stream = new ModelResponseStream(dispatch, request, ct);
+                    activeStream = stream;
                     var receivedText = false;
+                    double? firstOutputMs = null;
                     await foreach (var delta in stream.ReadAsync(ct))
                     {
                         if (delta.Length == 0) continue;
                         receivedText = true;
-                        modelCall = modelCall with
-                        {
-                            FirstOutputMs = modelCall.FirstOutputMs ??
-                                (DateTimeOffset.UtcNow - modelCall.StartedAt).TotalMilliseconds
-                        };
+                        firstOutputMs ??= callClock.Elapsed.TotalMilliseconds;
                         yield return new AgentLoopEvent("delta", delta);
                     }
                     assistant = await stream.Completion;
                     assistant = assistant with { Calls = assistant.Calls is { } responseCalls ? Array.AsReadOnly(responseCalls.ToArray()) : null };
+                    if (assistant.ModelResponse is { } observed) await ObserveResponse(observed, ct);
+                    modelCall = modelCall with { FirstOutputMs = modelCall.FirstOutputMs ?? firstOutputMs };
                     ct.ThrowIfCancellationRequested();
                     if (assistant.Role != "assistant")
                         throw new InvalidOperationException("The provider must return an assistant message.");
-                    var metadata = assistant.ModelResponse;
-                    modelCall = modelCall with
-                    {
-                        Usage = metadata?.Usage, ResponseModel = metadata?.ResponseModel,
-                        UpstreamId = metadata?.UpstreamId, FinishReason = metadata?.FinishReason,
-                        FirstOutputMs = metadata?.FirstOutputMs ?? modelCall.FirstOutputMs
-                    };
                     if (!receivedText && assistant.Text.Length > 0)
                     {
                         yield return new AgentLoopEvent("delta", assistant.Text);
@@ -269,8 +290,12 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     modelCall = modelCall with
                     {
                         EndedAt = DateTimeOffset.UtcNow,
-                        Status = modelCall.Status == "context_limit" ? "context_limit" : finished ? "completed" : ct.IsCancellationRequested ? "cancelled" : "interrupted"
+                        Status = modelCall.Status == "context_limit" ? "context_limit" : finished ? "completed" : ct.IsCancellationRequested ? "cancelled"
+                            : activeStream?.Completion.IsFaulted == true ? "failed" : "interrupted"
                     };
+                    modelCalls[^1] = modelCall;
+                    using var saving = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await RecordCall(saving.Token);
                     modelCalls[^1] = modelCall;
                     modelSpan?.SetTag("gen_ai.response.model", modelCall.ResponseModel);
                     modelSpan?.SetTag("gen_ai.usage.input_tokens", modelCall.Usage?.Input);
@@ -306,14 +331,47 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 var decided = restoration?.Approved is not null && resumingPendingCalls && index == first;
                 if (execution.Status == "unknown")
                 {
-                    context.Add(new AgentMessage("tool",
-                        "Outcome unknown after interruption. Do not repeat this call. Ask the user if further verification is needed.",
-                        execution.Call) { ToolError = true });
+                    SaveToolProgress(round, index);
+                    await Checkpoint(ct);
+                    yield return new AgentLoopEvent("reconciliation_required") { Execution = execution.ForPublicView() };
+                    yield break;
+                }
+                if (execution.Status == "not_applied")
+                {
+                    context.Add(new AgentMessage("tool", execution.Result!, execution.Call) { ToolError = true });
                     SaveToolProgress(round, index + 1);
                     await Checkpoint(ct);
+                    yield return new AgentLoopEvent("tool", execution.Result) { Execution = execution.ForPublicView() };
                     continue;
                 }
-                if (!decided && allowedTools.ContainsKey(execution.Call.Name) &&
+                await using var prepared = actions.PrepareTool is { } prepareTool && allowedTools.TryGetValue(execution.Call.Name, out var selected)
+                    ? await prepareTool(execution, selected, decided ? restoration!.Approved : null,
+                        async (checkpoint, token) =>
+                        {
+                            execution = checkpoint;
+                            executions[index] = checkpoint;
+                            SaveToolProgress(round, index);
+                            await Checkpoint(token);
+                        }, ct) : null;
+                if (prepared is not null)
+                {
+                    execution = prepared.Execution;
+                    executions[index] = execution;
+                    // Keep the model's call/result pairing consistent with the executed final arguments.
+                    for (var messageIndex = context.Count - 1; messageIndex >= 0; messageIndex--)
+                    {
+                        var message = context[messageIndex];
+                        if (message.Calls?.Any(call => call.Id == execution.Call.Id) == true)
+                        {
+                            context[messageIndex] = message with
+                            { Calls = message.Calls.Select(call => call.Id == execution.Call.Id ? execution.Call : call).ToArray() };
+                            break;
+                        }
+                    }
+                    SaveToolProgress(round, index);
+                    await Checkpoint(ct);
+                }
+                if (prepared?.RequiresApproval == true || prepared is null && !decided && allowedTools.ContainsKey(execution.Call.Name) &&
                     HasObjectArguments(execution.Call.Arguments) && actions.RequiresApproval?.Invoke(execution.Call) == true)
                 {
                     continuation = new(round, originalCount, context.ToArray(), executions.Skip(index).ToArray());
@@ -321,7 +379,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     yield break;
                 }
 
-                if (decided && restoration?.Approved != true)
+                if (prepared?.Denied == true || decided && restoration?.Approved != true)
                 {
                     execution = execution with { Status = "denied", Result = "Tool execution denied.", EndedAt = DateTimeOffset.UtcNow };
                     executions[index] = execution;
@@ -332,19 +390,28 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     continue;
                 }
 
-                execution = execution with { Status = "running", StartedAt = DateTimeOffset.UtcNow };
+                var projecting = execution.OriginalResult is not null;
+                execution = execution with { Status = projecting ? "projecting" : "running", StartedAt = execution.StartedAt ?? DateTimeOffset.UtcNow };
                 executions[index] = execution;
                 SaveToolProgress(round, index);
                 await Checkpoint(ct);
-                yield return new AgentLoopEvent("tool_start") { Execution = execution.ForPublicView() };
+                if (!projecting) yield return new AgentLoopEvent("tool_start") { Execution = execution.ForPublicView() };
                 using var toolSpan = AgentDiagnostics.Source.StartActivity("execute_tool");
                 toolSpan?.SetTag("gen_ai.tool.name", execution.Call.Name);
                 toolSpan?.SetTag("gen_ai.tool.call.id", execution.Call.Id);
-                execution = (await ExecuteAsync(execution, allowedTools, ct)) with { EndedAt = DateTimeOffset.UtcNow };
+                execution = (prepared is null ? await ExecuteAsync(execution, allowedTools, ct)
+                    : await prepared.ExecuteAsync(ct)) with { EndedAt = DateTimeOffset.UtcNow };
                 toolSpan?.SetTag("mingo.status", execution.Status);
                 toolSpan?.Stop();
                 AgentDiagnostics.Record(execution);
                 executions[index] = execution;
+                if (execution.Status == "unknown")
+                {
+                    SaveToolProgress(round, index);
+                    await Checkpoint(ct);
+                    yield return new AgentLoopEvent("reconciliation_required") { Execution = execution.ForPublicView() };
+                    yield break;
+                }
                 context.Add(new AgentMessage("tool", execution.Result!, execution.Call)
                 {
                     ResultReference = Guid.NewGuid().ToString("N"),
@@ -396,6 +463,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
             var output = await tool.Execute(document.RootElement, ct);
             return execution with { Status = "completed", Result = output };
         }
+        catch (ToolOutcomeUnknownException) { return execution with { Status = "unknown", Result = null }; }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception exception)
         {

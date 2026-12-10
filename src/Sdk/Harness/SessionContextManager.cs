@@ -54,6 +54,8 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
         var before = ContextProjector.Project(original, limits, 0).Diagnostics.Before.EstimatedInputTokens;
         var started = DateTimeOffset.UtcNow;
         var calls = new List<ModelCall>();
+        var operationId = Guid.NewGuid();
+        var recorder = new ModelCallRecorder(options, session.Id, null, operationId, session.HarnessId);
         Exception? error = null;
         var next = session;
         var after = before;
@@ -69,6 +71,7 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
                 ct.ThrowIfCancellationRequested();
                 var length = Math.Min(chunkSize, text.Length - offset);
                 var output = Math.Min(maxOutput, Math.Min(4096, Math.Max(2048, limits.ReservedOutputTokens)));
+                var logicalCallId = Guid.NewGuid();
                 for (var attempt = 0; ; attempt++)
                 {
                     var summaryLimits = limits with { ReservedOutputTokens = output };
@@ -79,23 +82,37 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
                         throw new SummaryTruncatedException();
                     var request = Build();
                     var model = registrations.Catalog.Models[session.ModelId];
-                    var call = new ModelCall(Guid.NewGuid(), calls.Count, model.Provider, model.Name, DateTimeOffset.UtcNow) { Purpose = "compaction" };
+                    var call = new ModelCall(attempt == 0 ? logicalCallId : Guid.NewGuid(), calls.Count, model.Provider, model.Name, DateTimeOffset.UtcNow)
+                        { Purpose = "compaction", LogicalCallId = logicalCallId, Attempt = attempt + 1 };
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    async ValueTask Observe(ModelResponseMetadata metadata, CancellationToken token)
+                    {
+                        call = call with
+                        {
+                            Usage = metadata.Usage is { } usage ? call.Usage is { } previous ? usage.Merge(previous) : usage : call.Usage,
+                            ResponseModel = metadata.ResponseModel ?? call.ResponseModel,
+                            UpstreamId = metadata.UpstreamId ?? call.UpstreamId, FinishReason = metadata.FinishReason ?? call.FinishReason,
+                            FirstOutputMs = metadata.FirstOutputMs ?? call.FirstOutputMs, DurationMs = clock.Elapsed.TotalMilliseconds
+                        };
+                        using var saving = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        await recorder.RecordAsync(call, saving.Token);
+                    }
                     calls.Add(call);
                     var status = "failed";
                     var truncated = false;
                     try
                     {
+                        await recorder.RecordAsync(call with { DurationMs = 0 }, ct);
                         var dispatch = new PreparedModelProvider(pipeline.Wrap(provider), final =>
                         {
                             var projection = ContextProjector.Project(final, summaryLimits, 0).Diagnostics;
                             call = call with { ContextBudget = projection.After, ContextProjection = projection };
                             if (projection.After.Exceeded) throw new ArgumentException("摘要请求超出当前预算。");
                             if (final.Tools.Count != 0) throw new InvalidOperationException("摘要请求不能使用工具。");
-                            return final with { MaxOutputTokens = output };
+                            return final with { MaxOutputTokens = output, ObserveResponse = Observe };
                         });
-                        var result = await dispatch.CompleteAsync(request, null, ct);
-                        call = call with { Usage = result.ModelResponse?.Usage, ResponseModel = result.ModelResponse?.ResponseModel,
-                            UpstreamId = result.ModelResponse?.UpstreamId, FinishReason = result.ModelResponse?.FinishReason };
+                        var result = await dispatch.CompleteAsync(request with { ObserveResponse = Observe }, null, ct);
+                        if (result.ModelResponse is { } metadata) await Observe(metadata, ct);
                         truncated = result.ModelResponse?.FinishReason?.ToLowerInvariant() is "length" or "max_tokens" or "max_output_tokens";
                         if (truncated) status = "truncated";
                         else
@@ -108,9 +125,12 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
                     }
                     finally
                     {
-                        call = call with { EndedAt = DateTimeOffset.UtcNow, Status = ct.IsCancellationRequested ? "cancelled" : status };
+                        call = call with { EndedAt = DateTimeOffset.UtcNow, DurationMs = clock.Elapsed.TotalMilliseconds,
+                            Status = ct.IsCancellationRequested ? "cancelled" : status };
                         calls[^1] = call;
                         if (options.Price is not null) calls[^1] = call with { Cost = options.Price(call) };
+                        using var saving = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        await recorder.RecordAsync(calls[^1], saving.Token);
                     }
                     if (!truncated) break;
                     if (attempt >= 1 || output >= maxOutput) throw new SummaryTruncatedException();
@@ -131,7 +151,7 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
             next = session;
             after = before;
         }
-        var record = new ContextOperation(Guid.NewGuid(), reason,
+        var record = new ContextOperation(operationId, reason,
             error is OperationCanceledException ? "cancelled" : error is null ? "completed" : "failed",
             started, DateTimeOffset.UtcNow, before, after, calls.AsReadOnly(),
             error is null ? null : error is OperationCanceledException ? "cancelled" : error is SummaryTruncatedException ? "summary_output_truncated" : "compression_failed");

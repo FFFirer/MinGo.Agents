@@ -96,7 +96,17 @@ public sealed class FileWorkflowStore : IWorkflowStore
                 stream.Flush(flushToDisk: true);
             }
             ct.ThrowIfCancellationRequested();
-            File.Move(temporary, PathFor(snapshot.Id), overwrite: true);
+            for (var attempt = 0; ; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try { File.Move(temporary, PathFor(snapshot.Id), overwrite: true); break; }
+                catch (Exception error) when (OperatingSystem.IsWindows() && attempt < 7 &&
+                    error is IOException or UnauthorizedAccessException && (error.HResult & 0xffff) is 5 or 32 or 33)
+                {
+                    // Retry only atomic replacement of the same prepared snapshot, not workflow steps.
+                    await Task.Delay(TimeSpan.FromMilliseconds(25 * (attempt + 1)), ct);
+                }
+            }
             return JsonSerializer.Deserialize<WorkflowSnapshot>(data)!;
         }
         finally

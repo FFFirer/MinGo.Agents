@@ -26,8 +26,19 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
     }
     public AgentModel[] Models => agent.Models;
     public HarnessDefinition[] ListHarnesses() => agent.ListHarnesses();
+    public string? DefaultHarnessId => agent.DefaultHarnessId ?? (agent.ListHarnesses().Any(plan => plan.Id == "general") ? "general" : agent.ListHarnesses().FirstOrDefault()?.Id);
     public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => agent.ListAsync(ct);
     public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => agent.GetAsync(id, ct);
+    public Task<RunRecoveryInfo?> GetRecoveryAsync(Guid sessionId, Guid runId, CancellationToken ct = default) =>
+        agent.GetRecoveryAsync(sessionId, runId, ct);
+    public Task<AgentSession> ReconcileAsync(Guid sessionId, Guid runId, ReconciliationDecision decision, CancellationToken ct = default)
+    {
+        lock (gate)
+        {
+            if (active.ContainsKey(sessionId)) throw new SessionBusyException();
+            return agent.ReconcileAsync(sessionId, runId, decision, ct);
+        }
+    }
     public Task<AgentSession> CreateAsync(string model, string? title, string harness,
         Guid? workspace = null, string? reasoning = null, CancellationToken ct = default) =>
         agent.CreateAsync(model, title, harness, workspace, reasoning, ct);
@@ -154,7 +165,7 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
         {
             await foreach (var update in execute(execution.Token))
             {
-                if (update.Type is "done" or "approval_required" or "run_paused" or "context_limit")
+                if (update.Type is "done" or "approval_required" or "run_paused" or "context_limit" or "reconciliation_required")
                     terminal = update;
                 else
                     execution.Publish(update);
@@ -169,6 +180,7 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
                 SessionBusyException => new("error", "此会话正在处理另一项操作。"),
                 KeyNotFoundException => new("error", "会话或运行记录不存在。"),
                 ApprovalConflictException => new("error", "运行状态已变更或待执行工具已不可用，请刷新会话。"),
+                ReconciliationConflictException => new("error", "此运行需要先核对未知工具结果，请刷新会话。"),
                 TurnCapacityException { Code: "provider_capacity" } => new("error", "此模型提供商正在处理较多请求，请稍后重试。"),
                 TurnCapacityException => new("error", "服务正在处理较多请求，请稍后重试。"),
                 _ => new("error", "生成失败，请检查模型配置后重试。")

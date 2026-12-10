@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="MinGo.Agents.Core"><HintPath>$(HarnessBinaryRoot)/MinGo.Agents.Core.dll</HintPath></Reference>
+    <Reference Include="MinGo.Agents.Harness.Abstractions"><HintPath>$(HarnessBinaryRoot)/MinGo.Agents.Harness.Abstractions.dll</HintPath></Reference>
+    <Reference Include="MinGo.Agents.Harness"><HintPath>$(HarnessBinaryRoot)/MinGo.Agents.Harness.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

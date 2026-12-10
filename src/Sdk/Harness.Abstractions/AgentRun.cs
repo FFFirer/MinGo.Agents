@@ -9,6 +9,7 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public IReadOnlyList<HarnessStageRun> Stages { get; init; } = [];
     public IReadOnlyList<AgentMessage> ToolMessages { get; init; } = [];
     public string? PlanId { get; init; }
+    public string? CompositionHash { get; init; }
     public ModelContextLimits? ContextLimits { get; init; }
     public int? PlanVersion { get; init; }
     public Guid? ApprovalId { get; init; }
@@ -16,9 +17,11 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public ToolContinuation? Continuation { get; init; }
     public int? ToolRoundBudget { get; init; }
     public string? PauseReason { get; init; }
+    public string? FailureCode { get; init; }
     public int StageIndex { get; init; }
     public IReadOnlyList<StageOutput> StageOutputs { get; init; } = [];
     public IReadOnlyList<ApprovalDecision> Decisions { get; init; } = [];
+    public IReadOnlyList<ToolReconciliation> Reconciliations { get; init; } = [];
     public IReadOnlyList<Guid> InvocationIds { get; init; } = [];
     public string? TaskId { get; init; }
     public string? TraceId { get; init; }
@@ -27,6 +30,15 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public string? ProjectRuleText { get; init; }
     public IReadOnlyList<string> AppliedSteering { get; init; } = [];
     public int? AssistantMessageIndex { get; init; }
+
+    /// <summary>Removes trusted recovery data and raw tool results before exposing this run.</summary>
+    public AgentRun ForPublicView() => this with
+    {
+        Attachments = Attachments.Select(a => a with { Data = "" }).ToArray(),
+        Continuation = null, ToolMessages = [], ProjectRuleText = null,
+        Tools = Tools.Select(tool => tool.ForPublicView()).ToArray(),
+        Reconciliations = Reconciliations.Select(record => record.ForPublicView()).ToArray()
+    };
 }
 
 public sealed record HarnessStageRun(string Id, string Name, string Status, DateTimeOffset StartedAt)
@@ -36,5 +48,9 @@ public sealed record HarnessStageRun(string Id, string Name, string Status, Date
 
 public sealed record ProjectRules(string Source, string Text);
 
-public sealed record ApprovalDecision(Guid Id, int Revision, bool Approved);
+public sealed record ApprovalDecision(Guid Id, int Revision, bool Approved)
+{
+    public string? OperationId { get; init; }
+    public string? ArgumentsHash { get; init; }
+}
 public sealed record StageOutput(string StageId, string Text);

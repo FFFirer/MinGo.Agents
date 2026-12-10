@@ -119,7 +119,7 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
                 IncludeUsage ?? (uri.Host is "api.openai.com" or "api.deepseek.com"))
             { ReasoningEffort = request.ReasoningEffort, DeepSeekThinking = DeepSeekThinking };
             protocol.Validate(call);
-            return ModelCompletion.CollectAsync(protocol.GenerateAsync(call, ct), onDelta, ct);
+            return ModelCompletion.CollectAsync(protocol.GenerateAsync(call, ct), onDelta, ct, request.ObserveResponse);
         }));
     }
 

@@ -7,6 +7,8 @@ public sealed record AgentToolDefinition(string Name, string Description, JsonEl
 public sealed record AgentTool(AgentToolDefinition Definition,
     Func<JsonElement, CancellationToken, ValueTask<string>> Execute)
 {
+    /// <summary>Hosts increment this when replacing a tool implementation or captured execution configuration.</summary>
+    public string Revision { get; init; } = "1";
     public static AgentTool UtcTime { get; } = new(
         new("utc_time", "Get the current UTC time.", JsonSerializer.SerializeToElement(new
         {
@@ -19,7 +21,17 @@ public sealed record AgentTool(AgentToolDefinition Definition,
 public sealed record ToolExecution(int Round, ToolCall Call, string Status, string? Result = null)
 {
     public string? StageId { get; init; }
-    public ToolExecution ForPublicView() => Call.ThoughtSignature is null ? this : this with { Call = Call with { ThoughtSignature = null } };
+    public bool Prepared { get; init; }
+    public string? ArgumentsHash { get; init; }
+    public string OperationId => $"{SourceModelCallId:N}:{Round}:{Call.Id}";
+    public string? OriginalResult { get; init; }
+    public bool OriginalIsError { get; init; }
+    public string? ProjectionInput { get; init; }
+    public Guid? ReconciliationId { get; init; }
+    public ToolExecution ForPublicView() => this with
+    {
+        Call = Call with { ThoughtSignature = null }, OriginalResult = null, OriginalIsError = false, ProjectionInput = null
+    };
     public Guid? SourceModelCallId { get; init; }
     public DateTimeOffset? StartedAt { get; init; }
     public DateTimeOffset? EndedAt { get; init; }

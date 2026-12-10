@@ -273,3 +273,22 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.reconciliation-panel {
+  margin-block: 0.75rem;
+  padding: 0.75rem;
+  background: var(--surface, transparent);
+  border-radius: 0.75rem;
+  min-width: 0;
+  max-height: 55dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.reconciliation-panel form + form,
+.reconciliation-history article + article { margin-top: 1rem; }
+.reconciliation-panel fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.reconciliation-panel label { display: grid; gap: 0.35rem; margin-block: 0.6rem; }
+.reconciliation-panel textarea,
+.reconciliation-panel select { box-sizing: border-box; width: 100%; max-width: 100%; }
+.reconciliation-panel pre,
+.reconciliation-history pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reconciliation-history { margin-block: 0.6rem; }

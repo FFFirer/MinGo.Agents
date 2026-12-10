@@ -5,6 +5,12 @@ namespace MinGo.Agents.Harness;
 /// <summary>Host capabilities and policies shared by runs; registered objects remain host-owned.</summary>
 public sealed record HarnessOptions
 {
+    internal bool BuilderApproval { get; init; }
+    public IModelCallStore? ModelCalls { get; init; }
+    /// <summary>Increment when host callbacks or their captured configuration change execution semantics.</summary>
+    public string CompositionVersion { get; init; } = "1";
+    /// <summary>Receives policy diagnostic codes only; callback failures are isolated.</summary>
+    public Action<string>? PolicyDiagnostic { get; init; }
     public TurnAdmission? Admission { get; init; }
     public Func<Guid, IReadOnlyList<AgentTool>>? WorkspaceTools { get; init; }
     public Func<Guid, ProjectRules?>? WorkspaceRules { get; init; }

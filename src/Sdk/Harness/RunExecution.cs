@@ -5,7 +5,7 @@ using static MinGo.Agents.Harness.RunRecovery;
 namespace MinGo.Agents.Harness;
 
 internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations registrations,
-    SessionOperations operations, HarnessOptions options, HarnessPipeline pipeline)
+    SessionOperations operations, HarnessOptions options, HarnessPipeline pipeline, string compositionIdentity)
 {
     public async IAsyncEnumerable<AgentEvent> ExecuteAsync(HarnessRunRequest request,
         [EnumeratorCancellation] CancellationToken ct)
@@ -53,12 +53,13 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
         {
             session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
             session = session with { Runs = session.Runs.Select(RecoverInterrupted).ToArray() };
-            var paused = session.Runs.LastOrDefault(item => item.Status is "waiting_for_human" or "paused");
+            var paused = session.Runs.LastOrDefault(IsBlocking);
             if (resumeId is null && paused is not null) throw new SessionBusyException();
             AgentRun? previous = null;
             if (resumeId is not null)
             {
                 previous = session.Runs.FirstOrDefault(item => item.Id == resumeId) ?? throw new KeyNotFoundException();
+                if (previous.Status == "needs_reconciliation") throw new ReconciliationConflictException();
                 if (revision is { } expected)
                 {
                     if (previous.Status != "paused" || previous.Revision != expected || previous.Continuation is null)
@@ -81,6 +82,10 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                     if (previous.Status != "waiting_for_human" || previous.ApprovalId != decision!.Id ||
                         previous.Revision != decision.Revision || previous.Continuation is null)
                         throw new ApprovalConflictException();
+                    var pendingDecision = previous.Continuation.Pending.FirstOrDefault();
+                    if (pendingDecision is null || decision.OperationId is { } operationId && pendingDecision.OperationId != operationId ||
+                        decision.ArgumentsHash is { } hash && pendingDecision.ArgumentsHash != hash)
+                        throw new ApprovalConflictException();
                 }
             }
 
@@ -101,6 +106,30 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 previous?.PlanVersion is { } planVersion && planVersion != preset.Version)
                 throw new InvalidOperationException("The run does not match the saved harness plan.");
             var allowedTools = registrations.ResolveTools(session, preset, options);
+            string HashComposition(string approvalIdentity) => HarnessComposition.Hash(new
+            {
+                Pipeline = compositionIdentity, options.CompositionVersion,
+                ToolPolicyVersion = 2,
+                Approval = approvalIdentity,
+                Workspace = HarnessComposition.Describe(options.WorkspaceTools),
+                General = HarnessComposition.Describe(options.GeneralTools),
+                Provider = new { registration.Id, registration.Revision },
+                Plan = preset,
+                Tools = allowedTools.OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                    .Select(entry => new { entry.Key, entry.Value.Revision, entry.Value.Definition }).ToArray()
+            });
+            // Builder already binds every actual policy in Pipeline. Its SDK-owned combining
+            // delegate needs a stable identity: raw IL tokens change when unrelated types are added.
+            var compositionHash = HashComposition(options.BuilderApproval ? "harness-builder-policy-v1" : HarnessComposition.Describe(options.RequiresApproval));
+            // Exact compatibility with the verified stage-4 Release delegate. All remaining
+            // fields (including underlying host policies, components, tools and routes) must match.
+            const string stage4Approval = "MinGo.Agents.Harness.HarnessBuilder+<>c__DisplayClass41_0:Boolean <Build>b__3(MinGo.Agents.Core.ToolCall):5214C5A88EB90649716EAA49A729906203AAB3B46220A6E847B3AB491CD1068F";
+            var compatibleLegacy = previous is not null && preset.Profile is null && options.BuilderApproval &&
+                previous.CompositionHash == HashComposition(stage4Approval);
+            if (previous is not null && previous.CompositionHash != compositionHash && !compatibleLegacy)
+                throw new InvalidOperationException(previous.CompositionHash is null
+                    ? "This legacy run has no composition identity and cannot be resumed safely. Its history remains available."
+                    : "The run's execution composition has changed. Restore the original component versions before resuming.");
             if (registration.Resolver is { } routable)
             {
                 var (binding, boundProvider) = routable.BindRoute(model.Name, session.Route, allowedTools.Count > 0,
@@ -133,7 +162,6 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
 
             AgentAttachment.Validate(attachments, provider!.InputModalities);
             provider = pipeline.Wrap(provider ?? throw new InvalidOperationException("The model provider is unavailable."));
-            allowedTools = allowedTools.ToDictionary(entry => entry.Key, entry => pipeline.Wrap(entry.Value), StringComparer.Ordinal);
 
             var rules = previous is null && session.WorkspaceId is { } ruleWorkspace
                 ? options.WorkspaceRules?.Invoke(ruleWorkspace) : null;
@@ -143,10 +171,12 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 Attachments = attachments,
                 ContextLimits = ModelContextLimits.Resolve(session.ContextLimits, provider.ContextLimits),
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
-                TraceId = trace?.TraceId.ToString(), PlanId = preset.Id, PlanVersion = preset.Version
+                TraceId = trace?.TraceId.ToString(), PlanId = preset.Id, PlanVersion = preset.Version,
+                CompositionHash = compositionHash
             } : previous with
             {
                 Status = "running", ApprovalId = null, PauseReason = null, EndedAt = null,
+                FailureCode = null,
                 Revision = revision.HasValue ? checked(previous.Revision + 1) : previous.Revision,
                 ToolRoundBudget = previous.PauseReason == "tool_budget"
                     ? checked(previous.ToolRoundBudget!.Value + 1) : previous.ToolRoundBudget,
@@ -201,6 +231,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                     yield return new AgentEvent("stage_start", stage.Name) { RunId = run.Id, StageId = stage.Id };
                 }
 
+                var recorder = new ModelCallRecorder(options, id, run.Id, null, session.HarnessId, stage?.Id);
                 await foreach (var fact in currentLoop.RunAsync(new(id, context, stageTools),
                     new AgentLoopOptions
                     {
@@ -213,8 +244,11 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                     },
                     new AgentLoopActions
                     {
+                        RecordModelCall = recorder.RecordAsync,
                         Checkpoint = (snapshot, token) => SaveProgressAsync(token, snapshot),
                         RequiresApproval = options.RequiresApproval,
+                        PrepareTool = (execution, tool, approved, checkpoint, token) => ToolPolicyInvocation.PrepareAsync(
+                            execution, tool, approved, checkpoint, pipeline, id, run.Id, stage?.Id, options.RequiresApproval, token),
                         TakeSteering = inbox.Take
                     },
                     resume: continuation is null ? null : new(continuation, decision?.Approved), ct: ct))
@@ -231,6 +265,20 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                         await SaveProgressAsync(ct);
                         yield return update with { Text = null };
                         continue;
+                    }
+                    if (update.Type == "reconciliation_required")
+                    {
+                        if (stage is not null) stages[^1] = stages[^1] with { Status = "needs_reconciliation" };
+                        await SaveRunAsync(session, run with
+                        {
+                            Status = "needs_reconciliation", PauseReason = "unknown_tool_result", Revision = checked(run.Revision + 1),
+                            Continuation = snapshot.Progress, StageIndex = index, StageOutputs = stageOutputs.ToArray(),
+                            Stages = stages.ToArray(), ModelCalls = [.. modelCalls, .. snapshot.ModelCalls.Select(StampCall)],
+                            Tools = [.. executions, .. snapshot.Tools.Select(StampTool)]
+                        }, ct);
+                        saved = true;
+                        yield return update;
+                        yield break;
                     }
                     if (update.Type == "context_limit")
                     {
@@ -337,6 +385,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                     var interrupted = run with
                     {
                         Status = progress is null ? status : "running",
+                        FailureCode = snapshot?.FailureCode,
                         Continuation = progress, StageIndex = stageIndex, StageOutputs = stageOutputs.ToArray(),
                         Stages = stages.ToArray(), Tools = tools,
                         ModelCalls = [.. modelCalls, .. (snapshot?.ModelCalls ?? []).Select(StampCall)],

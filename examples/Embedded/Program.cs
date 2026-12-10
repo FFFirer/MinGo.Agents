@@ -24,7 +24,9 @@ var hostTool = new AgentTool(
 var agent = new AgentRuntime(store, [new ModelProviderRegistration("compatible", provider)],
     [new AgentModel(model, "compatible", model)],
     tools: [AgentTool.UtcTime, hostTool],
-    harnesses: [new HarnessDefinition("embedded", "Embedded", "", ["utc_time", "host_name"], 8)]);
+    harnesses: [new HarnessDefinition("embedded", "Embedded", "", ["utc_time", "host_name"], 8)],
+    options: new HarnessOptions { ModelCalls = new FileModelCallStore(Path.Combine(AppContext.BaseDirectory, "model-calls")) });
+await agent.InitializeModelCallsAsync();
 
 
 using var stop = new CancellationTokenSource();

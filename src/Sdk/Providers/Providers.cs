@@ -21,7 +21,7 @@ public sealed class OpenAiCompatibleProvider(string model, HttpClient http, Uri 
         CancellationToken cancellationToken) =>
         ModelCompletion.CollectAsync(StreamAsync(ModelCompletion.WithSystemPrompt(request), request.Tools, cancellationToken,
                 request.ReasoningEffort, request.MaxOutputTokens),
-            onDelta, cancellationToken);
+            onDelta, cancellationToken, request.ObserveResponse);
 
     internal async IAsyncEnumerable<ModelUpdate> StreamAsync(IReadOnlyList<AgentMessage> history, IReadOnlyList<AgentToolDefinition> tools,
         [EnumeratorCancellation] CancellationToken cancellationToken, string? reasoningEffort = null, int? outputTokens = null)
