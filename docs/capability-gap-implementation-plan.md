@@ -1,6 +1,6 @@
 # AgentResearch 能力差距分阶段实现计划
 
-日期：2026-12-10。状态：阶段 1～7 已实施并验收；阶段 8～10 待实施前复核。
+日期：2026-12-10。状态：阶段 1～8 已实施并验收；阶段 9～10 待实施前复核。
 
 ## 范围与基线
 
@@ -31,7 +31,7 @@ P0：先保护副作用、恢复和实际用量。P1：完善可复用扩展、�
 | 5 | 1 | 配置驱动的 Harness Profile 与目录 | P1 | 1、2 | 已验收 |
 | 6 | 7 | 已有会话更换与清除工作区 | P1 | 3 的恢复门控与配置版本约定 | 已验收 |
 | 7 | 8 | 供应商补充、模型容量目录与 IChatClient | P1 | 现有 Providers/多模态/预算契约 | 已验收（7A/7B/7C） |
-| 8 | 10 | OpenTelemetry 与 OTLP 导出 | P1 | 4 | 待复核 |
+| 8 | 10 | OpenTelemetry 与 OTLP 导出 | P1 | 4 | 已验收 |
 | 9 | 5 | 完整远端 Agent 的会话与恢复接入 | P2 | 3、4、5 | 待复核 |
 | 10 | 6 | 计划执行、主管路由与任务结果语义 | P2 | 3、5；远端参与者另依赖 9 | 待复核 |
 
@@ -522,7 +522,7 @@ npm --prefix src/Application/Web run build
 git diff --check
 ```
 
-配置、维护刷新、SDK 使用和边界见 [提供商接入说明](provider-expansion.md)。阶段结论：**7A、7B、7C 全部已验收**；阶段 8 尚未启动。本轮未提交 Git。
+配置、维护刷新、SDK 使用和边界见 [提供商接入说明](provider-expansion.md)。阶段结论：**7A、7B、7C 全部已验收**。阶段 7 结束时未提交 Git；阶段 8 启动前已将当时全部本地变更提交为 `263641e`（`feat: implement workspace rebinding and provider expansion`）。
 
 验收：
 
@@ -549,10 +549,48 @@ git diff --check
 
 验收：
 
-- [ ] 本地 OTLP 接收器收到一条完整的 Run→模型→工具→模型链路及相应指标、日志，父子与关联 ID 正确。
-- [ ] 取消、失败和压缩调用归属正确，活跃计数归零；采样关闭或丢弃 traces 时账本统计不变。
-- [ ] 接收端失联、缓慢和重启时队列有界，业务不中断，服务关闭在有界时间内完成。
-- [ ] 导出内容脱敏测试通过；关闭导出无额外外联，文档提供可运行配置及已知丢失边界。
+- [x] 本地 OTLP 接收器收到一条完整的 Run→模型→工具→模型链路及相应指标、日志，父子与关联 ID 正确。
+- [x] 取消、失败和压缩调用归属正确，活跃计数归零；采样关闭或丢弃 traces 时账本统计不变。
+- [x] 接收端失联、缓慢和重启时队列有界，业务不中断，服务关闭在有界时间内完成。
+- [x] 导出内容脱敏测试通过；关闭导出无额外外联，文档提供可运行配置及已知丢失边界。
+
+### 阶段 8 验收记录（2026-12-10）
+
+前置复核：阶段 4 已有独立 `IModelCallStore`、按调用 ID/修订幂等写入、启动恢复、内存/JSON/SQLite 存储及基于账本的用量查询；既有调用 SpanId/Run TraceId 可继续使用。原 BCL `ActivitySource/Meter` 只覆盖普通模型/工具和部分耗时，缺少摘要、完成日志、活跃数、未知用量、账本错误以及 Server 导出装配。没有为遥测增加第二份用量事实或恢复存储。
+
+实际交付：
+
+- SDK 新增 BCL `AgentDiagnostics` 操作作用域和无正文完成通知，贯通 Run、阶段索引、模型调用 ID、attempt、摘要 ContextOperation、工具源模型调用。模型和工具在操作结束时及时停止 span，取消/异常/枚举结束释放活跃计数；监听器或导出异常不接管业务结果。摘要保留原 ContextOperation 账本归属，自动摘要可额外关联 Run。
+- Server 新增默认关闭的 `Agent:Telemetry`，使用官方 OpenTelemetry/OTLP 1.21.0，分别启用 traces、metrics、logs。SDK 无新增包；无新增 API、Web 或存储格式。专用资源/源/指标视图/完成 logger 不自动导出通用应用日志、HTTP、异常和正文。
+- traces 对标签和值执行白名单，去掉上游模型/工具名和原始调用 ID；工具操作 ID 仅输出 SHA-256。清除名称污染、状态描述和 tracestate，含扩展 events/links 的 span 丢弃。完成日志仅输出状态、计数和安全关联 ID，指标不含会话/Run ID，基数受限。配置与错误不带凭据。
+- trace 比例采样、有限 traces/logs 队列与 batch、指标周期读取、HTTP 超时/大小/连接数限制、共享关闭期限均显式配置并校验；拒绝引入实验性独立 retry 队列的环境覆盖。接收器不可用不使模型/工具重试，账本继续独立写入。正常关闭尝试刷新三类信号，超过总预算即返回。
+
+兼容：无存储迁移；历史调用缺少遥测 ID 仍可查询和恢复，不合成历史 spans。每次恢复操作可创建新 trace，用原 Run ID 关联。未启用导出时不构造导出器或发出遥测请求，现有嵌入宿主可继续订阅 BCL 埋点。指标只用于进程排障，不能替代账本结算。
+
+验收证据：
+
+- Release 全解构建：0 warning、0 error。`CoreContracts` 全量通过，包含阶段 1～7 保证、三种存储、账本提交失败/取消/进程崩溃恢复/去重、摘要及副作用恢复。
+- `telemetry_smoke.py` 的标准库本地 OTLP HTTP/protobuf 接收器解码生产管线输出：Run→模型→工具→模型父子、日志 trace/span、持久 SpanId、源模型 ID、阶段 0/1 及摘要父操作/ContextOperation 均匹配；取消与失败保留部分 usage，活跃四类归零；未知用量与账本写入错误指标出现。
+- 比例 1、比例 0、Enabled=false 三组模型调用数、purpose/status/usage 相同、工具副作用一次。比例 0 无 traces 但有 metrics/logs；关闭管线无遥测请求。敏感正文、参数、结果、模型名、凭据、上游 ID/私有续传及资源环境变量 canary 未进入任何 protobuf；注入的名称、属性、异常描述、事件和 tracestate 未泄露。
+- 16 容量队列/8 项 batch 下连续 10000 次操作，生产耗时低于 5 秒，观察到饱和丢弃，单次 traces/logs 请求不超过 8 项；1 秒慢响应、503、失联、原端口重启均不阻断模型/工具与账本。接收器慢至 3 秒且存在待发 batch 时，关闭配置 2000 ms、实测小于 2600 ms。60 秒导出周期下提前正常关闭，三类待发信号均到达。
+- 真实 Server HTTP/SSE 请求导出三类信号。独立账本 HTTP（JSON/SQLite）及上下文 HTTP 回归通过，包含重启、取消、用量去重、配置与恢复门控。上下文脚本首次运行因受限 Windows EventLog 权限未启动；仅在测试进程禁用该提供程序后通过，无生产日志配置变更。遥测脚本修正了 Windows 临时目录日志释放顺序，并容忍故障测试预期的连接重置。
+
+本轮命令（输出隔离在 `.artifacts-agent/stage8`）：
+
+```powershell
+# 当前网络受限，先从本机已有包缓存恢复；未修改 NuGet 全局配置
+dotnet restore src/Application/Server/MinGo.Agents.Server.csproj --source C:/Users/wangm19/.nuget/packages -p:NuGetAudit=false
+dotnet restore tests/CoreContracts/CoreContracts.csproj --source C:/Users/wangm19/.nuget/packages -p:NuGetAudit=false
+dotnet build MinGo.Agents.slnx -c Release --no-restore -p:OutputPath="$PWD/.artifacts-agent/stage8/"
+dotnet .artifacts-agent/stage8/CoreContracts.dll
+python tests/ServerSmoke/telemetry_smoke.py --probe .artifacts-agent/stage8/CoreContracts.dll --server .artifacts-agent/stage8/MinGo.Agents.Server.dll
+python tests/ServerSmoke/ledger_smoke.py --server .artifacts-agent/stage8/MinGo.Agents.Server.dll
+$env:Logging__EventLog__LogLevel__Default='None'
+./tests/ContextHttpSmoke.ps1 -ServerDll .artifacts-agent/stage8/MinGo.Agents.Server.dll -Port 5279
+git diff --check
+```
+
+配置、导出字段与故障策略见 [遥测导出](telemetry.md)。边界：本地协议接收器已验收，未部署真实外部观测平台或仪表盘；未更改 Web，无新增浏览器验收项。无持久遥测队列，不承诺满队列/采样/隐私筛除/接收故障后补发或强杀刷新；独立账本仍负责恢复与事实保存。阶段结论：**阶段 8 已实施并验收**。
 
 启动提示词：
 

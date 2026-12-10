@@ -46,7 +46,8 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
         return budget.EstimatedInputTokens >= budget.InputLimit * 0.9;
     }
 
-    internal async Task<(AgentSession Session, Exception? Error)> CompressAsync(AgentSession session, string reason, CancellationToken ct)
+    internal async Task<(AgentSession Session, Exception? Error)> CompressAsync(AgentSession session, string reason, CancellationToken ct,
+        System.Diagnostics.ActivityContext? parent = null, Guid? runId = null)
     {
         var boundary = CompressionBoundary(session);
         if (boundary <= (session.ContextSummary?.MessageCount ?? 0)) throw new ArgumentException("没有可压缩的早期对话。");
@@ -55,6 +56,7 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
         var started = DateTimeOffset.UtcNow;
         var calls = new List<ModelCall>();
         var operationId = Guid.NewGuid();
+        using var trace = AgentDiagnostics.Start(AgentOperation.Compaction, session.Id, runId, contextOperationId: operationId, parent: parent);
         var recorder = new ModelCallRecorder(options, session.Id, null, operationId, session.HarnessId);
         Exception? error = null;
         var next = session;
@@ -84,6 +86,9 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
                     var model = registrations.Catalog.Models[session.ModelId];
                     var call = new ModelCall(attempt == 0 ? logicalCallId : Guid.NewGuid(), calls.Count, model.Provider, model.Name, DateTimeOffset.UtcNow)
                         { Purpose = "compaction", LogicalCallId = logicalCallId, Attempt = attempt + 1 };
+                    using var modelSpan = AgentDiagnostics.Start(AgentOperation.Model, session.Id, runId, call.Id, operationId,
+                        trace.Context, attempt: call.Attempt, compaction: true);
+                    call = call with { SpanId = modelSpan.SpanId };
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     async ValueTask Observe(ModelResponseMetadata metadata, CancellationToken token)
                     {
@@ -130,7 +135,8 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
                         calls[^1] = call;
                         if (options.Price is not null) calls[^1] = call with { Cost = options.Price(call) };
                         using var saving = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                        await recorder.RecordAsync(calls[^1], saving.Token);
+                        try { await recorder.RecordAsync(calls[^1], saving.Token); }
+                        finally { modelSpan.Complete(call.Status, call.Usage); modelSpan.Dispose(); AgentDiagnostics.RecordModelCall(call); }
                     }
                     if (!truncated) break;
                     if (attempt >= 1 || output >= maxOutput) throw new SummaryTruncatedException();
@@ -158,6 +164,7 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var committed = await store.CommitAsync(next with { ContextOperations = [.. session.ContextOperations, record],
             UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, cleanup.Token);
+        trace.Complete(record.Status);
         return (committed, error);
     }
 

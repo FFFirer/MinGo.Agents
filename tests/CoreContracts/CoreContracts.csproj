@@ -2,6 +2,9 @@
 <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
 <ItemGroup><ProjectReference Include="../../src/Sdk/Core/MinGo.Agents.Core.csproj" /><ProjectReference Include="../../src/Sdk/Hosting/MinGo.Agents.Hosting.csproj" /></ItemGroup>
 <ItemGroup>
+  <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+  <Compile Include="../../src/Application/Server/ServerTelemetry.cs" Link="ServerTelemetry.cs" />
   <ProjectReference Include="../../src/Sdk/Tools/MinGo.Agents.Tools.csproj" />
   <ProjectReference Include="../../src/Sdk/Providers/MinGo.Agents.Providers.csproj" />
   <Compile Include="../../src/Application/Server/UsageRate.cs" Link="UsageRate.cs" />

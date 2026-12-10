@@ -2,6 +2,13 @@ using MinGo.Agents.Core;
 using MinGo.Agents.Hosting;
 using MinGo.Agents.Harness;
 
+if (args is ["telemetry-probe", var telemetryEndpoint, var telemetryMode])
+{
+    try { await TelemetryContracts.ProbeAsync(telemetryEndpoint, telemetryMode); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args is ["sqlite-crash", var crashDatabase])
 {
     _ = new SqliteSessionStore(crashDatabase);

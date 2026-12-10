@@ -22,6 +22,7 @@ if (args.FirstOrDefault() == "migrate-json")
     throw new ArgumentException("Usage: migrate-json <source-directory> <database-file>");
 
 var builder = WebApplication.CreateBuilder(args);
+using var telemetry = ServerTelemetry.Start(builder.Configuration);
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
     builder.WebHost.UseUrls(DefaultUrl);
 

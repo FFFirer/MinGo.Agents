@@ -65,6 +65,7 @@ internal sealed class ModelCallRecorder(HarnessOptions options, Guid sessionId, 
         }
         catch (Exception error) when (error is not ModelCallPersistenceException)
         {
+            AgentDiagnostics.RecordLedgerError(sessionId, runId, call.Id, contextOperationId);
             try { options.PolicyDiagnostic?.Invoke("model_call_ledger_write"); } catch { }
             throw new ModelCallPersistenceException(error);
         }

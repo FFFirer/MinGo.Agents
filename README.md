@@ -197,7 +197,7 @@ Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮�
 
 使用配置中的提供商实例 ID 和上游模型名。修改价目并重启后，后续调用按生效时间匹配价目，已保存的估算沿用原版本。缓存计价数据缺失的调用显示「未计价」。嵌入宿主可向运行时传入价格计算委托，并通过带任务标识的 `RunAsync` 重载关联任务。
 
-`MinGo.Agents` 是宿主可订阅的 ActivitySource 和 Meter 名称。链路包含 `invoke_agent`、`chat` 和 `execute_tool`，指标包含模型时长、Token 和工具执行时长及次数。导出由宿主配置。本地分析直接读取持久化记录。
+`MinGo.Agents` 是宿主可订阅的 ActivitySource 和 Meter 名称。Server 可选启用 OTLP traces、metrics 和脱敏完成日志，包含 Run、模型、工具及摘要压缩关联、活跃数、未知用量和账本错误指标。配置、故障边界和本地接收器验收见[遥测导出](docs/telemetry.md)。本地用量分析继续直接读取独立账本。
 
 ## 循环、计划与人工审批
 

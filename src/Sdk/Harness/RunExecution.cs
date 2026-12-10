@@ -20,8 +20,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
         string? admittedProvider = null;
         AgentSession? session = null;
         AgentRun? run = null;
-        using var trace = AgentDiagnostics.Source.StartActivity("invoke_agent");
-        trace?.SetTag("gen_ai.conversation.id", id.ToString());
+        using var trace = AgentDiagnostics.Start(AgentOperation.Run, id);
+        var traceStatus = "interrupted";
         var modelCalls = new List<ModelCall>();
         var executions = new List<ToolExecution>();
         var output = "";
@@ -47,6 +47,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 UpdatedAt = DateTimeOffset.UtcNow
             }, committedRevision ?? snapshot.Revision, token);
             committedRevision = committed.Revision;
+            traceStatus = updatedRun.Status;
         }
 
         try
@@ -163,7 +164,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 Attachments = attachments,
                 ContextLimits = ModelContextLimits.Resolve(session.ContextLimits, provider.ContextLimits),
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
-                TraceId = trace?.TraceId.ToString(), PlanId = preset.Id, PlanVersion = preset.Version,
+                TraceId = trace.TraceId, PlanId = preset.Id, PlanVersion = preset.Version,
                 CompositionHash = compositionHash
             } : previous with
             {
@@ -192,6 +193,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 run = run with { InvocationIds = [.. run.InvocationIds, invocation] };
             }
             await SaveRunAsync(session, run, ct);
+            trace.SetRunId(run.Id);
             session = session with { Revision = committedRevision!.Value,
                 Runs = session.Runs.Where(item => item.Id != run.Id).Append(run).ToArray() };
             if (previous is null)
@@ -200,7 +202,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 if (manager.ShouldCompress(session, new AgentMessage("user", input) { Attachments = attachments }))
                 {
                     yield return new AgentEvent("context_compression_start");
-                    var compression = await manager.CompressAsync(session, "threshold", ct);
+                    var compression = await manager.CompressAsync(session, "threshold", ct, trace.Context, run.Id);
                     session = compression.Session;
                     committedRevision = session.Revision;
                     history = session.Messages.ToList();
@@ -261,7 +263,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                         ContextLimits = run.ContextLimits,
                         CurrentTurnStartIndex = Array.FindIndex(context.ToArray(), m => ReferenceEquals(m, modelHistory[^1])),
                         AllowHistoryTrimming = false,
-                        PauseAtBudget = true
+                        PauseAtBudget = true,
+                        RunId = run.Id, TraceParent = trace.Context, TraceStageIndex = index
                     },
                     new AgentLoopActions
                     {
@@ -418,6 +421,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             }
             finally
             {
+                trace.Complete(ct.IsCancellationRequested ? "cancelled" : loop?.Snapshot.Result?.Reason == AgentLoopEndReason.Failed
+                    ? "failed" : traceStatus == "running" ? "interrupted" : traceStatus);
                 if (admittedProvider is not null) options.Admission?.Exit(admittedProvider);
                 inbox.Close();
                 if (run is not null) operations.Detach(id, run.Id);

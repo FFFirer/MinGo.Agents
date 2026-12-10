@@ -229,9 +229,9 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 }
                 if (repeated)
                     yield return new AgentLoopEvent("no_progress");
-                using var modelSpan = AgentDiagnostics.Source.StartActivity("chat", System.Diagnostics.ActivityKind.Client);
-                modelSpan?.SetTag("gen_ai.request.model", model.Name);
-                modelCall = modelCall with { SpanId = modelSpan?.SpanId.ToString() };
+                using var modelSpan = AgentDiagnostics.Start(AgentOperation.Model, input.SessionId, options.RunId, modelCall.Id,
+                    parent: options.TraceParent, stageIndex: options.TraceStageIndex, attempt: modelCall.Attempt);
+                modelCall = modelCall with { SpanId = modelSpan.SpanId };
                 modelCalls.Add(modelCall);
                 var finished = false;
                 ModelResponseStream? activeStream = null;
@@ -295,14 +295,8 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     };
                     modelCalls[^1] = modelCall;
                     using var saving = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    await RecordCall(saving.Token);
-                    modelCalls[^1] = modelCall;
-                    modelSpan?.SetTag("gen_ai.response.model", modelCall.ResponseModel);
-                    modelSpan?.SetTag("gen_ai.usage.input_tokens", modelCall.Usage?.Input);
-                    modelSpan?.SetTag("gen_ai.usage.output_tokens", modelCall.Usage?.Output);
-                    modelSpan?.SetTag("mingo.status", modelCall.Status);
-                    modelSpan?.Stop();
-                    AgentDiagnostics.Record(modelCall);
+                    try { await RecordCall(saving.Token); modelCalls[^1] = modelCall; }
+                    finally { modelSpan.Complete(modelCall.Status, modelCall.Usage); modelSpan.Dispose(); AgentDiagnostics.RecordModelCall(modelCall); }
                 }
                 await Checkpoint(ct);
                 var calls = assistant.ToolCalls;
@@ -396,14 +390,19 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 SaveToolProgress(round, index);
                 await Checkpoint(ct);
                 if (!projecting) yield return new AgentLoopEvent("tool_start") { Execution = execution.ForPublicView() };
-                using var toolSpan = AgentDiagnostics.Source.StartActivity("execute_tool");
-                toolSpan?.SetTag("gen_ai.tool.name", execution.Call.Name);
-                toolSpan?.SetTag("gen_ai.tool.call.id", execution.Call.Id);
-                execution = (prepared is null ? await ExecuteAsync(execution, allowedTools, ct)
-                    : await prepared.ExecuteAsync(ct)) with { EndedAt = DateTimeOffset.UtcNow };
-                toolSpan?.SetTag("mingo.status", execution.Status);
-                toolSpan?.Stop();
-                AgentDiagnostics.Record(execution);
+                using var toolSpan = AgentDiagnostics.Start(AgentOperation.Tool, input.SessionId, options.RunId, execution.SourceModelCallId,
+                    parent: options.TraceParent, toolOperationId: execution.OperationId, stageIndex: options.TraceStageIndex);
+                try
+                {
+                    execution = (prepared is null ? await ExecuteAsync(execution, allowedTools, ct)
+                        : await prepared.ExecuteAsync(ct)) with { EndedAt = DateTimeOffset.UtcNow };
+                    AgentDiagnostics.RecordToolExecution(execution);
+                }
+                finally
+                {
+                    toolSpan.Complete(execution.Status is "running" or "projecting" ? ct.IsCancellationRequested ? "cancelled" : "failed" : execution.Status);
+                    toolSpan.Dispose();
+                }
                 executions[index] = execution;
                 if (execution.Status == "unknown")
                 {

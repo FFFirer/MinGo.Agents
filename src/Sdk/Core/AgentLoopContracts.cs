@@ -14,6 +14,9 @@ public sealed record AgentLoopOptions
     public ModelContextLimits? ContextLimits { get; init; }
     public bool AllowHistoryTrimming { get; init; } = true;
     public int? CurrentTurnStartIndex { get; init; }
+    public Guid? RunId { get; init; }
+    public System.Diagnostics.ActivityContext? TraceParent { get; init; }
+    public int? TraceStageIndex { get; init; }
 }
 
 /// <summary>Host behavior invoked at execution boundaries.</summary>
