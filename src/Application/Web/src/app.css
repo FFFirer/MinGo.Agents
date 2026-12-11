@@ -975,8 +975,12 @@ button .icon,
 .composer-attachment-remove .icon { margin: 0; }
 .composer-context-footer { margin-top: .4rem; padding-inline: .45rem; }
 .composer-context-footer #harness-status { text-align: start; }
-.session-context { font-size: .8rem; color: var(--ui-muted); }
-.session-context > summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .35rem .25rem; border-radius: .5rem; }
+.session-context { display: flex; justify-content: flex-end; font-size: .8rem; color: var(--ui-muted); }
+.session-context-trigger { padding: .35rem .25rem; min-height: 0; height: auto; }
+.session-context-dialog { position: fixed; inset: 0; margin: auto; width: min(48rem, calc(100vw - 2rem)); padding: 0; background: var(--ui-surface); color: var(--ui-text); }
+.session-context-dialog[open] { display: flex; flex-direction: column; }
+.session-context-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem; flex-shrink: 0; }
+.session-context-dialog-header h2 { margin: 0; font-size: 1rem; }
 .session-context-usage { --context-color: var(--ui-accent); display: inline-flex; align-items: center; gap: .5rem; color: var(--context-color); }
 .session-context-usage.context-warning { --context-color: var(--ui-warning); }
 .session-context-usage.context-full { --context-color: var(--ui-danger); }
@@ -985,9 +989,8 @@ button .icon,
 .session-context-meter::-webkit-progress-bar { background: var(--ui-divider); border-radius: inherit; }
 .session-context-meter::-webkit-progress-value { background: var(--context-color); border-radius: inherit; }
 .session-context-meter::-moz-progress-bar { background: var(--context-color); border-radius: inherit; }
-.session-context > summary:hover { background: var(--ui-subtle); }
 .session-context summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.session-context-panel { padding: .8rem; margin-top: .4rem; border: 1px solid var(--ui-divider); border-radius: .8rem; background: var(--ui-subtle); }
+.session-context-panel { padding: 0 .8rem .8rem; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
 .session-context-panel p { margin: .5rem 0; line-height: 1.6; }
 .session-context-panel progress { width: 100%; height: .5rem; accent-color: #5bac76; }
 .session-context-panel dl > div { display: flex; justify-content: space-between; gap: .75rem; padding: .25rem 0; }

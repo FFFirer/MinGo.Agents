@@ -14,16 +14,27 @@ export default function SessionContext(p: {
   const [loading, setLoading] = createSignal(false);
   const [compressing, setCompressing] = createSignal(false);
   const [open, setOpen] = createSignal(false);
+  let dialog: HTMLDialogElement | undefined;
+  let trigger: HTMLButtonElement | undefined;
+  function closeDetails() {
+    setOpen(false);
+    dialog?.close();
+  }
+  function openDetails() {
+    dialog?.showModal();
+    setOpen(true);
+    void refresh();
+  }
   let generation = 0;
   let snapshotSession: string | null | undefined;
   const sessionId = createMemo(() => p.sessionId);
   const refreshKey = createMemo(() => ({ id: p.sessionId, revision: p.revision, busy: p.busy }), undefined,
     { equals: (a, b) => a?.id === b.id && a?.revision === b.revision && a?.busy === b.busy });
-  createEffect(() => { sessionId(); setCompressionMessage(""); setCompressionError(""); });
+  createEffect(() => { sessionId(); closeDetails(); setError(""); setCompressionMessage(""); setCompressionError(""); });
   async function refresh() {
     const id = p.sessionId;
     const ticket = ++generation;
-    if (!id) { setSnapshot(undefined); return; }
+    if (!id) { setSnapshot(undefined); setLoading(false); return; }
     setLoading(true);
     try {
       const value = await json(`/sessions/${encodeURIComponent(id)}/context`);
@@ -38,7 +49,7 @@ export default function SessionContext(p: {
     untrack(() => { void refresh(); });
   });
   const timer = setInterval(() => { if (open() && !compressing()) void refresh(); }, 5000);
-  onCleanup(() => { ++generation; clearInterval(timer); });
+  onCleanup(() => { ++generation; clearInterval(timer); dialog?.close(); });
   const budget = () => snapshot()?.projection.before;
   const inputLimit = () => budget()?.inputLimit ?? ((budget()?.windowTokens ?? 0) - (budget()?.reservedOutputTokens ?? 0));
   const percent = () => budget() && inputLimit() > 0 ? Math.round(100 * budget().estimatedInputTokens / inputLimit()) : 0;
@@ -75,9 +86,9 @@ export default function SessionContext(p: {
     } catch (e) { if (id === p.sessionId) setCompressionError(e instanceof Error ? e.message : "压缩失败，原上下文已保留"); }
     finally { setCompressing(false); onBusy(false); void refresh(); }
   }
-  return <Show when={p.sessionId}><details class="session-context" onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary>
-      <span>上下文</span>
+  return <Show when={p.sessionId}><div class="session-context">
+    <Button ref={trigger} type="button" class="session-context-trigger" aria-label="查看上下文详情"
+      aria-haspopup="dialog" aria-controls="session-context-dialog" onClick={openDetails}>
       <span class="session-context-usage" classList={{ "context-warning": percent() >= 80, "context-full": percent() >= 100 }}>
         <Show when={budget()}>
           <progress class="session-context-meter" max={100} value={Math.min(100, percent())}
@@ -86,7 +97,15 @@ export default function SessionContext(p: {
         </Show>
         <span class="session-context-percent">{budget() ? inputLimit() > 0 ? `${percent()}%` : "预算无效" : loading() ? "读取中…" : "暂不可用"}</span>
       </span>
-    </summary>
+    </Button>
+    <dialog ref={dialog} id="session-context-dialog" class="workspace-dialog session-context-dialog"
+      aria-labelledby="session-context-title"
+      onCancel={event => { event.preventDefault(); closeDetails(); }}
+      onClose={() => { if (!dialog?.open) { setOpen(false); if (trigger?.isConnected) trigger.focus(); } }}>
+    <header class="session-context-dialog-header">
+      <h2 id="session-context-title">上下文详情</h2>
+      <Button type="button" autofocus onClick={closeDetails}>关闭</Button>
+    </header>
     <div class="session-context-panel" aria-busy={loading() || compressing()}>
       <p>当前会话下一次请求的基础快照，不含未发送草稿及执行中的临时内容。Token 为本地估算，并非最终发送预检。</p>
       <Show when={budget() && inputLimit() <= 0}><p role="alert">当前预算未留出输入空间，请重新选择上下文档位。</p></Show>
@@ -127,5 +146,6 @@ export default function SessionContext(p: {
       <Show when={compressionError()}><p role="alert">{compressionError()}</p></Show>
       <Show when={compressionMessage()}><p role="status">{compressionMessage()}</p></Show>
     </div>
-  </details></Show>;
+    </dialog>
+  </div></Show>;
 }
