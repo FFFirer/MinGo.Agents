@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import Button from "./Button.tsx";
+import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
 import { json } from "./api.ts";
 import { formatTokens } from "./format-tokens.ts";
 
@@ -14,17 +15,30 @@ export default function SessionContext(p: {
   const [loading, setLoading] = createSignal(false);
   const [compressing, setCompressing] = createSignal(false);
   const [open, setOpen] = createSignal(false);
-  let dialog: HTMLDialogElement | undefined;
+  let dialog: HTMLDivElement | undefined;
   let trigger: HTMLButtonElement | undefined;
   function closeDetails() {
     setOpen(false);
-    dialog?.close();
+    dialog?.hidePopover();
   }
-  function openDetails() {
-    dialog?.showModal();
-    setOpen(true);
-    void refresh();
-  }
+  createEffect(() => {
+    if (!open() || !dialog || !trigger) return;
+    const panel = dialog;
+    let active = true;
+    const stop = autoUpdate(trigger, panel, async () => {
+      const { x, y } = await computePosition(trigger!, panel, {
+        placement: "top-end", strategy: "fixed",
+        middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 }), size({ padding: 8,
+          apply({ availableHeight, availableWidth }) {
+            if (!active) return;
+            panel.style.maxHeight = `${Math.max(0, availableHeight)}px`;
+            panel.style.maxWidth = `${Math.max(0, availableWidth)}px`;
+          } })],
+      });
+      if (active) Object.assign(panel.style, { left: `${x}px`, top: `${y}px`, opacity: "1" });
+    });
+    onCleanup(() => { active = false; stop(); });
+  });
   let generation = 0;
   let snapshotSession: string | null | undefined;
   const sessionId = createMemo(() => p.sessionId);
@@ -49,7 +63,7 @@ export default function SessionContext(p: {
     untrack(() => { void refresh(); });
   });
   const timer = setInterval(() => { if (open() && !compressing()) void refresh(); }, 5000);
-  onCleanup(() => { ++generation; clearInterval(timer); dialog?.close(); });
+  onCleanup(() => { ++generation; clearInterval(timer); dialog?.hidePopover(); });
   const budget = () => snapshot()?.projection.before;
   const inputLimit = () => budget()?.inputLimit ?? ((budget()?.windowTokens ?? 0) - (budget()?.reservedOutputTokens ?? 0));
   const percent = () => budget() && inputLimit() > 0 ? Math.round(100 * budget().estimatedInputTokens / inputLimit()) : 0;
@@ -88,7 +102,7 @@ export default function SessionContext(p: {
   }
   return <Show when={p.sessionId}><div class="session-context">
     <Button ref={trigger} type="button" class="session-context-trigger" aria-label="查看上下文详情"
-      aria-haspopup="dialog" aria-controls="session-context-dialog" onClick={openDetails}>
+      aria-haspopup="dialog" aria-controls="session-context-dialog" aria-expanded={open()} popovertarget="session-context-dialog">
       <span class="session-context-usage" classList={{ "context-warning": percent() >= 80, "context-full": percent() >= 100 }}>
         <Show when={budget()}>
           <progress class="session-context-meter" max={100} value={Math.min(100, percent())}
@@ -98,13 +112,20 @@ export default function SessionContext(p: {
         <span class="session-context-percent">{budget() ? inputLimit() > 0 ? `${percent()}%` : "预算无效" : loading() ? "读取中…" : "暂不可用"}</span>
       </span>
     </Button>
-    <dialog ref={dialog} id="session-context-dialog" class="workspace-dialog session-context-dialog"
+    <div ref={dialog} id="session-context-dialog" popover="auto" role="dialog" class="session-context-dialog"
       aria-labelledby="session-context-title"
-      onCancel={event => { event.preventDefault(); closeDetails(); }}
-      onClose={() => { if (!dialog?.open) { setOpen(false); if (trigger?.isConnected) trigger.focus(); } }}>
+      onToggle={event => {
+        const isOpen = event.newState === "open";
+        setOpen(isOpen);
+        if (isOpen) void refresh();
+        else if (dialog) dialog.style.opacity = "0";
+      }}
+      onKeyDown={event => {
+        if (event.key === "Escape") { event.preventDefault(); closeDetails(); trigger?.focus(); }
+      }}>
     <header class="session-context-dialog-header">
       <h2 id="session-context-title">上下文详情</h2>
-      <Button type="button" autofocus onClick={closeDetails}>关闭</Button>
+      <Button type="button" autofocus onClick={() => { closeDetails(); trigger?.focus(); }}>关闭</Button>
     </header>
     <div class="session-context-panel" aria-busy={loading() || compressing()}>
       <p>当前会话下一次请求的基础快照，不含未发送草稿及执行中的临时内容。Token 为本地估算，并非最终发送预检。</p>
@@ -146,6 +167,6 @@ export default function SessionContext(p: {
       <Show when={compressionError()}><p role="alert">{compressionError()}</p></Show>
       <Show when={compressionMessage()}><p role="status">{compressionMessage()}</p></Show>
     </div>
-    </dialog>
+    </div>
   </div></Show>;
 }

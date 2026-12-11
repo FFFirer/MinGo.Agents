@@ -977,8 +977,8 @@ button .icon,
 .composer-context-footer #harness-status { text-align: start; }
 .session-context { display: flex; justify-content: flex-end; font-size: .8rem; color: var(--ui-muted); }
 .session-context-trigger { padding: .35rem .25rem; min-height: 0; height: auto; }
-.session-context-dialog { position: fixed; inset: 0; margin: auto; width: min(48rem, calc(100vw - 2rem)); padding: 0; background: var(--ui-surface); color: var(--ui-text); }
-.session-context-dialog[open] { display: flex; flex-direction: column; }
+.session-context-dialog { position: fixed; inset: auto; margin: 0; width: min(36rem, calc(100vw - 1rem)); max-height: calc(100dvh - 1rem); padding: 0; opacity: 0; overflow: hidden; border: 1px solid var(--ui-border); border-radius: .75rem; box-shadow: 0 .5rem 2rem #0003; background: var(--ui-surface); color: var(--ui-text); }
+.session-context-dialog:popover-open { display: flex; flex-direction: column; }
 .session-context-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem; flex-shrink: 0; }
 .session-context-dialog-header h2 { margin: 0; font-size: 1rem; }
 .session-context-usage { --context-color: var(--ui-accent); display: inline-flex; align-items: center; gap: .5rem; color: var(--context-color); }
