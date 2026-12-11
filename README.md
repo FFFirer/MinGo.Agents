@@ -28,7 +28,9 @@ SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Applicat
 
 依赖关系、每项改造的方向与原因、SDK 迁移方式和验证结果见[核心实现重构说明](docs/core-refactoring.md)。AgentResearch 仅作为设计参考，项目不引用或依赖它。
 
-AgentResearch 对照中尚未完整对齐的 10 类能力，见[能力差距分阶段实现计划](docs/capability-gap-implementation-plan.md)，包含优先级、依赖、验收标准和每阶段启动提示词。
+基础能力、产品能力、适用场景及端到端操作示例，见[能力总览与典型使用场景](docs/capabilities-and-scenarios.md)，覆盖专用预设、审批与核对、工作区切换、混合 Agent 编排及用量排查。
+
+AgentResearch 对照的 10 类能力已按阶段实施并验收，交付范围、依赖、验收证据和剩余限制见[能力差距分阶段实现计划](docs/capability-gap-implementation-plan.md)。
 
 ## 独立运行
 
