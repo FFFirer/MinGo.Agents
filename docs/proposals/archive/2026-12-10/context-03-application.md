@@ -1,6 +1,6 @@
 # 提案 03：API 与前端应用
 
-状态：已实施并验收通过；设计基线见 [总提案](../context-management-plan.md)。
+状态：已归档（2026-12-10）；已实施并验收通过；设计基线见 [总提案](../../../context-management-plan.md)。
 
 参考 Pi 的手动 compact 与上下文状态、OpenCode 的默认自动管理；采用已有折叠面板，不新增独立设置页面。
 

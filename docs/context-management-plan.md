@@ -56,11 +56,11 @@
 
 低层 Core 的 AllowHistoryTrimming 默认 true 保留兼容；Harness 设置 false，压缩失败或仍放不下则明确返回，不静默删除近期消息。媒体采用独立固定估值（图片 1500、PDF 2000），不按 Base64 长度换算；不是 token 上界。
 
-## 阶段提案索引
+## 阶段提案索引（已于 2026-12-10 归档）
 
-- [01 Core/Providers](proposals/context-01-core.md)
-- [02 Harness/SDK](proposals/context-02-sdk.md)
-- [03 应用层](proposals/context-03-application.md)
+- [01 Core/Providers](proposals/archive/2026-12-10/context-01-core.md)
+- [02 Harness/SDK](proposals/archive/2026-12-10/context-02-sdk.md)
+- [03 应用层](proposals/archive/2026-12-10/context-03-application.md)
 
 ## 最终验收（2026-12-09）
 
