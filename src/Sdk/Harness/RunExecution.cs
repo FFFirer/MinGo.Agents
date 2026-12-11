@@ -117,8 +117,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 Pipeline = compositionIdentity, options.CompositionVersion,
                 ToolPolicyVersion = 2,
                 Approval = approvalIdentity,
-                Workspace = HarnessComposition.Describe(options.WorkspaceTools),
-                General = HarnessComposition.Describe(options.GeneralTools),
+                Workspace = HarnessCallbackIdentity.Apply(HarnessComposition.Describe(options.WorkspaceTools), options.CallbackIdentityAliases),
+                General = HarnessCallbackIdentity.Apply(HarnessComposition.Describe(options.GeneralTools), options.CallbackIdentityAliases),
                 Provider = new { registration.Id, registration.Revision },
                 Plan = preset,
                 Tools = allowedTools.OrderBy(entry => entry.Key, StringComparer.Ordinal)

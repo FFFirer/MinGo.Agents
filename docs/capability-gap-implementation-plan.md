@@ -1,6 +1,6 @@
 # AgentResearch 能力差距分阶段实现计划
 
-日期：2026-12-10。状态：阶段 1～9 已实施并验收；阶段 10 待实施前复核。
+日期：2026-12-10。状态：阶段 1～10 已实施并验收；具体保证与限制见各阶段记录。
 
 ## 范围与基线
 
@@ -33,7 +33,7 @@ P0：先保护副作用、恢复和实际用量。P1：完善可复用扩展、�
 | 7 | 8 | 供应商补充、模型容量目录与 IChatClient | P1 | 现有 Providers/多模态/预算契约 | 已验收（7A/7B/7C） |
 | 8 | 10 | OpenTelemetry 与 OTLP 导出 | P1 | 4 | 已验收 |
 | 9 | 5 | 完整远端 Agent 的会话与恢复接入 | P2 | 3、4、5 | 已验收 |
-| 10 | 6 | 计划执行、主管路由与任务结果语义 | P2 | 3、5；远端参与者另依赖 9 | 待复核 |
+| 10 | 6 | 计划执行、主管路由与任务结果语义 | P2 | 3、5；远端参与者另依赖 9 | 已验收 |
 
 建议交付顺序为 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10。依赖允许时，4、7 可独立推进，8 可在 4 后推进；这表示任务解耦，不要求并行代理。阶段 10 的本地部分可在 9 之前交付，远端验收须等 9 完成。5、6 不依赖 4，不为等待账本而阻塞。
 
@@ -675,11 +675,53 @@ git diff --check
 
 验收：
 
-- [ ] 依赖环、未知 Agent 和超预算在相应调用前拒绝；计划、委派与主管路由各有可重复样本。
-- [ ] 中途暂停/重启后复用已保存计划、选择和输出；完成步骤不重跑，参与者未知结果只查询或核对。
-- [ ] 需要补信息、外部任务未完及只有“已完成”文本但无证据时，不标任务完成；输入/外部结果到达后可继续。
-- [ ] 本地参与者完成全链路；阶段 9 完成后验证本地＋远端混合流程、取消及核对传播。未完成远端验收时标注本地部分完成。
-- [ ] 浏览器可检查步骤与证据，并操作合法恢复入口；聊天、审批、工作区、压缩与用量回归通过。
+- [x] 依赖环、未知 Agent 和超预算在相应调用前拒绝；计划、委派与主管路由各有可重复样本。
+- [x] 中途暂停/重启后复用已保存计划、选择和输出；完成步骤不重跑，参与者未知结果只查询或核对。
+- [x] 需要补信息、外部任务未完及只有“已完成”文本但无证据时，不标任务完成；输入/外部结果到达后可继续。
+- [x] 本地参与者完成全链路；本地＋远端混合流程、取消及核对传播已验证。
+- [x] 浏览器可检查步骤与证据，并操作合法恢复入口；聊天、审批、工作区、压缩与用量回归通过。
+
+### 阶段 10 验收记录（2026-12-10）
+
+前置复核：阶段 3 的未知工具结果门控、原 Run 核对与投影保持由 Harness 拥有；阶段 5 的 Profile、参数、指令资源与组件版本继续冻结；阶段 9 已有完整远端会话、持久 Invocation 关联、能力门控和只查询恢复。本阶段开始前按授权将全部阶段 9 变更提交为 `9b7a0a3`，随后在干净工作树实施。没有增加第二套 Agent Loop、模型客户端或计费账本。
+
+实际交付：
+
+- Invocation 增加可选 TaskId、任务结果和与实际 Run 关联的 tool/artifact 证据。Hosting 的本地投影只接受已开始且成功完成的持久工具事实；普通结束文本、编造工具引用和空证据完成声明不能满足默认任务策略。远端 TaskResults 能力默认关闭；启用后校验报告大小、证据归属与完成引用，工作流保留本地代理 Run 和远端原始引用的关联。
+- 现有 WorkflowRunner 扩展 CreateTaskAsync、DelegateAsync、ActAsync，提供版本化计划提供者、路由和结果策略接缝；内置 manual/sequential、fixed/supervisor、task/execution/response。计划仅创建时生成，DAG、参与者和最低预算校验后保存。主管选择必须精确落在候选集合；实际输入、选择、理由、组件版本、参与者执行身份和稳定调用 ID 均先持久化再派发。
+- 已保存意图重启后只查询；完成前缀不重跑、不重新规划或重新路由。等待用户、等待外部和受阻均保留独立任务状态；显式补充输入保存旧尝试再开启新调用。操作记录稳定决定 ID 与修订，重复幂等、内容冲突拒绝。审批/核对/暂停沿原 Run 转交；本地审批和核对继续使用原会话入口。
+- 总取消先保存意图，未开始步骤不派发；进行中的参与者至多取消一次，丢失确认时保持等待外部，查询确认后结案。保留完成前缀与证据。MaxCalls 只限制工作流发起的 Agent 派发及恢复调用，查询、重复决定和取消不重复计数；不冒充参与者内部模型/token 总预算。
+- Server 以已有本地/远端会话为参与者，发布目录、组件、任务、委派、动作 API。只读执行身份解析避免首次默认模型路由写回造成假冲突；会话改名可兼容，执行配置和路由/结果策略版本变化拒绝继续。Web 提供委派、冻结计划、参与者选择及理由、历史、证据、任务状态和合法恢复入口，保留旧 JSON 工作流并明确仅报告调用状态；复用全局无边框按钮和可访问表单。
+
+验收证据：
+
+- Release 全解构建 0 warning、0 error，Web 类型检查及生产构建通过；完整 CoreContracts 通过，包含三存储的阶段 3/4/5/6/9 保证和旧 Invocation/Workflow 回归。
+- 新增 WorkflowTaskContracts 对内存/FileWorkflowStore 验证：非法图/参与者/最低预算零派发、计划提供者仅一次、主管选择与输出冻结、重启无需原计划提供者、组件/参与者变化拒绝、预算耗尽、等待/受阻不误判、显式输入及幂等冲突、意图提交后派发前崩溃只查询、取消丢确认及重启查询、人工核对后同 Run 恢复和副作用一次。
+- workflow_tasks_smoke.py 对真实生产 Server 的 JSON/SQLite 会话分别验证本地工具前缀＋远端受理后断连、强杀重启只查询、完成前缀和远端副作用均不重复、主管路由、等待后补充输入、审批/暂停/恢复、混合流程取消及核对后后缀只执行一次。本地审批通过原会话 API 执行并传播到同一工作流 Invocation，不增加工作流派发次数。
+- 使用真实阶段 9 Release 二进制创建远端待恢复运行和本地 Profile 待审批运行，切换阶段 10 后远端身份完全一致、可查询恢复，本地原 Run 审批继续完成。此项初次发现原始 IL 元数据 token 变化导致宿主回调身份误判；现仅为四个签名及解析后方法体指纹精确匹配的既有宿主/SDK 回调提供冻结别名。未知或真实变化回调仍使用原身份，组件/参数/资源等其余字段继续校验；Profile 非法配置及不兼容恢复负例回归通过。
+- 真实浏览器使用生产 Web/Server 完成：键盘委派并推进、查看本地工具/远端交付证据、纯完成文本受阻、等待输入后保留历史完成、主管实际选择与理由、远端审批/暂停/核对/取消、本地审批链接回原聊天并查询传播、非法依赖拒绝且输入和旧快照保留。检查按钮边框为 0、表单布局和窄宽度无横向溢出，无控制台错误。浏览器连接曾长时间超时，重置连接后完成全部操作，没有将连接失败记为验收通过。
+- 浏览器发现取消已确认后步骤结果仍显示等待的问题，已同步步骤状态与任务判定，增加断言并重新构建、重跑任务测试及浏览器复验通过。
+- 既有 profiles_smoke、remote_agents_smoke、workspace_smoke、ledger_smoke 通过，覆盖配置恢复、真实工具审批、工作区 A/B/None、普通/压缩账本、取消与强杀重启去重；telemetry_smoke 三信号、脱敏、采样独立、故障有界和关闭刷新全部通过。
+- ContextHttpSmoke.ps1 通过有效输入上限、自动压缩策略、空压缩拒绝、暂停排除、模型/协议恢复、工作区校验、有界工具结果读取、会话隔离及重启持久化回归。
+
+本轮主要命令：
+
+```powershell
+dotnet build MinGo.Agents.slnx -c Release --no-restore -p:OutputPath="$PWD/.artifacts-agent/stage10/"
+dotnet .artifacts-agent/stage10/CoreContracts.dll
+dotnet .artifacts-agent/stage10/CoreContracts.dll --tasks-only
+python tests/ServerSmoke/workflow_tasks_smoke.py --server .artifacts-agent/stage10/MinGo.Agents.Server.dll --previous-server .artifacts-agent/stage9/MinGo.Agents.Server.dll
+python tests/ServerSmoke/profiles_smoke.py --server .artifacts-agent/stage10/MinGo.Agents.Server.dll
+python tests/ServerSmoke/remote_agents_smoke.py --server .artifacts-agent/stage10/MinGo.Agents.Server.dll
+python tests/ServerSmoke/workspace_smoke.py --server .artifacts-agent/stage10/MinGo.Agents.Server.dll
+python tests/ServerSmoke/ledger_smoke.py --server .artifacts-agent/stage10/MinGo.Agents.Server.dll
+python tests/ServerSmoke/telemetry_smoke.py --probe .artifacts-agent/stage10/CoreContracts.dll --server .artifacts-agent/stage10/MinGo.Agents.Server.dll
+./tests/ContextHttpSmoke.ps1 -ServerDll .artifacts-agent/stage10/MinGo.Agents.Server.dll
+npm --prefix src/Application/Web run build
+git diff --check
+```
+
+SDK/API、报告协议和边界见[任务计划、委派与主管路由](workflow-tasks.md)。兼容：旧快照缺少 Task 沿用旧路径，无数据库迁移；未启用 TaskResults 的远端目录保持原身份。工作流沿用内存/文件存储、单宿主写入约定，参与会话和账本仍覆盖内存/JSON/SQLite。业务完成条件由宿主版本化策略负责，成功工具观察仅是最低证据要求。没有长期自主调度、分布式执行或任意外部服务 exactly-once 保证；远端验收使用独立 HTTP 协议夹具，尚未联调真实远端产品。阶段结论：**阶段 10 已实施并验收**。
 
 启动提示词：
 

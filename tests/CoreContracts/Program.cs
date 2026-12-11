@@ -2,6 +2,20 @@ using MinGo.Agents.Core;
 using MinGo.Agents.Hosting;
 using MinGo.Agents.Harness;
 
+if (args is ["--callback-identities", var assemblyPath])
+{
+    var path = Path.GetFullPath(assemblyPath);
+    var assembly = System.Reflection.Assembly.LoadFile(path);
+    var harness = System.Reflection.Assembly.LoadFile(Path.Combine(Path.GetDirectoryName(path)!, "MinGo.Agents.Harness.dll"));
+    foreach (var type in assembly.GetTypes().Concat(harness.GetTypes()))
+        foreach (var method in type.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
+            if (type.Name is "McpSettings" && method.Name == "Tools" || type.Name == "ToolSettings" && method.Name == "ResolveWorkspace" ||
+                type.FullName!.Contains("Program+") && method.ReturnType == typeof(bool) && method.GetParameters() is [{ ParameterType.FullName: "MinGo.Agents.Core.ToolCall" }] ||
+                type.FullName!.Contains("HarnessBuilder+") && method.Name.Contains("<Build>") && method.ReturnType.ToString().Contains("IReadOnlyList"))
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { Descriptor = HarnessCallbackIdentity.Describe(method), Fingerprint = HarnessCallbackIdentity.Fingerprint(method) }));
+    return;
+}
+
 if (args is ["telemetry-probe", var telemetryEndpoint, var telemetryMode])
 {
     try { await TelemetryContracts.ProbeAsync(telemetryEndpoint, telemetryMode); }
@@ -41,6 +55,13 @@ if (args is ["ledger-child", var ledgerBackend, var ledgerRoot])
 if (args is ["--remote-only"])
 {
     try { await RemoteAgentContracts.VerifyAsync(); }
+    catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--tasks-only"])
+{
+    try { await WorkflowTaskContracts.VerifyAsync(); }
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
 }
@@ -99,6 +120,7 @@ await ModelCallLedgerContracts.VerifyAsync();
 await ProfileContracts.VerifyAsync();
 await WorkspaceContracts.VerifyAsync();
 await RemoteAgentContracts.VerifyAsync();
+await WorkflowTaskContracts.VerifyAsync();
 
 var tool = new ToolCall("one", "missing", "{}");
 var second = new ToolCall("two", "missing", "[]");

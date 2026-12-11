@@ -506,3 +506,9 @@ button.danger:hover:enabled {
 .tool-config button {
   justify-self: start;
 }
+.workflow-tasks-panel form, .workflow-tasks-panel fieldset { display: grid; gap: .75rem; min-width: 0; }
+.workflow-tasks-panel label { display: grid; gap: .35rem; min-width: 0; }
+.workflow-tasks-panel textarea { width: 100%; min-height: 5rem; }
+.workflow-tasks-panel button { justify-self: start; }
+.workflow-tasks-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-tasks-panel ol > li { margin-block: 1rem; }

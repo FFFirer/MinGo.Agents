@@ -45,7 +45,7 @@ public sealed class RemoteAgentSessions
         return store.CommitAsync(session, null, ct);
     }
 
-    public async Task<AgentSession> SubmitAsync(Guid sessionId, Guid operationId, string prompt, long revision, CancellationToken ct = default)
+    public async Task<AgentSession> SubmitAsync(Guid sessionId, Guid operationId, string prompt, long revision, CancellationToken ct = default, string? taskId = null)
     {
         ValidateId(operationId);
         if (string.IsNullOrWhiteSpace(prompt) || prompt.Length > 32000) throw new ArgumentException("Invalid prompt.");
@@ -55,15 +55,15 @@ public sealed class RemoteAgentSessions
             var duplicate = session.Runs.FirstOrDefault(run => run.InvocationIds.Contains(operationId));
             if (duplicate is not null)
             {
-                if (duplicate.Input != prompt || duplicate.Remote?.Commands.FirstOrDefault()?.Id != operationId) throw new RemoteAgentConflictException();
+                if (duplicate.Input != prompt || duplicate.TaskId != taskId || duplicate.Remote?.Commands.FirstOrDefault()?.Id != operationId) throw new RemoteAgentConflictException();
                 return duplicate == session.Runs.Last() ? await Query(session, duplicate, backend, ct) : session;
             }
             RequireRevision(session, revision);
             if (session.Runs.Any(run => !Terminal(run.Status))) throw new RemoteAgentConflictException();
             var run = new AgentRun(Guid.NewGuid(), "", prompt, DateTimeOffset.UtcNow, "needs_reconciliation", [])
-            { InvocationIds = [operationId], Remote = new(operationId) { Commands = [new(operationId, "submit")] } };
+            { TaskId = taskId, InvocationIds = [operationId], Remote = new(operationId) { Commands = [new(operationId, "submit")] } };
             session = await Save(session with { Runs = [.. session.Runs, run] }, ct);
-            return await Observe(session, run, backend, async () => await backend.Client.SubmitAsync(new(session.Remote!.SessionId, operationId, prompt), ct));
+            return await Observe(session, run, backend, async () => await backend.Client.SubmitAsync(new(session.Remote!.SessionId, operationId, prompt) { TaskId = taskId }, ct));
         }, ct);
     }
 
@@ -107,6 +107,7 @@ public sealed class RemoteAgentSessions
             session = await Replace(session, run, ct);
             var request = new InvocationRequest(session.Remote!.SessionId, command.Id, RunId: remote.RunId, Revision: command.Revision)
             {
+                TaskId = run.TaskId,
                 Decision = command.Kind == "decision" ? new(command.DecisionId!.Value, command.Approved!.Value) : null,
                 Reconciliation = command.Kind == "reconcile" ? new(command.Id, command.Outcome!, command.Evidence!, command.Output) : null
             };
@@ -200,6 +201,17 @@ public sealed class RemoteAgentSessions
             }
         }
         var state = status.State;
+        if (backend?.Descriptor.Capabilities.TaskResults == true)
+        {
+            var evidence = status.Evidence ?? [];
+            if (evidence.Count > 128 || evidence.Any(item => item is null || item.RunId != (status.RunId ?? remote.RunId) ||
+                item.Kind is not ("tool" or "artifact") || string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Reference) || item.Reference.Length > 4000 || item.Description?.Length > 4000) ||
+                status.TaskResult is { } task && (task.State is not ("completed" or "waiting_for_user" or "waiting_external" or "blocked") || task.Summary?.Length > 16000 || task.Evidence is null ||
+                    task.Evidence.Any(item => !evidence.Contains(item)))) throw new RemoteAgentConflictException();
+            RemoteTaskEvidence Map(InvocationEvidence item) => new(item.Id, item.Kind, item.RunId, item.Reference, item.Description);
+            remote = remote with { TaskEvidence = evidence.Select(Map).ToArray(), TaskResult = status.TaskResult is { } value
+                ? new(value.State, value.Summary, value.Evidence.Select(Map).ToArray()) : null };
+        }
         var localState = state == "pending_confirmation" ? "needs_reconciliation" : state is "error" or "rejected" ? "failed" : state;
         remote = remote with { RunId = status.RunId ?? remote.RunId, Revision = status.Revision ?? remote.Revision,
             State = backend is null && remote.Resolution is not null ? remote.State : state,

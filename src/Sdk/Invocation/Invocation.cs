@@ -13,12 +13,14 @@ public sealed record InvocationCapabilities(bool HarnessInterception, bool Idemp
     public bool Reconciliation { get; init; }
     public bool Inspection { get; init; }
     public bool ModelCalls { get; init; }
+    public bool TaskResults { get; init; }
 }
 public sealed record InvocationRequest(Guid SessionId, Guid InvocationId, string? Prompt = null,
     Guid? RunId = null, int? Revision = null)
 {
     public InvocationDecision? Decision { get; init; }
     public InvocationReconciliation? Reconciliation { get; init; }
+    public string? TaskId { get; init; }
 }
 public sealed record InvocationDecision(Guid Id, bool Approved);
 public sealed record InvocationReconciliation(Guid Id, string Outcome, string Evidence, string? Output = null);
@@ -31,6 +33,8 @@ public sealed record InvocationStatus(Guid InvocationId, Guid? RunId, string Sta
     public InvocationApproval? Approval { get; init; }
     public string? Inspection { get; init; }
     public IReadOnlyList<InvocationModelCall>? ModelCalls { get; init; }
+    public IReadOnlyList<InvocationEvidence>? Evidence { get; init; }
+    public InvocationTaskResult? TaskResult { get; init; }
 }
 
 public interface IAgentInvocation

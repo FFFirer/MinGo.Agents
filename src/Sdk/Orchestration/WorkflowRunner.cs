@@ -4,20 +4,50 @@ namespace MinGo.Agents.Orchestration;
 
 public sealed record WorkflowStep(string Id, Guid SessionId, string Prompt,
     string[]? DependsOn = null, string? InputFrom = null, string? RouteFrom = null,
-    string? RouteEquals = null);
+    string? RouteEquals = null)
+{
+    public string? AgentId { get; init; }
+    public string[] Candidates { get; init; } = [];
+    public string Router { get; init; } = "fixed";
+    public string? SelectionFrom { get; init; }
+    public string ResultPolicy { get; init; } = "task";
+}
 public sealed record WorkflowStepSnapshot(string StepId, InvocationRequest? Request,
-    string State, InvocationStatus? Invocation = null);
+    string State, InvocationStatus? Invocation = null)
+{
+    public WorkflowSelection? Selection { get; init; }
+    public InvocationTaskResult? Result { get; init; }
+    public IReadOnlyList<WorkflowAttempt> Attempts { get; init; } = [];
+    public bool CancelAttempted { get; init; }
+}
+public sealed record WorkflowAttempt(InvocationRequest Request, InvocationStatus? Invocation, InvocationTaskResult? Result);
 public sealed record WorkflowSnapshot(Guid Id, IReadOnlyList<WorkflowStep> Plan, IReadOnlyList<WorkflowStepSnapshot> Steps)
 {
     public long Revision { get; init; }
+    public WorkflowTaskDefinition? Task { get; init; }
+    public InvocationTaskResult? Result { get; init; }
+    public int CallsUsed { get; init; }
+    public bool CancelRequested { get; init; }
+    public IReadOnlyList<WorkflowActionRecord> Actions { get; init; } = [];
 }
 
 public sealed class WorkflowRunner(IWorkflowStore store, IAgentInvocation invocation)
 {
     private readonly SemaphoreSlim gate = new(1);
+    private WorkflowTaskExecution? tasks;
+    public WorkflowRunner(IWorkflowStore store, IAgentInvocation invocation, WorkflowExecutionServices services) : this(store, invocation)
+        => tasks = new(store, services);
+    public Task<WorkflowSnapshot> CreateTaskAsync(WorkflowTaskRequest request, CancellationToken ct = default) =>
+        (tasks ?? throw new NotSupportedException("Configure task execution services.")).CreateAsync(request, ct);
+    public Task<WorkflowSnapshot> DelegateAsync(WorkflowDelegation request, CancellationToken ct = default) =>
+        CreateTaskAsync(new(request.Goal, [new("delegate", Guid.Empty, request.Prompt) { AgentId = request.AgentId, ResultPolicy = request.ResultPolicy }])
+            { PlanProvider = "sequential", MaxCalls = request.MaxCalls }, ct);
+    public Task<WorkflowSnapshot?> ActAsync(Guid id, WorkflowTaskAction action, CancellationToken ct = default) =>
+        (tasks ?? throw new NotSupportedException("Configure task execution services.")).ActAsync(id, action, ct);
 
     public async Task<WorkflowSnapshot> CreateAsync(WorkflowStep[] plan, CancellationToken ct = default)
     {
+        if (plan.Any(step => step is null || step.SessionId == Guid.Empty)) throw new ArgumentException("Legacy workflows require session IDs.");
         var ordered = Order(plan);
         var snapshot = new WorkflowSnapshot(Guid.NewGuid(), ordered,
             ordered.Select(step => new WorkflowStepSnapshot(step.Id, null, "waiting")).ToArray());
@@ -34,6 +64,11 @@ public sealed class WorkflowRunner(IWorkflowStore store, IAgentInvocation invoca
         {
             var snapshot = await GetAsync(id, ct);
             if (snapshot is null) return null;
+            if (snapshot.Task is not null)
+            {
+                if (resumeStep is not null) throw new ArgumentException("Use task actions with the workflow revision.");
+                return await (tasks ?? throw new NotSupportedException()).AdvanceAsync(id, ct);
+            }
             var steps = snapshot.Steps.ToDictionary(step => step.StepId, StringComparer.Ordinal);
             if (resumeStep is not null && !steps.ContainsKey(resumeStep))
                 throw new ArgumentException("Unknown workflow step.", nameof(resumeStep));
@@ -100,13 +135,13 @@ public sealed class WorkflowRunner(IWorkflowStore store, IAgentInvocation invoca
         finally { gate.Release(); }
     }
 
-    private static IEnumerable<string> Dependencies(WorkflowStep step) =>
-        (step.DependsOn ?? []).Concat(new[] { step.InputFrom, step.RouteFrom }.OfType<string>()).Distinct(StringComparer.Ordinal);
+    internal static IEnumerable<string> Dependencies(WorkflowStep step) =>
+        (step.DependsOn ?? []).Concat(new[] { step.InputFrom, step.RouteFrom, step.SelectionFrom }.OfType<string>()).Distinct(StringComparer.Ordinal);
 
-    private static WorkflowStep[] Order(WorkflowStep[] plan)
+    internal static WorkflowStep[] Order(WorkflowStep[] plan)
     {
         if (plan.Length == 0 || plan.Any(step => step is null || string.IsNullOrWhiteSpace(step.Id) ||
-            step.SessionId == Guid.Empty || string.IsNullOrWhiteSpace(step.Prompt) ||
+            step.SessionId == Guid.Empty && step.AgentId is null && step.Candidates.Length == 0 || string.IsNullOrWhiteSpace(step.Prompt) ||
             (step.RouteFrom is null) != (step.RouteEquals is null)))
             throw new ArgumentException("Invalid workflow plan.", nameof(plan));
         var byId = plan.ToDictionary(step => step.Id, StringComparer.Ordinal);

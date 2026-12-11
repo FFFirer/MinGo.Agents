@@ -114,6 +114,7 @@ public sealed partial class HarnessBuilder
     public AgentRuntime Build(ISessionStore store, HarnessOptions? options = null)
     {
         options ??= new();
+        options = options with { CallbackIdentityAliases = HarnessCallbackIdentity.Freeze(options.CallbackIdentityAliases) };
         var orderedRuns = HarnessComposition.Order(runs);
         var orderedModels = HarnessComposition.Order(modelCalls);
         var orderedTools = HarnessComposition.Order(toolCalls);
@@ -125,9 +126,9 @@ public sealed partial class HarnessBuilder
             Tools = orderedTools.Select(entry => entry.Component.Id).ToArray(),
             Authorizers = authorizerIds.ToArray(), Projectors = projectorIds.ToArray(),
             Filters = filterIds.ToArray(), Observers = observerIds.ToArray(),
-            Compatibility = compatibility.ToArray(),
-            HostApproval = HarnessComposition.Describe(options.RequiresApproval),
-            HostGeneralTools = HarnessComposition.Describe(options.GeneralTools)
+            Compatibility = HarnessCallbackIdentity.Apply(compatibility, options.CallbackIdentityAliases),
+            HostApproval = HarnessCallbackIdentity.Apply(HarnessComposition.Describe(options.RequiresApproval), options.CallbackIdentityAliases),
+            HostGeneralTools = HarnessCallbackIdentity.Apply(HarnessComposition.Describe(options.GeneralTools), options.CallbackIdentityAliases)
         }), authorizers.ToArray(), projectors.ToArray(), filters.ToArray(), observers.ToArray(), options.PolicyDiagnostic);
         var policies = approval.ToArray();
         var hostPolicy = options.RequiresApproval;

@@ -40,7 +40,8 @@ public sealed partial class AgentRuntime
         IEnumerable<HarnessDefinition>? harnesses = null, HarnessOptions? options = null)
     {
         this.store = store;
-        this.options = (options ?? new()) with { ModelCalls = options?.ModelCalls ?? new InMemoryModelCallStore() };
+        this.options = (options ?? new()) with { ModelCalls = options?.ModelCalls ?? new InMemoryModelCallStore(),
+            CallbackIdentityAliases = HarnessCallbackIdentity.Freeze(options?.CallbackIdentityAliases) };
         registrations = new(providers, models, tools ?? [AgentTool.UtcTime], harnesses ?? []);
     }
 
@@ -70,6 +71,27 @@ public sealed partial class AgentRuntime
     public HarnessDefinition[] ListHarnesses() => registrations.Plans.Values.ToArray();
 
     public bool IsRunning(Guid id) => operations.IsRunning(id);
+
+    /// <summary>Opaque identity of the effective execution configuration; resolves default routes without executing a model/tool.</summary>
+    public async Task<string?> GetExecutionIdentityAsync(Guid id, CancellationToken ct = default)
+    {
+        var session = await store.GetAsync(id, ct);
+        if (session is null) return null;
+        if (session.Remote is not null) return HarnessComposition.Hash(new { session.Remote, session.Plan });
+        var effective = ForPlan(session.Plan);
+        if (!effective.registrations.Catalog.Models.TryGetValue(session.ModelId, out var model)) throw new InvalidOperationException("Session model unavailable.");
+        var registration = effective.registrations.Catalog.Providers[model.Provider];
+        var tools = effective.registrations.ResolveTools(session, HarnessPlan.Compile(session.Plan), effective.options);
+        var route = registration.Resolver?.BindRoute(model.Name, session.Route, tools.Count > 0).Binding;
+        return HarnessComposition.Hash(new
+        {
+            Schema = 1, session.Plan, Model = model, ProviderRevision = registration.Revision, Route = route,
+            session.ContextLimits, session.ReasoningEffort, session.WorkspaceId,
+            WorkspaceIdentity = session.WorkspaceId is { } workspace ? effective.options.WorkspaceIdentity?.Invoke(workspace) : null,
+            Pipeline = effective.Composition.Identity, effective.options.CompositionVersion,
+            Tools = tools.OrderBy(item => item.Key, StringComparer.Ordinal).Select(item => new { item.Key, item.Value.Revision, item.Value.Definition }).ToArray()
+        });
+    }
 
     public async Task<AgentSession[]> ListAsync(CancellationToken ct = default) =>
         (await store.ListAsync(ct)).Select(session => IsRunning(session.Id) ? session : session with
@@ -248,8 +270,8 @@ public sealed partial class AgentRuntime
         Execute(new(input.SessionId, input.RunId, null) { Revision = input.Revision }, ct);
 
     internal IAsyncEnumerable<AgentEvent> InvokeAsync(Guid sessionId, Guid invocationId, string? prompt,
-        Guid? runId, int? revision, CancellationToken ct) =>
-        Execute(new(sessionId, runId, prompt) { Revision = revision, InvocationId = invocationId }, ct);
+        Guid? runId, int? revision, CancellationToken ct, string? taskId = null) =>
+        Execute(new(sessionId, runId, prompt) { Revision = revision, InvocationId = invocationId, TaskId = taskId }, ct);
 
     private async IAsyncEnumerable<AgentEvent> Execute(HarnessRunRequest request,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)

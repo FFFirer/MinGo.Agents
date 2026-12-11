@@ -114,6 +114,7 @@ builder.Services.AddSingleton(sp =>
     return harnessBuilder.Build(sp.GetRequiredService<ISessionStore>(), new HarnessOptions
         {
             ModelCalls = sp.GetRequiredService<IModelCallStore>(),
+            CallbackIdentityAliases = ApplicationCompositionIdentity.Create(),
             Admission = admission,
             WorkspaceTools = sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
             WorkspaceRules = sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,

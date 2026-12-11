@@ -10,7 +10,7 @@ public sealed class LocalInvocationBackend(RunHost host) : IInvocationBackend
     {
         var existing = await QueryAsync(request.SessionId, request.InvocationId, ct);
         if (existing is not null) return existing;
-        if (!host.Invoke(request.SessionId, request.InvocationId, request.Prompt, request.RunId, request.Revision))
+        if (!host.Invoke(request.SessionId, request.InvocationId, request.Prompt, request.RunId, request.Revision, request.TaskId))
             return new(request.InvocationId, request.RunId, "rejected");
         return await QueryAsync(request.SessionId, request.InvocationId, ct);
     }
@@ -25,7 +25,8 @@ public sealed class LocalInvocationBackend(RunHost host) : IInvocationBackend
             execution?.Terminal?.Type == "stopped" ? "cancelled" :
             execution?.Terminal?.Type == "error" ? "error" :
             run?.Status ?? execution?.Terminal?.Type ?? "running";
-        return new(invocationId, run?.Id, state, run?.Revision) { Output = run?.Output };
+        var result = new InvocationStatus(invocationId, run?.Id, state, run?.Revision) { Output = run?.Output };
+        return run?.TaskId is null ? result : InvocationTaskProjection.FromLocal(run, result);
     }
 
     public Task<InvocationStatus?> CancelAsync(Guid sessionId, Guid invocationId, CancellationToken ct)

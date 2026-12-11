@@ -24,6 +24,7 @@ internal sealed class RemoteAgents : IDisposable
         public bool Reconciliation { get; set; }
         public bool Inspection { get; set; }
         public bool ModelCalls { get; set; }
+        public bool TaskResults { get; set; }
         public bool IdempotentSubmission { get; set; }
     }
     private readonly List<HttpClient> clients = [];
@@ -43,7 +44,7 @@ internal sealed class RemoteAgents : IDisposable
                     throw new ArgumentException("Invalid Agent:RemoteAgents configuration.");
                 var caps = new InvocationCapabilities(false, item.IdempotentSubmission)
                 { Query = item.Query, Cancel = item.Cancel, Resume = item.Resume, Approval = item.Approval,
-                    Reconciliation = item.Reconciliation, Inspection = item.Inspection, ModelCalls = item.ModelCalls };
+                    Reconciliation = item.Reconciliation, Inspection = item.Inspection, ModelCalls = item.ModelCalls, TaskResults = item.TaskResults };
                 var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
                     { BaseAddress = new Uri(item.Endpoint.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(item.TimeoutSeconds) };
                 clients.Add(http);
@@ -54,8 +55,11 @@ internal sealed class RemoteAgents : IDisposable
                         throw new ArgumentException("A remote agent credential environment variable is unavailable.");
                     http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 }
+                // Keep phase-9 identities byte-for-byte when the new optional capability is disabled.
+                var capabilityIdentity = JsonSerializer.SerializeToNode(caps)!.AsObject();
+                if (!caps.TaskResults) capabilityIdentity.Remove(nameof(InvocationCapabilities.TaskResults));
                 var identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
-                    { item.Id, item.Version, Endpoint = http.BaseAddress.AbsoluteUri, item.TokenEnvironment, Capabilities = caps }))));
+                    { item.Id, item.Version, Endpoint = http.BaseAddress.AbsoluteUri, item.TokenEnvironment, Capabilities = capabilityIdentity }))));
                 var client = new InvocationClient(Path.Combine(environment.ContentRootPath, ServerConstants.DataDirectory,
                     "remote-invocations", identity), new HttpInvocationBackend(http, caps));
                 registrations.Add(new(new(item.Id, item.Name, item.Version, caps), identity, client));
