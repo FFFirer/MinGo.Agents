@@ -32,6 +32,12 @@ SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Applicat
 
 AgentResearch 对照的 10 类能力已按阶段实施并验收，交付范围、依赖、验收证据和剩余限制见[能力差距分阶段实现计划](docs/capability-gap-implementation-plan.md)。
 
+## SDK 发布
+
+仅在 GitHub Release 发布时（`release.published`，含预发布）运行 [SDK 发布流程](.github/workflows/sdk-release.yml)。标签使用 `v1.2.3` 或 `v1.2.3-rc.1` 格式，前缀 `v` 可省略。仅推送标签、保存草稿或编辑发布说明不会触发 SDK 发布。
+
+工作流将 `src/Sdk` 下的各模块打成同一版本的 NuGet 包，全部打包成功后上传到该 Release 的附件。重新运行会替换同名附件。下载全部 `.nupkg` 到同一目录后，可将该目录作为本地 NuGet 源使用。
+
 ## 独立运行
 
 模块迁移顺序、依赖方向和各阶段验收条件见[项目结构重构设计](docs/project-structure.md)。
