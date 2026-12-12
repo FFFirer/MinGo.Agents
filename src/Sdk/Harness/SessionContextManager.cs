@@ -160,7 +160,8 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
         var record = new ContextOperation(operationId, reason,
             error is OperationCanceledException ? "cancelled" : error is null ? "completed" : "failed",
             started, DateTimeOffset.UtcNow, before, after, calls.AsReadOnly(),
-            error is null ? null : error is OperationCanceledException ? "cancelled" : error is SummaryTruncatedException ? "summary_output_truncated" : "compression_failed");
+            error is null ? null : error is OperationCanceledException ? "cancelled" : error is SummaryTruncatedException ? "summary_output_truncated" : "compression_failed")
+            { Summary = error is null ? next.ContextSummary : null };
         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var committed = await store.CommitAsync(next with { ContextOperations = [.. session.ContextOperations, record],
             UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, cleanup.Token);

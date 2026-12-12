@@ -53,6 +53,18 @@ internal static class SessionContextContracts
             Require(request.SystemPrompt == "keep project rules" && request.Messages.Any(m => m.Text.Contains("goal and decisions")) &&
                 request.Messages.Any(m => m.Text == "recent request") && request.Messages.Any(m => m.Text == "next request") &&
                 request.Messages.All(m => !m.Text.Contains("early goal")), "Next turn ignored summary or lost recent context.");
+            var second = Runtime(new FileSessionStore(folder), new Probe("updated"));
+            await second.CompressContextAsync(original.Id);
+            var failed = Runtime(new FileSessionStore(folder), new Probe(""));
+            await Drain(second.RunAsync(original.Id, "another request"));
+            try { await failed.CompressContextAsync(original.Id); throw new Exception("Empty summary accepted."); }
+            catch (InvalidOperationException) { }
+            var history = (await Runtime(new FileSessionStore(folder), provider).GetContextAsync(original.Id))!;
+            Require(history.Operations.Count == 3 && history.Operations[0].Summary == compressed.ContextSummary &&
+                history.Operations[1].Summary is { MessageCount: 4, Text: "updated" } &&
+                history.Summary == history.Operations[1].Summary &&
+                history.Operations[2] is { Status: "failed", Summary: null } &&
+                history.LastOperation?.Id == history.Operations[2].Id, "Compression history lost a summary or reused it on failure.");
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }

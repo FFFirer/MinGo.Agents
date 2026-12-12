@@ -19,7 +19,7 @@ public sealed partial class AgentRuntime
         return new(DateTimeOffset.UtcNow, session.Revision, projection, session.ContextSummary,
             !IsRunning(id) && !session.Runs.Any(IsBlocking)
             && SessionContextManager.CompressionBoundary(session) > (session.ContextSummary?.MessageCount ?? 0))
-            { AutoCompress = session.AutoCompressContext, LastOperation = session.ContextOperations.LastOrDefault(),
+            { AutoCompress = session.AutoCompressContext, Operations = session.ContextOperations, LastOperation = session.ContextOperations.LastOrDefault(),
                 CanConfigure = !IsRunning(id) && !session.Runs.Any(IsBlocking) };
     }
     public async Task<AgentSession?> ConfigureAutoContextAsync(Guid id, bool enabled, CancellationToken ct = default)

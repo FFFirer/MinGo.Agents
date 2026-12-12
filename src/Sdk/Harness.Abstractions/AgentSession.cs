@@ -36,8 +36,12 @@ public sealed record SessionContextSnapshot(DateTimeOffset CreatedAt, long Revis
     public bool AutoCompress { get; init; } = true;
     public bool CanConfigure { get; init; } = true;
     public ContextOperation? LastOperation { get; init; }
+    public IReadOnlyList<ContextOperation> Operations { get; init; } = [];
 }
 
 public sealed record ContextOperation(Guid Id, string Reason, string Status, DateTimeOffset StartedAt,
     DateTimeOffset EndedAt, long BeforeTokens, long AfterTokens, IReadOnlyList<ModelCall> Calls,
-    string? ErrorCode = null);
+    string? ErrorCode = null)
+{
+    public SessionContextSummary? Summary { get; init; }
+}

@@ -64,6 +64,11 @@ export default function SessionContext(p: {
   });
   const timer = setInterval(() => { if (open() && !compressing()) void refresh(); }, 5000);
   onCleanup(() => { ++generation; clearInterval(timer); dialog?.hidePopover(); });
+  // Preserve expanded details when polling returns the same immutable operations.
+  const history = createMemo(() => {
+    const value = snapshot();
+    return [...(value?.operations ?? (value?.lastOperation ? [value.lastOperation] : []))].reverse();
+  }, [], { equals: (a, b) => a.length === b.length && a.every((item, i) => item.id === b[i].id) });
   const budget = () => snapshot()?.projection.before;
   const inputLimit = () => budget()?.inputLimit ?? ((budget()?.windowTokens ?? 0) - (budget()?.reservedOutputTokens ?? 0));
   const percent = () => budget() && inputLimit() > 0 ? Math.round(100 * budget().estimatedInputTokens / inputLimit()) : 0;
@@ -150,13 +155,28 @@ export default function SessionContext(p: {
         </Button>
         <p>接近预算时，在新运行开始前整理早期对话。压缩有损且可能产生费用；工具循环和恢复期间不自动压缩。</p>
       </Show>
-      <Show when={snapshot()?.lastOperation}>{operation => <details>
-        <summary>最近压缩 · {operation().reason === "manual" ? "手动" : "自动"} · {operation().status === "completed" ? "成功" : operation().status === "cancelled" ? "已取消" : "失败"}</summary>
-        <p>{formatTokens(operation().beforeTokens)} → {formatTokens(operation().afterTokens)} tokens（估算） · {operation().calls.length} 次模型调用</p>
-        <p>实测输入 {measured(operation().calls, "input")} · 实测输出 {measured(operation().calls, "output")} tokens；缺失用量以用量分析为准。</p>
-        <Show when={operation().errorCode === "summary_output_truncated"}><p>摘要生成被输出上限截断，未保存不完整摘要。请增大上下文预算后重试。</p></Show>
-        <Show when={operation().status !== "completed"}><p>原消息与摘要已保留，可重试手动压缩或调整预算。</p></Show>
-      </details>}</Show>
+      <Show when={snapshot()}>
+        <details>
+          <summary>压缩历史 · {history().length} 次</summary>
+          <For each={history()} fallback={<p>此会话暂无压缩记录。</p>}>{operation => <details>
+            <summary>
+              {new Date(operation.startedAt).toLocaleString()} · {operation.reason === "manual" ? "手动" : "自动"} ·
+              {operation.status === "completed" ? " 成功" : operation.status === "cancelled" ? " 已取消" : " 失败"}
+            </summary>
+            <p>{formatTokens(operation.beforeTokens)} → {formatTokens(operation.afterTokens)} tokens（估算） · {operation.calls.length} 次模型调用</p>
+            <p>实测输入 {measured(operation.calls, "input")} · 实测输出 {measured(operation.calls, "output")} tokens</p>
+            <Show when={operation.errorCode === "summary_output_truncated"}><p>摘要生成被输出上限截断，未保存不完整摘要。请增大上下文预算后重试。</p></Show>
+            <Show when={operation.status !== "completed"}><p>原消息与摘要已保留，可重试手动压缩或调整预算。</p></Show>
+            <Show when={operation.summary}>
+              <details>
+                <summary>当次摘要 · 覆盖前 {operation.summary.messageCount} 条消息</summary>
+                <pre>{operation.summary.text}</pre>
+              </details>
+            </Show>
+            <Show when={operation.status === "completed" && !operation.summary}><p>此历史记录未保存当次摘要。</p></Show>
+          </details>}</For>
+        </details>
+      </Show>
       <p>压缩将调用当前模型，可能产生费用。保留最近一轮和完整聊天记录，后续请求使用早期内容摘要。</p>
       <div class="session-context-actions">
         <Button type="button" disabled={p.busy || compressing() || !snapshot()?.canCompress} onClick={compress}>{compressing() ? "正在压缩…" : "压缩上下文"}</Button>
