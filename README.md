@@ -58,7 +58,11 @@ HTTP 客户端通过 `GET /api/sessions/{sid}/runs/{rid}/interactions` 获取待
 
 仅在 GitHub Release 发布时（`release.published`，含预发布）运行 [SDK 发布流程](.github/workflows/sdk-release.yml)。标签使用 `v1.2.3` 或 `v1.2.3-rc.1` 格式，前缀 `v` 可省略。仅推送标签、保存草稿或编辑发布说明不会触发 SDK 发布。
 
-工作流将 `src/Sdk` 下的各模块打成同一版本的 NuGet 包，全部打包成功后上传到该 Release 的附件。重新运行会替换同名附件。下载全部 `.nupkg` 到同一目录后，可将该目录作为本地 NuGet 源使用。
+工作流将 `src/Sdk` 下的各模块统一打包一次，随后两个独立任务使用同一批 `.nupkg`。一个任务上传 GitHub Release 附件并发布到 [GitHub Packages](https://nuget.pkg.github.com/FFFirer/index.json)，另一个通过 OIDC 可信发布推送到 NuGet.org。GitHub Packages 使用工作流自动提供的 `GITHUB_TOKEN`。首次发布后请按需检查包的可见性。
+
+NuGet.org 可信发布策略应匹配仓库 `FFFirer/MinGo.Agents` 和文件名 `sdk-release.yml`，Environment 留空。将 NuGet.org 用户名设置为仓库 Actions 变量 `NUGET_USER`。工作流通过 `NuGet/login` 获取短期密钥，无需保存长期 API Key。
+
+预发布请使用带预发布后缀的标签，包版本取自标签，GitHub 的预发布勾选项不会自动添加后缀。重跑会替换同名 Release 附件，两个包源均跳过重复版本。修正已发布的包时请使用新版本。
 
 ## 独立运行
 
