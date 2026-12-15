@@ -79,7 +79,7 @@ public sealed class SqliteSessionStore : ISessionStore
             ct.ThrowIfCancellationRequested();
             if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id)) continue;
             await using var stream = File.OpenRead(file);
-            var session = await JsonSerializer.DeserializeAsync<AgentSession>(stream, cancellationToken: ct);
+            var session = await SessionSnapshot.ReadAsync(stream, ct);
             if (session is null || session.Id != id || session.Revision < 0)
                 throw new InvalidDataException($"Invalid session snapshot: {file}");
 
@@ -124,7 +124,7 @@ public sealed class SqliteSessionStore : ISessionStore
             ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, snapshot = excluded.snapshot
             """, session.Id);
         command.Parameters.AddWithValue("$revision", session.Revision);
-        command.Parameters.AddWithValue("$snapshot", JsonSerializer.Serialize(session));
+        command.Parameters.AddWithValue("$snapshot", JsonSerializer.Serialize(SessionSnapshot.Encode(session)));
         command.ExecuteNonQuery();
     }
 
@@ -138,6 +138,9 @@ public sealed class SqliteSessionStore : ISessionStore
         return command;
     }
 
-    private static AgentSession Read(string data) =>
-        JsonSerializer.Deserialize<AgentSession>(data) ?? throw new InvalidDataException("Missing session snapshot.");
+    private static AgentSession Read(string data)
+    {
+        using var document = JsonDocument.Parse(data);
+        return SessionSnapshot.Decode(document.RootElement);
+    }
 }

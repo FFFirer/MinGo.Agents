@@ -57,7 +57,13 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     Definition = entry.Value.Definition with { Parameters = entry.Value.Definition.Parameters.Clone() }
                 }, StringComparer.Ordinal))
         };
-        resume = resume is null ? null : resume with { Continuation = Freeze(resume.Continuation)! };
+        if (resume?.Answers is not null && (resume.Approved is not null ||
+            resume.Continuation.Pending.FirstOrDefault() is not { } pending ||
+            pending.OperationId != resume.AnswerOperationId ||
+            !input.Tools.TryGetValue(pending.Call.Name, out var target) || target.Execute != UserInput.Tool.Execute))
+            throw new ArgumentException("Answers require the original question operation.", nameof(resume));
+        resume = resume is null ? null : resume with { Continuation = Freeze(resume.Continuation)!,
+            Answers = resume.Answers?.Select(a => a with { SelectedOptionIds = a.SelectedOptionIds?.ToArray() }).ToArray() };
         options ??= new();
         actions ??= new();
         ArgumentOutOfRangeException.ThrowIfNegative(options.MaxToolRounds);
@@ -107,6 +113,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     reason = AgentLoopEndReason.ToolRoundLimit;
                 if (stream.Current.Type == "context_limit")
                     reason = AgentLoopEndReason.ContextLimit;
+                if (stream.Current.Type == "interaction_required") reason = AgentLoopEndReason.InputRequired;
                 if (stream.Current.Type == "reconciliation_required") reason = AgentLoopEndReason.ReconciliationRequired;
                 yield return stream.Current;
             }
@@ -338,6 +345,18 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     yield return new AgentLoopEvent("tool", execution.Result) { Execution = execution.ForPublicView() };
                     continue;
                 }
+                var asking = allowedTools.TryGetValue(execution.Call.Name, out var candidate) &&
+                    candidate.Execute == UserInput.Tool.Execute;
+                if (asking && UserInput.Parse(execution.Call.Arguments) is null)
+                {
+                    const string error = "Invalid request_user_input questions. Check ids, types, options and selection limits.";
+                    executions[index] = execution = execution with { Status = "failed", Result = error, EndedAt = DateTimeOffset.UtcNow };
+                    context.Add(new AgentMessage("tool", error, execution.Call) { ToolError = true });
+                    SaveToolProgress(round, index + 1);
+                    await Checkpoint(ct);
+                    yield return new AgentLoopEvent("tool", error) { Execution = execution.ForPublicView() };
+                    continue;
+                }
                 await using var prepared = actions.PrepareTool is { } prepareTool && allowedTools.TryGetValue(execution.Call.Name, out var selected)
                     ? await prepareTool(execution, selected, decided ? restoration!.Approved : null,
                         async (checkpoint, token) =>
@@ -375,7 +394,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
 
                 if (prepared?.Denied == true || decided && restoration?.Approved != true)
                 {
-                    execution = execution with { Status = "denied", Result = "Tool execution denied.", EndedAt = DateTimeOffset.UtcNow };
+                    execution = execution with { Status = "denied", Result = "Tool execution denied." + (decided && restoration?.RejectionReason is { } note ? " User feedback: " + note : ""), EndedAt = DateTimeOffset.UtcNow };
                     executions[index] = execution;
                     context.Add(new AgentMessage("tool", execution.Result, execution.Call) { ToolError = true });
                     SaveToolProgress(round, index + 1);
@@ -384,6 +403,25 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     continue;
                 }
 
+                if (asking)
+                {
+                    var inputRequest = UserInput.Parse(execution.Call.Arguments) ?? throw new ArgumentException("Invalid transformed questions.");
+                    if (!resumingPendingCalls || index != first || restoration?.Answers is not { } answers)
+                    {
+                        continuation = new(round, originalCount, context.ToArray(), executions.Skip(index).ToArray());
+                        yield return new AgentLoopEvent("interaction_required") { Execution = execution.ForPublicView() };
+                        yield break;
+                    }
+                    if (decided || restoration.AnswerOperationId != execution.OperationId)
+                        throw new ArgumentException("Answer does not match the pending tool call.");
+                    var result = inputRequest.Result(answers);
+                    executions[index] = execution = execution with { Status = "completed", Result = result, EndedAt = DateTimeOffset.UtcNow };
+                    context.Add(new AgentMessage("tool", result, execution.Call));
+                    SaveToolProgress(round, index + 1);
+                    await Checkpoint(ct);
+                    yield return new AgentLoopEvent("tool", result) { Execution = execution.ForPublicView() };
+                    continue;
+                }
                 var projecting = execution.OriginalResult is not null;
                 execution = execution with { Status = projecting ? "projecting" : "running", StartedAt = execution.StartedAt ?? DateTimeOffset.UtcNow };
                 executions[index] = execution;

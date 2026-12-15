@@ -1,6 +1,12 @@
 # 人工交互技术设计
 
-状态：设计提案，尚未实现。日期：2026-12-11。
+2026-12-15 实施说明。下文保留原设计依据，实际调用以本节和 README 为准。
+
+- 新请求保存为 AgentRun.Interactions。请求修订沿用 Run.Revision，响应后的 InteractionRevision 是继续运行使用的新修订。Receipt.ResumeStatus 记录 accepted、started、consumed，不另建调度队列。回执的 ExecutionId 对应初次恢复尝试。后续继续返回新的执行标识。
+- 本地审批通过 operationId、argumentsHash 与检查点绑定。Web 从待执行工具显示名称和参数。旧接口用审批 ID 作为提交 ID，旧快照保留原审批路径。原 SDK DecideAsync 保持兼容，统一持久回执使用 AcceptInteractionAsync 加 ContinueAsync。
+- 问题字段为 id、prompt、type、required、allowCustom、options、min、max。输入上下限按选项与自定义文本合计，跳过需显式 skipped。回答与审批说明均为工具反馈。
+- 事件使用 interaction_required、approval_required 和恢复启动后的 interaction_resolved。未启动成功时以会话的 paused 与 interaction_accepted 为准，前端读取快照后提示继续。查询地址通过首次响应的 Location 返回。取消接口为 POST /interactions/{iid}/cancel?revision={revision}。
+- JSON 与 SQLite 使用 SnapshotVersion=2 的 Session 外层对象保护含交互的快照。旧读取器缺少顶层必填字段时会拒绝反序列化。普通旧快照仍可读取。远端协议未变。
 
 关联提案：[结构化提问与统一人工交互](human-interaction-proposal.md)，包含范围、实施阶段和验收门槛。
 

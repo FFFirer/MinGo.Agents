@@ -1,10 +1,23 @@
 import { Show, For } from "solid-js";
 
 const toolStatuses: Record<string, string> = {
-  pending: "等待执行", running: "执行中", completed: "已完成",
+  denied: "已拒绝", pending: "等待执行", running: "执行中", completed: "已完成",
   failed: "失败", unknown: "结果未知", not_applied: "已核对，未生效",
   projecting: "正在处理结果", skipped: "已跳过",
 };
+
+function answerSummary(tool: any): string | undefined {
+  if (tool.call.name !== "request_user_input" || tool.status !== "completed") return;
+  try {
+    const { questions } = JSON.parse(tool.call.arguments);
+    const { answers } = JSON.parse(tool.result);
+    return questions.map(q => {
+      const answer = answers.find(a => a.questionId === q.id);
+      const selected = q.options?.filter(o => answer.selectedOptionIds.includes(o.id)).map(o => o.label) ?? [];
+      return q.prompt + "\n" + (answer.skipped ? "已跳过" : [...selected, answer.text].filter(Boolean).join("、"));
+    }).join("\n\n");
+  } catch { return; }
+}
 
 export default function ToolActivity(props: any) {
   const running = () => props.tools.find((tool: any) => tool.status === "running");
@@ -32,6 +45,10 @@ export default function ToolActivity(props: any) {
                 </span>
               </summary>
               <div class="tool-call-details">
+                <Show when={answerSummary(tool)}>{summary => <>
+                  <div class="tool-detail-label">已回答</div>
+                  <pre tabindex="0" aria-label="问题与回答">{summary()}</pre>
+                </>}</Show>
                 <div class="tool-detail-label">参数</div>
                 <pre tabindex="0" aria-label="工具调用参数">{tool.call.arguments || "无参数"}</pre>
                 <div class="tool-detail-label">结果</div>

@@ -44,7 +44,7 @@ public sealed class FileSessionStore : ISessionStore
         {
             await using var stream = new FileStream(SessionPath(id), FileMode.Open, FileAccess.Read,
                 FileShare.Read | FileShare.Delete, 4096, FileOptions.Asynchronous);
-            return await JsonSerializer.DeserializeAsync<AgentSession>(stream, cancellationToken: ct);
+            return await SessionSnapshot.ReadAsync(stream, ct);
         }
         catch (FileNotFoundException) { return null; }
     }
@@ -59,7 +59,7 @@ public sealed class FileSessionStore : ISessionStore
             session = SessionCommit.Next(session, expectedRevision, current?.Revision);
             await using (var stream = File.Create(temporary))
             {
-                await JsonSerializer.SerializeAsync(stream, session, cancellationToken: ct);
+                await JsonSerializer.SerializeAsync(stream, SessionSnapshot.Encode(session), cancellationToken: ct);
                 stream.Flush(flushToDisk: true);
             }
             ct.ThrowIfCancellationRequested();

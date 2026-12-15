@@ -32,6 +32,28 @@ SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Applicat
 
 AgentResearch 对照的 10 类能力已按阶段实施并验收，交付范围、依赖、验收证据和剩余限制见[能力差距分阶段实现计划](docs/capability-gap-implementation-plan.md)。
 
+## 结构化提问与审批
+
+新建本地会话时，通用、Coding、Research 和 Research Brief 的取证阶段提供 `request_user_input`。已保存会话沿用创建时的工具计划。工具一次询问 1～3 题，支持 `single`、`multiple`、`text`，推荐选项需用户主动选择。用户在会话底部回答，审批卡片可单独批准或拒绝并填写说明。工作流的待回答步骤可跳转至参与会话，回答后推进查询即可。
+
+嵌入式宿主将 `UserInput.Tool` 加入 HarnessBuilder 的 AddTools，预设的工具名单包含 `UserInput.Name`。收到 `interaction_required` 后读取会话中对应 Run 的待处理交互。以下示例回答一题，保存决定与继续原 Run 可以分开执行。
+
+```csharp
+var item = run.Interactions.Single(i => i.Status == "pending");
+var submission = new InteractionSubmission(Guid.NewGuid(), item.Revision, "answer",
+    [new QuestionAnswer("scope", ["current_project"])]);
+var (receipt, replay) = await runtime.AcceptInteractionAsync(sessionId, run.Id, item.Id, submission, ct);
+if (!replay)
+{
+    await foreach (var update in runtime.ContinueAsync(sessionId, run.Id, receipt.InteractionRevision, ct))
+        Console.WriteLine(update.Type);
+}
+```
+
+HTTP 客户端通过 `GET /api/sessions/{sid}/runs/{rid}/interactions` 获取待办，在该路径追加 `/{iid}/responses` 提交 JSON。回答使用 `kind=answer` 与 `answers`，审批使用 `approve` 或 `reject` 与可选 `reason`。断线重试保留原 submissionId。202 表示决定已记录，200 返回重复提交的回执，409 时重新读取会话。重启后已记录且暂停的运行可 POST `/{iid}/continue`，待处理请求可 POST `/{iid}/cancel?revision={revision}` 取消本轮。详见[示例和恢复规则](docs/human-interaction-design.md)。
+
+升级前请备份会话。含有交互记录的 JSON 和 SQLite 快照使用版本 2，旧程序无法读取这些快照。请勿将旧版本指向已升级的数据目录。
+
 ## SDK 发布
 
 仅在 GitHub Release 发布时（`release.published`，含预发布）运行 [SDK 发布流程](.github/workflows/sdk-release.yml)。标签使用 `v1.2.3` 或 `v1.2.3-rc.1` 格式，前缀 `v` 可省略。仅推送标签、保存草稿或编辑发布说明不会触发 SDK 发布。

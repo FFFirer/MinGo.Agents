@@ -49,6 +49,11 @@ class Model(BaseHTTPRequestHandler):
             state={"local-wait":"waiting_for_user","local-external":"waiting_external","local-blocked":"blocked"}.get(mode,"completed")
             text="已完成" if mode=="local-text" else json.dumps(dict(task=dict(state=state,summary="Need user/external delivery evidence",evidence=[])))
             delta=dict(content=text); reason="stop"
+        elif not has_result and "local-question" in prompt:
+            args=json.dumps(dict(questions=[dict(id="note",type="text",prompt="Which source?")]))
+            delta=dict(tool_calls=[dict(index=0,id="ask",type="function",function=dict(name="request_user_input",arguments=args)),
+                                   dict(index=1,id="clock",type="function",function=dict(name="utc_time",arguments="{}"))])
+            reason="tool_calls"
         elif not has_result:
             delta=dict(tool_calls=[dict(index=0,id="clock-"+uuid.uuid4().hex,type="function",function=dict(name="utc_time",arguments="{}"))]); reason="tool_calls"
         else:
@@ -183,6 +188,22 @@ def verify(root,upstream,endpoint,sqlite,hold=False):
                 continued=until(base,continued,lambda value:value["result"]["state"]=="completed")
                 assert continued["steps"][0]["invocation"]["runId"]==old
                 if kind=="reconcile": assert Remote.effects==effect
+
+        participant=local(base,"本地提问")
+        asking=task(base,[step("question",participant,"local-question")])
+        asking=until(base,asking,lambda value:value["steps"][0]["state"]=="waiting_for_human")
+        invocation=asking["steps"][0]["invocation"]
+        assert invocation["interactionKind"]=="question" and not invocation.get("approval")
+        run=call(base,f"/api/sessions/{participant}")[1]["runs"][-1]
+        assert run["tools"][1]["status"]=="pending"
+        item=run["interactions"][0]
+        path=f"/api/sessions/{participant}/runs/{run['id']}/interactions/{item['id']}/responses"
+        code,receipt=call(base,path,dict(kind="answer",expectedInteractionRevision=item["revision"],
+            submissionId=str(uuid.uuid4()),answers=[dict(questionId="note",text="UTC")]))
+        assert code==202 and events(base,participant,receipt["executionId"])[-1]["type"]=="done"
+        finished=until(base,asking,lambda value:value["result"]["state"]=="completed")
+        assert finished["steps"][0]["invocation"]["runId"]==run["id"]
+        assert finished["steps"][0]["request"]==asking["steps"][0]["request"]
 
         # Local approval is owned by the participant session. Its result propagates back through the frozen Invocation.
         approval=local(base,"本地审批",harness="approval")

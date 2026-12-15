@@ -31,7 +31,12 @@ public sealed record AgentLoopActions
 
 /// <summary>Persisted progress and an optional decision for its first pending tool.
 /// Null means recovery without an approval decision.</summary>
-public sealed record AgentLoopResume(ToolContinuation Continuation, bool? Approved = null);
+public sealed record AgentLoopResume(ToolContinuation Continuation, bool? Approved = null)
+{
+    public string? AnswerOperationId { get; init; }
+    public QuestionAnswer[]? Answers { get; init; }
+    public string? RejectionReason { get; init; }
+}
 
 /// <summary>Execution facts. The host adds run and stage identity when publishing events.</summary>
 public sealed record AgentLoopEvent(string Type, string? Text = null)

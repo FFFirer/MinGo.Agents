@@ -1,4 +1,5 @@
 import { renderComponent } from "./render-component.tsx";
+import HumanInteractionPanel from "./HumanInteractionPanel.tsx";
 import ModelPicker from "./ModelPicker.tsx";
 import AttachmentPicker from "./AttachmentPicker.tsx";
 import SessionContext from "./SessionContext.tsx";
@@ -77,7 +78,7 @@ function syncControls() {
   el("composer").hidden = isRemote;
   el("local-context-footer").hidden = isRemote;
   if (isRemote) {
-    for (const id of ["session-context", "attachment-picker", "models", "workspace-select", "reconciliation"])
+    for (const id of ["session-context", "attachment-picker", "models", "workspace-select", "reconciliation", "human-interaction"])
       renderComponent(el(id), null);
     for (const id of ["approval", "run-pause", "model-setup"]) el(id).hidden = true;
     const sequence = navigation;
@@ -272,7 +273,31 @@ function syncControls() {
     },
   });
   const tool = approval?.tools?.find((item) => item.status === "pending");
-  el("approval").hidden = !tool;
+  const item = approval?.interactions?.find(i => i.status === "pending");
+  const panel = el("human-interaction");
+  if (panel.dataset.item !== item?.id) {
+    renderComponent(panel, null);
+    panel.dataset.item = item?.id ?? "";
+  }
+  const sessionId = activeId;
+  renderComponent(panel, item ? HumanInteractionPanel : null, {
+    item, preview: tool ? tool.call.name + "\n" + tool.call.arguments : "",
+    busy: busy || modelMissing || profileMismatch,
+    respond: response => generate(sessionId, state, "", { run: approval, item, response }),
+    cancel: async () => {
+      if (!window.confirm("取消本轮？已执行的工具操作会保留。")) return;
+      state.action = true;
+      show(state);
+      try {
+        const path = "/sessions/" + sessionId;
+        await request(path + "/runs/" + approval.id + "/interactions/" + item.id + "/cancel?revision=" + item.revision, "POST");
+        state.session = await json(path);
+        await refreshSessions();
+      } catch (error) { state.feedback = { level: "error", text: error.message }; }
+      finally { state.action = false; if (activeId === sessionId) show(state); }
+    },
+  });
+  el("approval").hidden = !tool || !!item || !approval?.approvalId;
   el("approval-tool").textContent = tool
     ? tool.call.name + "\n" + tool.call.arguments
     : "";
@@ -286,6 +311,7 @@ function syncControls() {
   el("pause-reason").textContent =
     paused?.pauseReason === "tool_budget"
       ? "工具轮数预算已用完，继续将补充一轮。"
+      : paused?.pauseReason === "interaction_accepted" ? "回答或决定已记录，可继续原运行。"
       : paused?.pauseReason === "reconciled" ? "未知工具结果已核对，可以继续原运行。"
       : "运行已中断，可以从已保存的进度继续。";
   el("pause-tools").hidden = !unknown.length;
@@ -646,9 +672,11 @@ function generate(id, state, submittedDraft, approval = null) {
       ? base +
         "/runs/" +
         approval.run.id +
-        (continuing ? "/continue" : "/decision")
+        (approval.item ? "/interactions/" + approval.item.id + "/responses" : continuing ? "/continue" : "/decision")
       : base + "/turns",
-    body: continuing
+    body: approval?.item
+      ? { ...approval.response, executionId, submissionId: createExecutionId(), expectedInteractionRevision: approval.item.revision }
+      : continuing
       ? { executionId, revision: approval.run.revision }
       : approval
         ? {
@@ -659,7 +687,8 @@ function generate(id, state, submittedDraft, approval = null) {
           }
         : { executionId, text: prompt, sessionRevision: state.session?.revision, attachmentIds: (state.attachments ?? []).map(file => file.id) },
   };
-  sessionStorage.setItem(executionKey(id), JSON.stringify(pending));
+  // Answers and approval reasons stay in memory. Refresh recovers from the server snapshot.
+  if (!approval?.item) sessionStorage.setItem(executionKey(id), JSON.stringify(pending));
   return followExecution(id, state, pending);
 }
 
@@ -725,7 +754,14 @@ async function followExecution(
         }
         if (Date.now() - createdAt > submissionRetryWindow)
           throw new Error("无法确认消息是否已提交，已停止自动重试。");
-        return request(path, "POST", body);
+        const response = await request(path, "POST", body);
+        if (body?.submissionId) {
+          const receipt = await response.json();
+          execution.id = receipt.executionId;
+          turn.executionId = receipt.executionId;
+          state.feedback = { text: "回答或决定已记录，正在继续运行…", level: "loading" };
+        }
+        return response;
       });
       turn.accepted = true;
       if (body?.attachmentIds) state.attachments = [];
@@ -798,6 +834,11 @@ async function followExecution(
 
   try {
     state.session = await retryConnection(() => json("/sessions/" + id));
+    if (body?.submissionId && state.session.runs.some(r =>
+      r.interactions?.some(i => i.receipt?.submissionId === body.submissionId))) {
+      // Execution streams are transient. The saved receipt survives a restart.
+      if (turn.status === "failed" && !turn.runId) turn.status = "recorded";
+    }
     state.feedback = null;
   } catch {
     state.feedback = {

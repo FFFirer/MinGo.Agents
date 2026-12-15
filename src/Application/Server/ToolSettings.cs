@@ -214,7 +214,7 @@ internal sealed class ToolSettings(IOptionsMonitor<AgentOptions> agentOptions, I
 
     private AgentTool[] Build(Options options)
     {
-        AgentTool[] tools = [AgentTool.UtcTime, .. WebTools.Create(http, options.BraveApiKey, options.AllowedHosts),
+        AgentTool[] tools = [AgentTool.UtcTime, UserInput.Tool, .. WebTools.Create(http, options.BraveApiKey, options.AllowedHosts),
             .. extensions.Where(tool =>
                 !tool.Definition.Name.StartsWith(WorkspaceTools.ToolPrefix, StringComparison.Ordinal) &&
                 !McpConnection.IsManagedTool(tool.Definition.Name))];

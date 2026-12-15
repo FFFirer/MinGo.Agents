@@ -12,6 +12,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
     {
         var (id, resumeId, prompt) = request;
         var decision = request.Decision;
+        HumanInteraction? accepted = null;
         var revision = request.Revision;
         var invocationId = request.InvocationId;
         var taskId = request.TaskId;
@@ -39,6 +40,13 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
 
         async Task SaveRunAsync(AgentSession snapshot, AgentRun updatedRun, CancellationToken token)
         {
+            if (accepted is not null)
+            {
+                var consumed = updatedRun.Continuation?.Pending.FirstOrDefault()?.OperationId != accepted.OperationId ||
+                    updatedRun.Status == "waiting_for_human";
+                updatedRun = updatedRun with { Interactions = updatedRun.Interactions.Select(i =>
+                    i.Id == accepted.Id ? i with { Receipt = i.Receipt! with { ResumeStatus = consumed ? "consumed" : "started" } } : i).ToArray() };
+            }
             var committed = await store.CommitAsync(snapshot with
             {
                 Runs = snapshot.Runs.Any(item => item.Id == updatedRun.Id)
@@ -70,6 +78,16 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 {
                     if (previous.Status != "paused" || previous.Revision != expected || previous.Continuation is null)
                         throw new ApprovalConflictException();
+                    accepted = previous.Interactions.LastOrDefault(i => i.Receipt?.ResumeStatus is "accepted" or "started");
+                    if (accepted is not null)
+                    {
+                        if (previous.Continuation.Pending.FirstOrDefault() is not { } frozen ||
+                            frozen.OperationId != accepted.OperationId || frozen.ArgumentsHash != accepted.ArgumentsHash ||
+                            ToolArguments.Hash(frozen.Call.Arguments) != accepted.ArgumentsHash) throw new ApprovalConflictException();
+                        if (accepted.Kind == "approval")
+                            decision = new(accepted.Id, accepted.Revision, accepted.Response!.Kind == "approve")
+                                { OperationId = frozen.OperationId, ArgumentsHash = frozen.ArgumentsHash };
+                    }
                 }
                 else
                 {
@@ -78,7 +96,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                     {
                         if (recorded != decision) throw new ApprovalConflictException();
                         if (previous.Status == "waiting_for_human")
-                            yield return new AgentEvent("approval_required") { RunId = previous.Id };
+                            yield return new AgentEvent(previous.ApprovalId is null ? "interaction_required" : "approval_required") { RunId = previous.Id };
                         else if (previous.Status == "paused")
                             yield return new AgentEvent("run_paused") { RunId = previous.Id };
                         else
@@ -147,6 +165,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             {
                 throw new InvalidOperationException("The session's bound model route is unavailable.");
             }
+            if (accepted?.Kind == "question" && (!allowedTools.TryGetValue(accepted.ToolName, out var questionTool) ||
+                questionTool.Execute != UserInput.Tool.Execute)) throw new ApprovalConflictException();
             if (decision?.Approved == true && previous?.Continuation is { Pending.Count: > 0 } pending &&
                 !allowedTools.ContainsKey(pending.Pending[0].Call.Name))
                 throw new ApprovalConflictException();
@@ -173,7 +193,9 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 Revision = revision.HasValue ? checked(previous.Revision + 1) : previous.Revision,
                 ToolRoundBudget = previous.PauseReason == "tool_budget"
                     ? checked(previous.ToolRoundBudget!.Value + 1) : previous.ToolRoundBudget,
-                Decisions = decision is null ? previous.Decisions : [.. previous.Decisions, decision]
+                Interactions = previous.Interactions.Select(i => i.Id == decision?.Id && i.Status == "pending"
+                    ? i with { Status = "resolved" } : i).ToArray(),
+                Decisions = decision is null || previous.Decisions.Any(d => d.Id == decision.Id) ? previous.Decisions : [.. previous.Decisions, decision]
             };
             if (previous is not null)
             {
@@ -225,6 +247,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             }
             operations.Attach(id, run.Id, inbox);
             yield return new AgentEvent("run_start") { RunId = run.Id };
+            if (accepted is not null) yield return new AgentEvent("interaction_resolved") { RunId = run.Id };
             if (run.ProjectRuleSource is { } source)
                 yield return new AgentEvent("project_rules", source) { RunId = run.Id };
             IReadOnlyList<HarnessStage?> plan = [null];
@@ -275,7 +298,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                             execution, tool, approved, checkpoint, pipeline, id, run.Id, stage?.Id, options.RequiresApproval, token),
                         TakeSteering = inbox.Take
                     },
-                    resume: continuation is null ? null : new(continuation, decision?.Approved), ct: ct))
+                    resume: continuation is null ? null : new(continuation, decision?.Approved)
+                    { AnswerOperationId = accepted?.OperationId, Answers = accepted?.Response?.Answers, RejectionReason = accepted?.Response?.Reason }, ct: ct))
                 {
                     var snapshot = currentLoop.Snapshot;
                     var update = new AgentEvent(fact.Type, fact.Text)
@@ -323,7 +347,17 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                     var budgetPaused = update.Type == "run_paused";
                     if ((budgetPaused ? snapshot.Progress : snapshot.Continuation) is { } waiting)
                     {
-                        Guid? approvalId = budgetPaused ? null : Guid.NewGuid();
+                        var interactionId = Guid.NewGuid();
+                        var asking = update.Type == "interaction_required";
+                        Guid? approvalId = budgetPaused || asking ? null : interactionId;
+                        if (!budgetPaused)
+                        {
+                            var tool = waiting.Pending[0];
+                            var interaction = new HumanInteraction(interactionId, asking ? "question" : "approval",
+                                checked(run.Revision + 1), tool.OperationId, tool.ArgumentsHash, tool.Call.Name,
+                                DateTimeOffset.UtcNow, asking ? UserInput.Parse(tool.Call.Arguments) : null);
+                            run = run with { Interactions = [.. run.Interactions, interaction] };
+                        }
                         var pauseStatus = budgetPaused ? "paused" : "waiting_for_human";
                         if (stage is not null)
                             stages[^1] = stages[^1] with { Status = pauseStatus };

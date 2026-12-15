@@ -197,7 +197,9 @@ internal static class AgentApi
         });
         api.MapGet("/sessions", async (string? harnessId, SessionQueries queries, RunHost agent, CancellationToken ct) =>
             (await queries.ListAsync(harnessId, ct))
-                .Select(s => new { s.Id, s.HarnessId, s.Title, s.ModelId, s.UpdatedAt, IsRunning = agent.IsRunning(s.Id) }));
+                .Select(s => new { s.Id, s.HarnessId, s.Title, s.ModelId, s.UpdatedAt, IsRunning = agent.IsRunning(s.Id),
+                    PendingInteraction = s.Runs.LastOrDefault(r => r.Status == "waiting_for_human")?.Interactions
+                        .LastOrDefault(i => i.Status == "pending")?.Kind }));
         api.MapGet("/sessions/{id:guid}", async (Guid id, SessionQueries queries, CancellationToken ct) =>
             await queries.GetAsync(id, ct) is { } session ? Results.Ok(PublicSession(session)) : Results.NotFound());
 
@@ -333,6 +335,7 @@ internal static class AgentApi
                 try { return Results.Ok(ToolResultReader.Read(result, reference, offset ?? 0, limit ?? ToolResultReader.PageSize)); }
                 catch (ArgumentOutOfRangeException) { return Results.BadRequest(new { message = "读取范围无效。" }); }
             });
+        InteractionApi.Map(api);
         api.MapPost("/sessions/{id:guid}/turns", StartTurn);
         api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/decision", StartDecision);
         api.MapPost("/sessions/{id:guid}/runs/{runId:guid}/continue", StartContinuation);
@@ -445,12 +448,33 @@ internal static class AgentApi
                 : turns.Submit(id, request.ExecutionId, request.Text ?? "", request.TaskId?.Trim(), attachments));
     }
 
-    private static IResult StartDecision(Guid id, Guid runId, ApprovalRequest request,
-        RunHost turns)
+    private static async Task<IResult> StartDecision(Guid id, Guid runId, ApprovalRequest request,
+        RunHost turns, AgentRuntime agent, CancellationToken ct)
     {
         if (request.Id == Guid.Empty || request.Revision <= 0 || request.Approved is not { } approved)
             return Results.BadRequest(new { message = "请提供有效的审批标识、修订号和批准或拒绝决定。" });
 
+        if (request.ExecutionId == Guid.Empty) return Results.BadRequest();
+        var session = await agent.GetAsync(id, ct);
+        var run = session?.Runs.FirstOrDefault(r => r.Id == runId);
+        if (run?.Interactions.FirstOrDefault(i => i.Id == request.Id) is { } item)
+        {
+            if (item.Kind != "approval" || request.OperationId is not null && request.OperationId != item.OperationId ||
+                request.ArgumentsHash is not null && request.ArgumentsHash != item.ArgumentsHash) return Results.Conflict();
+            // Legacy clients expect an execution error and an unchanged approval on profile mismatch.
+            if (session?.Plan.Profile is not null)
+            {
+                try { await agent.GetExecutionIdentityAsync(id, ct); }
+                catch (HarnessProfileCompatibilityException)
+                {
+                    return StartExecution(request.ExecutionId, () => turns.Decide(id, request.ExecutionId, runId,
+                        new(request.Id, request.Revision, approved) { OperationId = request.OperationId, ArgumentsHash = request.ArgumentsHash }));
+                }
+            }
+            return await InteractionApi.Accept(id, runId, item.Id,
+                new(item.Id, request.Revision, approved ? "approve" : "reject", ExecutionId: request.ExecutionId), agent, turns, ct);
+        }
+        if (run?.Interactions.Any(i => i.Status == "pending") == true) return Results.Conflict();
         var decision = new ApprovalDecision(request.Id, request.Revision, approved)
             { OperationId = request.OperationId, ArgumentsHash = request.ArgumentsHash };
         return StartExecution(request.ExecutionId,

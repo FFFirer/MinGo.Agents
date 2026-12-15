@@ -15,7 +15,7 @@ export default function WorkflowTasksPanel(p: { snapshot: any; busy: boolean; up
   const endpoint = "/settings/workflows";
   const labels = { completed: "已完成", running: "进行中", waiting: "未开始", issued: "意图已保存", paused: "暂停",
     waiting_for_user: "等待补充信息", waiting_external: "等待外部结果", blocked: "受阻", cancelled: "已取消", skipped: "已跳过",
-    needs_reconciliation: "需要核对", pending_confirmation: "结果未确认", waiting_for_human: "等待审批" };
+    needs_reconciliation: "需要核对", pending_confirmation: "结果未确认", waiting_for_human: "等待人工处理" };
   onMount(() => {
     void Promise.all([json(endpoint + "/agents"), json(endpoint + "/components")]).then(([people, parts]) => {
       setAgents(people); setComponents(parts); setAgent(people[0]?.id ?? "");
@@ -76,7 +76,7 @@ export default function WorkflowTasksPanel(p: { snapshot: any; busy: boolean; up
         <Show when={step.selection}>{selection => <>
           <p>{selection().agent.name} · {selection().agent.kind} · {selection().agent.version}</p>
           <p>路由：{selection().router.id} · {selection().reason}</p>
-          <a href={sessionPath(selection().agent.sessionId)}>参与会话与人工恢复</a>
+          <a href={sessionPath(selection().agent.sessionId)}>{step.invocation?.interactionKind === "question" ? "前往参与会话回答问题" : "参与会话与人工恢复"}</a>
         </>}</Show>
         <Show when={step.invocation?.runId}><p>Run：<code>{step.invocation.runId}</code></p></Show>
         <Show when={step.invocation?.output}><details><summary>步骤答复</summary><pre>{step.invocation.output}</pre></details></Show>
@@ -91,7 +91,7 @@ export default function WorkflowTasksPanel(p: { snapshot: any; busy: boolean; up
           <Button type="button" disabled={p.busy || exhausted()} onClick={() => void action("decision", step, { decisionId: step.invocation.approval.id, approved: true })}>批准步骤 {step.stepId}</Button>
           <Button type="button" disabled={p.busy || exhausted()} onClick={() => void action("decision", step, { decisionId: step.invocation.approval.id, approved: false })}>拒绝步骤 {step.stepId}</Button>
         </Show>
-        <Show when={step.invocation?.state === "needs_reconciliation" || step.invocation?.state === "pending_confirmation" || step.invocation?.state === "waiting_for_human"}>
+        <Show when={step.invocation?.state === "needs_reconciliation" || step.invocation?.state === "pending_confirmation" || (step.invocation?.state === "waiting_for_human" && step.invocation?.interactionKind !== "question")}>
           <p>未确认执行结果不会自动重派。未提供对应远端接口时，请打开参与会话完成审批或核对，再推进查询。</p>
         </Show>
         <Show when={!p.snapshot.cancelRequested && step.invocation?.state === "needs_reconciliation" && cap(step).reconciliation}>

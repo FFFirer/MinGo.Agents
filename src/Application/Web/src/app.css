@@ -879,6 +879,18 @@ button .icon,
   padding: 0.5rem;
 }
 
+.human-interaction {
+  overflow: auto;
+  max-height: 45dvh;
+  padding: .5rem;
+  overflow-wrap: anywhere;
+}
+.human-interaction fieldset { border: 0; min-width: 0; padding: .5rem 0; }
+.human-interaction legend { font-weight: 600; }
+.human-interaction label { display: block; margin-block: .4rem; }
+.human-interaction textarea { display: block; width: 100%; min-height: 3rem; }
+.human-interaction pre { white-space: pre-wrap; }
+.human-interaction [role=alert] { color: var(--ui-danger); }
 #approval {
   margin-bottom: 0.75rem;
 }

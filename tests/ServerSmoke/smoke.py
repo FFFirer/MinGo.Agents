@@ -24,6 +24,9 @@ class Model(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def transform(self, body, delta):
+        return delta
+
     def do_POST(self):
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
             chunks = []
@@ -48,6 +51,7 @@ class Model(BaseHTTPRequestHandler):
             reason = "tool_calls"
         else:
             delta, reason = {"content": "offline-ok"}, "stop"
+        delta = self.transform(body, delta)
         frame = {"id": "offline", "model": "model", "choices": [{"delta": delta, "finish_reason": reason}],
                  "usage": {"prompt_tokens": 10, "completion_tokens": 3}}
         payload = ("data: " + json.dumps(frame) + "\n\ndata: [DONE]\n\n").encode()

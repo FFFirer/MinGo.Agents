@@ -99,6 +99,22 @@ def verify(folder, endpoint, hold=False):
         assert turn(base, plain["id"])[-1]["type"] == "done"
         assert call(base, f"/api/sessions/{plain['id']}")[1]["runs"][-1]["output"] == "offline-ok"
 
+        denied = create(base, "business", "拒绝反馈")["id"]
+        assert turn(base, denied)[-1]["type"] == "approval_required"
+        run = call(base, f"/api/sessions/{denied}")[1]["runs"][-1]
+        path = f"/api/sessions/{denied}/runs/{run['id']}"
+        body = dict(submissionId=str(uuid.uuid4()), expectedInteractionRevision=run["revision"], kind="reject", reason="Use cached data")
+        code, receipt = call(base, path + f"/interactions/{run['approvalId']}/responses", body)
+        assert code == 202 and events(base, denied, receipt["executionId"])[-1]["type"] == "done"
+        tool = call(base, f"/api/sessions/{denied}")[1]["runs"][-1]["tools"][0]
+        assert tool["status"] == "denied" and not tool.get("startedAt")
+        assert "Use cached data" in smoke.Model.requests[-1]["messages"][-1]["content"]
+        assert call(base, path + "/decision", dict(id=run["approvalId"], revision=run["revision"],
+                    approved=True, executionId=str(uuid.uuid4())))[0] == 409
+        recover = create(base, "business", "保存决定后配置失效")["id"]
+        assert turn(base, recover)[-1]["type"] == "approval_required"
+        prior = call(base, f"/api/sessions/{recover}")[1]["runs"][-1]
+        target = f"/api/sessions/{recover}/runs/{prior['id']}/interactions/{prior['approvalId']}"
         pending = create(base, "business", "Profile：不兼容配置")
         assert turn(base, pending["id"])[-1]["type"] == "approval_required"
         before = len(smoke.Model.requests)
@@ -112,6 +128,11 @@ def verify(folder, endpoint, hold=False):
                 (folder / "guide.md").write_text("RESOURCE-GUIDANCE-TWO")
             catalog.write_text(json.dumps(modified))
             process, log, base = start()
+            if change == "parameters":
+                code, receipt = call(base, target + "/responses", dict(submissionId=str(uuid.uuid4()),
+                    expectedInteractionRevision=prior["revision"], kind="approve"))
+                assert code == 202 and events(base, recover, receipt["executionId"])[-1]["type"] == "error"
+                assert call(base, target)[1]["receipt"]["resumeStatus"] == "accepted"
             assert approve(base, pending["id"])[-1]["type"] == "error"
             assert len(smoke.Model.requests) == before
             smoke.stop(process, log); process = log = None
@@ -119,6 +140,9 @@ def verify(folder, endpoint, hold=False):
         catalog.write_text(json.dumps(original))
         process, log, base = start()
         assert approve(base, pending["id"])[-1]["type"] == "done"
+        code, attempt = call(base, target + "/continue", {})
+        assert code == 202 and events(base, recover, attempt["executionId"])[-1]["type"] == "done"
+        assert call(base, target)[1]["receipt"]["resumeStatus"] == "consumed"
         smoke.stop(process, log); process = log = None
 
         bad_cases = []

@@ -186,7 +186,7 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
         {
             await foreach (var update in execute(execution.Token))
             {
-                if (update.Type is "done" or "approval_required" or "run_paused" or "context_limit" or "reconciliation_required")
+                if (update.Type is "done" or "interaction_required" or "approval_required" or "run_paused" or "context_limit" or "reconciliation_required")
                     terminal = update;
                 else
                     execution.Publish(update);

@@ -67,7 +67,8 @@ public enum AgentLoopEndReason
     Failed,
     Interrupted,
     ContextLimit,
-    ReconciliationRequired
+    ReconciliationRequired,
+    InputRequired
 }
 
 public sealed record AgentLoopResult(AgentLoopEndReason Reason, string Output);

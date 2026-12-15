@@ -30,6 +30,7 @@ public sealed record InvocationModelCall(Guid Id, long Revision, DateTimeOffset 
 public sealed record InvocationStatus(Guid InvocationId, Guid? RunId, string State, int? Revision = null)
 {
     public string? Output { get; init; }
+    public string? InteractionKind { get; init; }
     public InvocationApproval? Approval { get; init; }
     public string? Inspection { get; init; }
     public IReadOnlyList<InvocationModelCall>? ModelCalls { get; init; }

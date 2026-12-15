@@ -68,6 +68,7 @@ export default function ChatPage(p: {
           <span id="model-setup-message"></span>{" "}
           <a href="/settings/providers">前往模型设置</a>{" "}
         </p>{" "}
+        <div id="human-interaction"></div>
         <section id="approval" aria-label="工具审批" hidden>
           {" "}
           <p>请确认待执行的工具及参数。</p> <pre id="approval-tool"></pre>{" "}

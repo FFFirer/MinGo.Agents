@@ -27,7 +27,7 @@ export async function readTurn(response, onEvent) {
         if (event.type === "context_limit")
           throw new Error("输入超出上下文预算。请压缩历史、调大预算或缩短当前消息和附件后重试。");
         if (event.type === "run_paused") return "paused";
-        if (event.type === "approval_required") return "waiting_for_human";
+        if (event.type === "approval_required" || event.type === "interaction_required") return "waiting_for_human";
         if (event.type === "reconciliation_required") return "needs_reconciliation";
       }
     }

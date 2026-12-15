@@ -13,6 +13,7 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public string? CompositionHash { get; init; }
     public ModelContextLimits? ContextLimits { get; init; }
     public int? PlanVersion { get; init; }
+    public HumanInteraction[] Interactions { get; init; } = [];
     public Guid? ApprovalId { get; init; }
     public int Revision { get; init; }
     public ToolContinuation? Continuation { get; init; }
@@ -33,10 +34,19 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public IReadOnlyList<string> AppliedSteering { get; init; } = [];
     public int? AssistantMessageIndex { get; init; }
 
+    public AgentRun WithLegacyApproval()
+    {
+        if (Interactions.Length != 0 || Status != "waiting_for_human" || ApprovalId is not { } approval ||
+            Continuation?.Pending.FirstOrDefault() is not { Prepared: true, ArgumentsHash: not null } tool) return this;
+        return this with { Interactions = [new(approval, "approval", Revision, tool.OperationId, tool.ArgumentsHash,
+            tool.Call.Name, StartedAt, null)] };
+    }
+
     /// <summary>Removes trusted recovery data and raw tool results before exposing this run.</summary>
     public AgentRun ForPublicView() => this with
     {
         Attachments = Attachments.Select(a => a with { Data = "" }).ToArray(),
+        Interactions = WithLegacyApproval().Interactions.Select(i => i.Public()).ToArray(),
         Continuation = null, ToolMessages = [], ProjectRuleText = null,
         Tools = Tools.Select(tool => tool.ForPublicView()).ToArray(),
         Reconciliations = Reconciliations.Select(record => record.ForPublicView()).ToArray()

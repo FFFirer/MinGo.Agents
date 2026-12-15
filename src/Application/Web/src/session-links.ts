@@ -14,7 +14,8 @@ export async function loadSessionLinks() {
     items.every(
       (item, index) =>
         existing[index].dataset.id === item.id &&
-        existing[index].dataset.title === item.title,
+        existing[index].dataset.title === item.title &&
+        existing[index].dataset.pending === (item.pendingInteraction ?? ""),
     )
   ) {
     items.forEach((item, index) => {
@@ -33,6 +34,12 @@ export async function loadSessionLinks() {
     indicator.hidden = true;
     indicator.setAttribute("aria-hidden", "true");
     link.append(title, indicator);
+    link.dataset.pending = item.pendingInteraction ?? "";
+    if (item.pendingInteraction) {
+      const pending = document.createElement("small");
+      pending.textContent = item.pendingInteraction === "question" ? "待回答" : "待审批";
+      link.append(pending);
+    }
     link.dataset.id = item.id;
     link.dataset.title = item.title;
     link.dataset.running = String(item.isRunning);

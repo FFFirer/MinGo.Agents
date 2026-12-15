@@ -25,7 +25,10 @@ public sealed class LocalInvocationBackend(RunHost host) : IInvocationBackend
             execution?.Terminal?.Type == "stopped" ? "cancelled" :
             execution?.Terminal?.Type == "error" ? "error" :
             run?.Status ?? execution?.Terminal?.Type ?? "running";
-        var result = new InvocationStatus(invocationId, run?.Id, state, run?.Revision) { Output = run?.Output };
+        var result = new InvocationStatus(invocationId, run?.Id, state, run?.Revision) {
+            Output = run?.Output,
+            InteractionKind = run?.Interactions.LastOrDefault(i => i.Status == "pending")?.Kind
+        };
         return run?.TaskId is null ? result : InvocationTaskProjection.FromLocal(run, result);
     }
 
