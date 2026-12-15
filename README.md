@@ -2,6 +2,8 @@
 
 使用 .NET 10 的可嵌入 Agent 运行时和 ASP.NET Core 独立服务。配置并启用模型后即可开始对话。
 
+[SDK 模块关系](src/Sdk/README.md) · [MIT License](LICENSE)
+
 ## 项目架构
 
 SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Application 指向 SDK。嵌入宿主通过 `AgentRuntime` 的 `harnesses` 参数显式注册预设。独立应用在 Server 装配 Research、Research Brief 和 Coding。
