@@ -155,6 +155,9 @@ def verify_probe(dll):
                 outcomes={}
                 for command in ("unknown","failure","cancel","summary","stages","ledger-fault"):
                     result=probe.command(command)
+                    # Drain the bounded 16-span queue between independent correctness cases.
+                    # Queue saturation is exercised separately in verify_faults.
+                    assert probe.command("flush")["flushed"]
                     outcomes[command]=result
                     assert result["active"] and all(value==0 for value in result["active"].values()),result
                     if command=="summary": assert any(call["purpose"]=="compaction" and call["contextOperationId"] for call in result["calls"]),result

@@ -37,7 +37,9 @@ internal static class TelemetryContracts
             ["Agent:Telemetry:Enabled"] = mode == "disabled" ? "false" : "true", ["Agent:Telemetry:Endpoint"] = endpoint,
             ["Agent:Telemetry:SampleRatio"] = mode == "unsampled" ? "0" : "1", ["Agent:Telemetry:QueueSize"] = "16",
             ["Agent:Telemetry:BatchSize"] = "8", ["Agent:Telemetry:IntervalMs"] = mode == "shutdown" ? "60000" : "200",
-            ["Agent:Telemetry:ExportTimeoutMs"] = "300", ["Agent:Telemetry:ShutdownTimeoutMs"] = "2000"
+            // Cold-start exporters may spend more than 300 ms initializing HTTP on Windows.
+            // Keep the fault probe at 300 ms and the same total shutdown deadline for all modes.
+            ["Agent:Telemetry:ExportTimeoutMs"] = mode == "shutdown" ? "1500" : "300", ["Agent:Telemetry:ShutdownTimeoutMs"] = "2000"
         };
         using var telemetry = ServerTelemetry.Start(new ConfigurationBuilder().AddInMemoryCollection(settings).Build());
         var active = new Dictionary<string, long>();
