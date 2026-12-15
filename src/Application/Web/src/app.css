@@ -1003,3 +1003,65 @@ button .icon,
 .remote-agent-panel label, .remote-agent-panel form, .remote-agent-panel fieldset { display: grid; gap: .4rem; }
 .remote-agent-panel textarea { width: 100%; min-height: 4rem; resize: vertical; }
 .remote-agent-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Activity layouts must not inherit the message's preserved whitespace. */
+.message.assistant {
+  white-space: normal;
+}
+.tool-activity {
+  min-width: 0;
+  line-height: 1.5;
+}
+.tool-activity summary {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+  padding: .4rem .5rem;
+  border-radius: .4rem;
+  list-style: none;
+}
+.tool-activity summary::-webkit-details-marker { display: none; }
+.tool-activity summary::before {
+  content: "";
+  flex: 0 0 .35rem;
+  height: .35rem;
+  border-inline-end: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  margin-inline-end: .2rem;
+}
+.tool-activity details[open] > summary::before,
+.tool-activity[open] > summary::before { transform: rotate(45deg); }
+.tool-activity summary:hover { background: var(--ui-hover); }
+.tool-activity summary:focus-visible,
+.tool-activity pre:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.tool-activity summary span + span { margin-inline-start: 0; }
+.tool-activity > summary { flex-wrap: wrap; }
+.tool-activity ul { margin: .2rem 0 0 .7rem; padding-inline-start: .65rem; }
+.tool-activity li { margin-block: .15rem; }
+.tool-name { color: var(--ui-text); overflow-wrap: anywhere; min-width: 0; }
+.tool-status {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  margin-inline-start: auto !important;
+  flex-shrink: 0;
+  font-size: .75rem;
+}
+.tool-status-dot { width: .35rem; height: .35rem; border-radius: 50%; background: currentColor; }
+.tool-status[data-status="completed"] { color: var(--ui-accent); }
+.tool-status[data-status="failed"] { color: var(--ui-danger); }
+.tool-status[data-status="unknown"],
+.tool-status[data-status="not_applied"] { color: var(--ui-warning); }
+.tool-status[data-status="running"],
+.tool-status[data-status="projecting"] { color: var(--ui-accent); }
+.tool-call-details { padding: .55rem .5rem .6rem 1.05rem; }
+.tool-detail-label { font-size: .75rem; margin-bottom: .25rem; }
+.tool-activity pre { margin: 0 0 .65rem; font-size: .78rem; line-height: 1.6; }
+.tool-activity pre:last-child { margin-bottom: 0; }
+.tool-result-note { margin: .35rem 0 0; font-size: .75rem; }
+.run-error > div { white-space: pre-wrap; }
