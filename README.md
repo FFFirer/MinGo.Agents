@@ -56,9 +56,9 @@ HTTP 客户端通过 `GET /api/sessions/{sid}/runs/{rid}/interactions` 获取待
 
 ## SDK 发布
 
-仅在 GitHub Release 发布时（`release.published`，含预发布）运行 [SDK 发布流程](.github/workflows/sdk-release.yml)。标签使用 `v1.2.3` 或 `v1.2.3-rc.1` 格式，前缀 `v` 可省略。仅推送标签、保存草稿或编辑发布说明不会触发 SDK 发布。
+仅推送版本标签时触发 [SDK 发布流程](.github/workflows/sdk-release.yml)，例如 `git push origin v1.2.3`。支持 `v1.2.3` 和 `v1.2.3-rc.1`，前缀 `v` 可省略。推送分支、删除标签或发布已有标签的 GitHub Release 均不会发布 SDK。
 
-工作流将 `src/Sdk` 下的各模块统一打包一次，随后两个独立任务使用同一批 `.nupkg`。一个任务上传 GitHub Release 附件并发布到 [GitHub Packages](https://nuget.pkg.github.com/FFFirer/index.json)，另一个通过 OIDC 可信发布推送到 NuGet.org。GitHub Packages 使用工作流自动提供的 `GITHUB_TOKEN`。首次发布后请按需检查包的可见性。
+工作流将 `src/Sdk` 下的各模块统一打包一次，随后两个独立任务使用同一批 `.nupkg`。一个任务使用 `GITHUB_TOKEN` 发布到 [GitHub Packages](https://nuget.pkg.github.com/FFFirer/index.json)，另一个通过 OIDC 可信发布推送到 NuGet.org。仅当执行时已有对应的 GitHub Release 才上传附件，之后创建 Release 不会自动补传。
 
 NuGet.org 可信发布策略应匹配仓库 `FFFirer/MinGo.Agents` 和文件名 `sdk-release.yml`，Environment 留空。将 NuGet.org 用户名设置为仓库 Actions 变量 `NUGET_USER`。工作流通过 `NuGet/login` 获取短期密钥，无需保存长期 API Key。
 

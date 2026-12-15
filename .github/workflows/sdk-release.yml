@@ -1,17 +1,20 @@
 name: Publish SDK packages
 
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+      - '[0-9]*.[0-9]*.[0-9]*'
 
 permissions: {}
 
 concurrency:
-  group: sdk-release-${{ github.event.release.tag_name }}
+  group: sdk-release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   pack:
+    if: github.event.deleted == false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,7 +29,7 @@ jobs:
       - name: Pack SDK projects
         shell: pwsh
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           $version = $env:RELEASE_TAG -replace '^v', ''
           if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$') {
@@ -58,12 +61,6 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
-      - name: Attach NuGet packages to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" packages/*.nupkg --repo "$GITHUB_REPOSITORY" --clobber
-
       - name: Publish to GitHub Packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,6 +68,16 @@ jobs:
         run: |
           dotnet nuget add source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json" --name github
           dotnet nuget push 'packages/*.nupkg' --source github --api-key "$GH_TOKEN" --skip-duplicate
+
+      - name: Attach packages if a GitHub Release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            gh release upload "$GITHUB_REF_NAME" packages/*.nupkg --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            echo "::notice::No accessible release for this tag. Skipping attachment upload."
+          fi
 
   nuget:
     needs: pack
