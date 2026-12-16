@@ -13,15 +13,20 @@ export async function request(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw Object.assign(
-      new Error(
-        error.message || error.detail || `请求失败 (${response.status})`,
-      ),
-      { status: response.status },
-    );
+    throw await apiError(response);
   }
   return response;
+}
+
+export async function apiError(response: Response) {
+  const error: unknown = await response.json().catch(() => null);
+  const data = error && typeof error === "object" ? error : {};
+  const message = "message" in data && typeof data.message === "string" ? data.message : "";
+  const detail = "detail" in data && typeof data.detail === "string" ? data.detail : "";
+  return Object.assign(new Error(message || detail || `请求失败 (${response.status})`), {
+    status: response.status,
+    code: "code" in data && typeof data.code === "string" ? data.code : undefined,
+  });
 }
 
 export async function json(...args: Parameters<typeof request>) {

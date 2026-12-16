@@ -1,3 +1,5 @@
+import type { RunSkill } from "./skills.ts";
+
 export interface Model {
   contextWindow?: number;
   protocols?: { id: string; reasoningEfforts: string[]; defaultReasoningEffort?: string; contextWindow?: number; maxOutputTokens?: number; maxInputTokens?: number; inputModalities?: string[] }[];
@@ -33,4 +35,9 @@ export interface Message {
   status?: string;
   error?: string;
   stageName?: string;
+  skill?: RunSkill;
+  selectedSkill?: RunSkill;
+  skillLoadFailed?: boolean;
+  retrySkill?: () => void;
+  retryDisabled?: boolean;
 }

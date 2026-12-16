@@ -18,6 +18,14 @@ internal static class HarnessContext
                     "Harness and stage instructions take precedence.\n" + rules;
             context.Insert(0, new("system", instructions));
         }
+        // Keep the instruction out of durable history and below system/project instructions.
+        if (run.SkillSnapshot is { } skill)
+        {
+            var current = context.FindLastIndex(m => m.Role == "user");
+            context.Insert(current < 0 ? context.Count : current, new AgentMessage("user",
+                $"Reference for this turn only ({skill.Descriptor.Id}). Follow applicable project and stage rules.\n{skill.Text}")
+                { PreserveInContext = true, HideFromContextPreview = true });
+        }
         var inputs = stage?.InputsFromStages;
         context.AddRange(outputs.Where(item => inputs is null || inputs.Contains(item.StageId, StringComparer.Ordinal))
             .Select(item => new AgentMessage("user", $"Output from stage {item.StageId}:\n{item.Text}")));

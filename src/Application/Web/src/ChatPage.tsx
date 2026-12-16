@@ -106,6 +106,7 @@ export default function ChatPage(p: {
               {" "}
               <div id="models"></div>{" "}
               <div id="workspace-select" hidden></div>{" "}
+              <div id="skill-select" hidden></div>
             </div>{" "}
             <Button id="stop" type="button" hidden>
               停止

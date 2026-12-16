@@ -30,15 +30,7 @@ internal static class AgentApi
         var settings = api.MapGroup("/settings");
         settings.AddEndpointFilter(async (context, next) =>
         {
-            var http = context.HttpContext;
-            var host = http.Request.Host.Host;
-            var origin = http.Request.Headers.Origin.ToString();
-            var expectedOrigin = $"{http.Request.Scheme}://{http.Request.Host}";
-            if (http.Connection.RemoteIpAddress is not { } ip || !System.Net.IPAddress.IsLoopback(ip) ||
-                !(host == "localhost" || System.Net.IPAddress.TryParse(host, out var address) && System.Net.IPAddress.IsLoopback(address)) ||
-                http.Request.Headers["Sec-Fetch-Site"] == "cross-site" ||
-                origin.Length != 0 && !string.Equals(origin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
-                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (!SettingsAccess.Allowed(context.HttpContext)) return Results.StatusCode(StatusCodes.Status403Forbidden);
             return await next(context);
         });
         settings.MapWorkflows();
@@ -202,6 +194,7 @@ internal static class AgentApi
                         .LastOrDefault(i => i.Status == "pending")?.Kind }));
         api.MapGet("/sessions/{id:guid}", async (Guid id, SessionQueries queries, CancellationToken ct) =>
             await queries.GetAsync(id, ct) is { } session ? Results.Ok(PublicSession(session)) : Results.NotFound());
+        SkillApi.Map(api);
 
         api.MapPost("/sessions", async (CreateSession request, RunHost agent, ToolSettings store, RemoteAgents remotes, CancellationToken ct) =>
         {
@@ -422,20 +415,33 @@ internal static class AgentApi
         }
     }
 
-    private static async Task<IResult> StartTurn(Guid id, SendTurn request, RunHost turns, CancellationToken ct)
+    private static async Task<IResult> StartTurn(Guid id, SendTurn request, RunHost turns, SkillSettings skills, CancellationToken ct)
     {
         if ((string.IsNullOrWhiteSpace(request.Text) && request.AttachmentIds is not { Length: > 0 }) || request.Text?.Length > 32000)
             return Results.BadRequest(new { message = "消息需要 1–32000 字。" });
         if (request.TaskId?.Trim().Length > 120 || request.TaskId?.Trim() == "~unassigned")
             return Results.BadRequest(new { message = "请输入有效任务标识，最多 120 字。" });
         if (request.SessionRevision is < 0) return Results.BadRequest(new { message = "会话修订无效。" });
+        if (request.Skill is { } skill && (string.IsNullOrWhiteSpace(skill.Id) || string.IsNullOrWhiteSpace(skill.Digest)))
+            return Results.BadRequest(new { code = "invalid_skill_selection", message = "请选择技能及其版本。" });
+
+        var revision = request.SessionRevision;
         if (turns.Find(id, request.ExecutionId) is null)
         {
             var session = await turns.GetAsync(id, ct);
             if (session is null) return Results.NotFound();
+            if (session.HasTurnExecution(request.ExecutionId))
+                return Results.Conflict(new { code = "execution_already_accepted", message = "该请求已受理，请刷新会话查看运行记录。" });
             if (session.Runs.Any(RunRecovery.IsBlocking)) return Busy();
             if (request.SessionRevision is { } expected && session.Revision != expected) return RevisionConflict();
+            if (request.Skill is not null)
+            {
+                if (SkillApi.CheckSelection(session, request.Skill, turns, skills) is { } error) return error;
+                revision = session.Revision;
+            }
         }
+        else if (request.Skill is not null)
+            return StartExecution(request.ExecutionId, () => true);
 
         AgentAttachment[] attachments;
         try { attachments = AttachmentUploads.Resolve(request.AttachmentIds); await turns.ValidateAttachmentsAsync(id, attachments, ct); }
@@ -443,8 +449,9 @@ internal static class AgentApi
         catch (HarnessProfileCompatibilityException) { return Results.Conflict(new { message = "此会话的 Profile 执行配置已变化，请恢复原配置后继续。" }); }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or FormatException) { return Results.Json(new { message = "附件已失效或当前模型协议不支持，请移除附件或检查模型配置。" }, statusCode: 422); }
         return StartExecution(request.ExecutionId,
-            () => request.SessionRevision is { } revision
-                ? turns.Submit(id, request.ExecutionId, request.Text ?? "", request.TaskId?.Trim(), attachments, revision)
+            () => revision is { } observed
+                ? turns.Submit(request.ExecutionId, new RunTurnInput(id, request.Text ?? "", observed)
+                    { TaskId = request.TaskId?.Trim(), Attachments = attachments, Skill = request.Skill })
                 : turns.Submit(id, request.ExecutionId, request.Text ?? "", request.TaskId?.Trim(), attachments));
     }
 
@@ -565,6 +572,7 @@ internal static class AgentApi
     internal sealed record ContinueRequest(int Revision, Guid ExecutionId);
     internal sealed record ApprovalRequest(Guid Id, int Revision, bool? Approved, Guid ExecutionId,
         string? OperationId = null, string? ArgumentsHash = null);
-    internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default, string[]? AttachmentIds = null, long? SessionRevision = null);
+    internal sealed record SendTurn(string? Text, string? TaskId = null, Guid ExecutionId = default, string[]? AttachmentIds = null,
+        long? SessionRevision = null, SkillSelection? Skill = null);
     private static IResult RevisionConflict() => Results.Conflict(new { message = "会话配置已变化，请刷新后重新确认。" });
 }

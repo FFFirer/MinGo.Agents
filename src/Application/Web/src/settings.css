@@ -167,6 +167,52 @@
   max-height: 14rem;
   overflow: auto;
 }
+
+.skills-settings .provider-list {
+  max-width: 58rem;
+}
+.skills-settings .provider-list button,
+.skill-preview .settings-heading button {
+  flex: none;
+  white-space: nowrap;
+}
+.skills-settings .workspace-toolbar label,
+.skills-import {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.skills-import {
+  margin-bottom: 1rem;
+}
+.skills-import input {
+  max-width: 100%;
+}
+.skill-preview pre {
+  max-height: 42vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--ui-subtle);
+  padding: 0.75rem;
+}
+.skill-preview {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  overflow: auto;
+  padding: 0.75rem;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.skill-preview code {
+  overflow-wrap: anywhere;
+}
+.skill-preview h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .host-directory-picker {
   display: grid;
   gap: 0.5rem;

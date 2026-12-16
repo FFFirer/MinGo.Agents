@@ -400,6 +400,22 @@ textarea {
 #workspace-select {
   min-width: 0;
 }
+.skill-picker {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+#skill-picker-panel {
+  --picker-preferred-width: 20rem;
+}
+.model-picker-option[aria-disabled="true"] {
+  color: var(--ui-muted);
+  cursor: default;
+}
+.message-skill {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
 .picker-option-detail {
   display: block;
   opacity: 0.75;

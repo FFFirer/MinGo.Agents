@@ -10,6 +10,8 @@ public interface IHarnessModule
 
 public sealed record HarnessRunRequest(Guid SessionId, Guid? RunId, string? Prompt)
 {
+    public SkillSelection? Skill { get; init; }
+    internal Guid? TurnExecutionId { get; init; }
     public IReadOnlyList<AgentAttachment> Attachments { get; init; } = [];
     public string? TaskId { get; init; }
     public ApprovalDecision? Decision { get; init; }

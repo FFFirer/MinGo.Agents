@@ -109,7 +109,7 @@ internal sealed class ToolSettings(IOptionsMonitor<AgentOptions> agentOptions, I
         return root is null ? [] : new WorkspaceTools(root).Create().ToArray();
     }
 
-    private string? WorkspaceRoot(Guid id)
+    internal string? WorkspaceRoot(Guid id)
     {
         var view = Workspaces();
         var item = view.Enabled ? view.Items.FirstOrDefault(item => item.Id == id && item.Active) : null;

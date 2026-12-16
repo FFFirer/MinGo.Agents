@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/SDK/">
+    <Project Path="src/Sdk/Skills/MinGo.Agents.Skills.csproj" />
     <Project Path="src/Sdk/Core/MinGo.Agents.Core.csproj" />
     <Project Path="src/Sdk/Harness.Abstractions/MinGo.Agents.Harness.Abstractions.csproj" />
     <Project Path="src/Sdk/Harness/MinGo.Agents.Harness.csproj" />

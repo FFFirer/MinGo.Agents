@@ -21,6 +21,9 @@ class Model(smoke.BaseHTTPRequestHandler):
 
     def log_message(self, *_): pass
 
+    def reject(self, prompt):
+        return False
+
     def do_POST(self):
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
             parts = []
@@ -36,6 +39,7 @@ class Model(smoke.BaseHTTPRequestHandler):
         messages = body["messages"]
         last = max(i for i, item in enumerate(messages) if item["role"] == "user")
         prompt = messages[last]["content"]
+        if self.reject(prompt): return
         if prompt == "BLOCK":
             Model.entered.set(); Model.release.wait(15)
         results = [item for item in messages[last:] if item["role"] == "tool"]

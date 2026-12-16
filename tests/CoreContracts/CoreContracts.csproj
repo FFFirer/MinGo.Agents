@@ -3,6 +3,7 @@
 <ItemGroup><ProjectReference Include="../../src/Sdk/Core/MinGo.Agents.Core.csproj" /><ProjectReference Include="../../src/Sdk/Hosting/MinGo.Agents.Hosting.csproj" /></ItemGroup>
 <ItemGroup>
   <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  <ProjectReference Include="../../src/Sdk/Skills/MinGo.Agents.Skills.csproj" />
   <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
   <Compile Include="../../src/Application/Server/ServerTelemetry.cs" Link="ServerTelemetry.cs" />
   <ProjectReference Include="../../src/Sdk/Tools/MinGo.Agents.Tools.csproj" />

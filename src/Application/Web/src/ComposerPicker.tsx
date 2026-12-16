@@ -61,6 +61,7 @@ export default function ComposerPicker(props: any) {
     if (restoreFocus) state.trigger?.focus();
   }
   async function choose(item) {
+    if (item.unavailable) return;
     if (props.kind === "model") {
       if (item.id !== props.selectedId) props.onSelect(item.id);
     } else {
@@ -75,11 +76,10 @@ export default function ComposerPicker(props: any) {
           document.activeElement === document.body) trigger.focus();
     }
   }
+  let viewKey = props.viewKey;
   effect(() => {
-    void props.disabled;
-    return untrack(() => {
-      if (props.disabled) close();
-    });
+    if (props.disabled || viewKey !== props.viewKey) untrack(() => close());
+    viewKey = props.viewKey;
   });
   effect(() => {
     if (!state.expanded || !state.trigger || !state.panel) return;
@@ -160,7 +160,7 @@ export default function ComposerPicker(props: any) {
       !event.isComposing
     ) {
       event.preventDefault();
-      state.root.querySelector(".model-picker-option")?.click();
+      state.root.querySelector('.model-picker-option:not([aria-disabled="true"])')?.click();
       return;
     }
     if (
@@ -209,7 +209,13 @@ export default function ComposerPicker(props: any) {
           aria-expanded={state.showDisclosure ? state.expanded : undefined}
           aria-controls={state.showDisclosure ? state.panelId : undefined}
           aria-describedby={props.describedBy}
-          onClick={() => (state.expanded ? close() : setOpen(true))}
+          onClick={() => {
+            if (state.expanded) close();
+            else {
+              setOpen(true);
+              props.onOpen?.();
+            }
+          }}
         >
           {" "}
           <Show
@@ -271,7 +277,7 @@ export default function ComposerPicker(props: any) {
               aria-label={props.kind === "model" ? "模型" : props.label}
             >
               {" "}
-              <Show when={!state.groups.size}>
+              <Show when={!state.groups.size && !props.hideEmpty}>
                 <p role="status">
                   {props.items.length
                     ? `没有匹配的${props.label}。`
@@ -298,6 +304,7 @@ export default function ComposerPicker(props: any) {
                                   class="model-picker-option"
                                   type="button"
                                   aria-pressed={model.id === props.selectedId}
+                                  aria-disabled={model.unavailable ? "true" : undefined}
                                   onClick={() => choose(model)}
                                 >
                                   {" "}

@@ -41,7 +41,7 @@ public static class ContextProjector
         var after = limits.Measure(request);
         return (request, new(before, after, canRead ? preview : 0, system, tools, after.EstimatedInputTokens - system - tools,
             original.Messages.Select((m, i) => new ContextMessagePreview(i, m.Role,
-                m.Text[..Math.Min(160, m.Text.Length)], !retained.Contains(i))).ToList().AsReadOnly(),
+                m.HideFromContextPreview ? "" : m.Text[..Math.Min(160, m.Text.Length)], !retained.Contains(i))).ToList().AsReadOnly(),
                 original.SystemPrompt?[..Math.Min(160, original.SystemPrompt.Length)]));
     }
 }

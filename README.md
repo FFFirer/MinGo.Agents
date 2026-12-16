@@ -18,6 +18,7 @@ SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Applicat
 | [Harness.Abstractions](src/Sdk/Harness.Abstractions) | 会话、运行、计划定义、公开事件和存储提交契约。 |
 | [Harness](src/Sdk/Harness) | 组合模型与工具，执行阶段、审批和恢复；提供内存及 JSON 会话存储。 |
 | [Harness.Sqlite](src/Sdk/Harness.Sqlite) | 可选 SQLite 会话存储及历史 JSON 导入；仅依赖 Harness.Abstractions。 |
+| [Skills](src/Sdk/Skills) | 可选的内联技能来源、目录扫描和 SKILL.md 解析。 |
 | [Invocation](src/Sdk/Invocation) | 完整 Agent 调用契约、持久化调用认领和 HTTP 后端，不依赖 Harness 或 Hosting。 |
 | [Orchestration](src/Sdk/Orchestration) | 工作流依赖排序、输出映射、路由和恢复；执行仅依赖 Invocation，存储通过 IWorkflowStore 注入。 |
 | [Hosting](src/Sdk/Hosting) | 后台运行、取消、事件回放、查询及本地 Invocation 后端。 |
@@ -25,7 +26,7 @@ SDK 位于 `src/Sdk`，Application 位于 `src/Application`。依赖从 Applicat
 | [Providers.ExtensionsAI](src/Sdk/Providers.ExtensionsAI) | 可选 IChatClient 适配；工具执行仍由 Core 管理，支持显式声明的附件和客户端所有权。 |
 | [Tools](src/Sdk/Tools) | 工作区、网页和 MCP 工具，宿主提供目录、HTTP 客户端及访问配置。 |
 | [Server](src/Application/Server) | 装配 SDK，提供 HTTP/SSE、凭据管理、设置和静态文件。 |
-| [Web](src/Application/Web) | 消费 HTTP/SSE，提供会话、工具、模型及用量界面。 |
+| [Web](src/Application/Web) | 消费 HTTP/SSE，提供会话、技能、工具、模型及用量界面。 |
 | [Embedded](examples/Embedded) | 使用 Hosting、Harness、Providers 的进程内示例。 |
 
 依赖关系、每项改造的方向与原因、SDK 迁移方式和验证结果见[核心实现重构说明](docs/core-refactoring.md)。AgentResearch 仅作为设计参考，项目不引用或依赖它。
@@ -76,7 +77,13 @@ npm --prefix src/Application/Web run build
 dotnet run --project src/Application/Server
 ```
 
-访问 [MinGo Agent](http://127.0.0.1:5080)。首次使用时，在模型设置中添加提供商并启用至少一个模型，再返回新会话发送消息。服务默认监听回环地址，面向本机单用户，会话目录默认为服务内容根目录下的 `data/sessions`。通过 `Agent__SessionDirectory` 可以覆盖目录。每个目录由一个运行时实例独占写入。
+访问 [MinGo Agent](http://127.0.0.1:5080)。首次使用时，在模型设置中添加提供商并启用至少一个模型，再返回新会话发送消息。服务默认监听回环地址，面向本机单用户，会话目录默认为服务内容根目录下的 `data/harness-sessions`。通过 `Agent__SessionDirectory` 可以覆盖目录。每个目录由一个运行时实例独占写入。
+
+## 技能
+
+打开 **设置 → 技能**，导入 `SKILL.md` 或查看已绑定工作区的技能。预览并启用具体版本后，在对话输入框的「选用技能」中选择。应用库可用于无工作区的本地会话。项目技能只在绑定该工作区的受支持本地会话中使用。正文更新后需重新预览并启用。
+
+每次选择只用于本轮。正文作为参考材料发送给所选模型，公开运行记录保留名称、来源和摘要。技能声明可以要求会话已有的工具，工具权限仍由宿主和会话决定。应用库位于 `data/skills`，项目库位于工作区的 `.agents/skills`，启停确认存放在 `data/skills.settings.json`。试用开关、暂停运行取消和恢复步骤见[技能管理与回退](docs/skills-operations.md)。
 
 ## 前端开发
 
@@ -90,6 +97,7 @@ PWA 使用 HTTPS 或 localhost。Service Worker 缓存应用外壳和版本化�
 | --- | --- |
 | 新会话 | `/` |
 | 已有会话 | `/sessions/{id}` |
+| 技能管理 | `/settings/skills` |
 | 模型提供商列表 | `/settings/providers` |
 | 新增提供商 | `/settings/providers/new` |
 | 编辑提供商 | `/settings/providers/{id}/edit` |
@@ -137,6 +145,8 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 ```
 
 将端点和模型 ID 替换为实际值。需要认证时，通过 MINGO_MODEL_API_KEY 提供密钥。宿主引用 Harness，构造 `AgentRuntime` 并传入会话存储、提供商和模型目录。调用 `CreateAsync` 新建会话，或用 `GetAsync` 和已有 ID 找回会话。枚举 `RunAsync` 接收事件，传入取消令牌可停止生成。嵌入调用者负责管理提供商 `HttpClient` 的生命周期。
+
+如需体验内嵌会议纪要技能，设置 `$env:MINGO_ENABLE_MEETING_NOTES_SKILL = "1"` 后运行示例并传入两轮提示。第一轮从宿主技能清单取 ID 和摘要，通过 `RunTurnInput.Skill` 选择。第二轮使用普通提交。用合成会议记录试用，并按所选模型端点的数据政策处理正文。
 
 ## Harness 预设
 

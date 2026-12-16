@@ -8,6 +8,7 @@ import Icon from "./Icon.tsx";
 import { resolvePage } from "./routes.ts";
 import ToolsPage from "./ToolsPage.tsx";
 import WorkspacesPage from "./WorkspacesPage.tsx";
+import SkillsPage from "./SkillsPage.tsx";
 import HarnessesPage from "./HarnessesPage.tsx";
 import WorkflowsPage from "./WorkflowsPage.tsx";
 import UsagePage from "./UsagePage.tsx";
@@ -28,6 +29,7 @@ const title = page.kind.startsWith("provider")
       tools: "工具清单",
       appearance: "外观",
       workspaces: "工作区",
+      skills: "技能",
       harnesses: "Harness 清单",
       workflows: "工作流",
       usage: "用量分析",
@@ -58,6 +60,9 @@ function App() {
                     </Match>
                     <Match when={page.kind === "workspaces"}>
                       <WorkspacesPage navigationToggle={toggle} />
+                    </Match>
+                    <Match when={page.kind === "skills"}>
+                      <SkillsPage navigationToggle={toggle} />
                     </Match>
                     <Match when={page.kind === "harnesses"}>
                       <HarnessesPage navigationToggle={toggle} />
@@ -143,13 +148,15 @@ function App() {
             <dialog
               ref={dialog}
               class="confirmation-panel"
+              aria-labelledby="confirmation-title"
               onCancel={() => finishConfirmation(false)}
             >
-              <h2>{c().title}</h2>
+              <h2 id="confirmation-title">{c().title}</h2>
               <p>{c().description}</p>
               <div class="modal-action">
-                <Button onClick={() => finishConfirmation(false)}>取消</Button>
+                <Button type="button" autofocus onClick={() => finishConfirmation(false)}>取消</Button>
                 <Button
+                  type="button"
                   class="danger-action"
                   onClick={() => finishConfirmation(true)}
                 >

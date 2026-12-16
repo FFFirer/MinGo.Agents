@@ -70,6 +70,7 @@ builder.Services.AddSingleton<IReadOnlyDictionary<string, IModelProtocol>>(sp =>
     sp.GetServices<IModelProtocol>().ToDictionary(protocol => protocol.Id, StringComparer.Ordinal).AsReadOnly());
 builder.Services.AddSingleton<ProviderSettings>();
 builder.Services.AddSingleton<ToolSettings>();
+builder.Services.AddSingleton<SkillSettings>();
 builder.Services.AddSingleton<ApplicationProfileCatalog>();
 builder.Services.AddSingleton<McpSettings>();
 using var mcpHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -116,6 +117,7 @@ builder.Services.AddSingleton(sp =>
             ModelCalls = sp.GetRequiredService<IModelCallStore>(),
             CallbackIdentityAliases = ApplicationCompositionIdentity.Create(),
             Admission = admission,
+            Skills = sp.GetRequiredService<SkillSettings>(),
             WorkspaceTools = sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
             WorkspaceRules = sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
             WorkspaceAvailable = sp.GetRequiredService<ToolSettings>().IsWorkspaceAvailable,
@@ -143,6 +145,7 @@ app.UseStaticFiles();
 await app.Services.GetRequiredService<McpSettings>().LoadAsync(app.Lifetime.ApplicationStopping);
 McpSettings.Map(app);
 app.MapAgentApi();
+app.MapSkillManagement();
 app.MapUsageApi();
 app.MapGet("/settings", () => Results.Redirect(ProvidersSettingsRoute));
 app.MapGet("/settings.html", () => Results.Redirect(ProvidersSettingsRoute));
@@ -158,6 +161,7 @@ app.MapFallbackToFile(ProvidersSettingsRoute, IndexFile);
 app.MapFallbackToFile("/settings/tools", IndexFile);
 app.MapFallbackToFile("/settings/appearance", IndexFile);
 app.MapFallbackToFile("/settings/workspaces", IndexFile);
+app.MapFallbackToFile("/settings/skills", IndexFile);
 app.MapFallbackToFile("/settings/harnesses", IndexFile);
 app.MapFallbackToFile("/settings/workflows", IndexFile);
 app.MapFallbackToFile("/settings/providers/new", IndexFile);

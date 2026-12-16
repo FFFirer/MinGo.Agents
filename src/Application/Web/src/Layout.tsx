@@ -16,6 +16,7 @@ const links = [
   ["providers", "模型提供商"],
   ["tools", "工具清单"],
   ["workspaces", "工作区"],
+  ["skills", "技能"],
   ["harnesses", "Harness 清单"],
   ["workflows", "工作流"],
   ["usage", "用量分析"],

@@ -27,6 +27,7 @@ public sealed record RunResumeInput(Guid SessionId, Guid RunId, int Revision);
 /// <summary>Starts a new turn only against the session revision the caller observed.</summary>
 public sealed record RunTurnInput(Guid SessionId, string Prompt, long ExpectedRevision)
 {
+    public SkillSelection? Skill { get; init; }
     public IReadOnlyList<MinGo.Agents.Core.AgentAttachment> Attachments { get; init; } = [];
     public string? TaskId { get; init; }
 }

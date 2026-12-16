@@ -25,10 +25,16 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     public IReadOnlyList<ApprovalDecision> Decisions { get; init; } = [];
     public IReadOnlyList<ToolReconciliation> Reconciliations { get; init; } = [];
     public IReadOnlyList<Guid> InvocationIds { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? TurnExecutionId { get; init; }
     public string? TaskId { get; init; }
     public string? TraceId { get; init; }
     public IReadOnlyList<ModelCall> ModelCalls { get; init; } = [];
     public string? ProjectRuleSource { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SkillSnapshot? SkillSnapshot { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SkillDescriptor? Skill { get; init; }
     public string? ProjectRuleText { get; init; }
     public RunWorkspaceBinding? Workspace { get; init; }
     public IReadOnlyList<string> AppliedSteering { get; init; } = [];
@@ -47,7 +53,8 @@ public sealed record AgentRun(Guid Id, string ModelId, string Input, DateTimeOff
     {
         Attachments = Attachments.Select(a => a with { Data = "" }).ToArray(),
         Interactions = WithLegacyApproval().Interactions.Select(i => i.Public()).ToArray(),
-        Continuation = null, ToolMessages = [], ProjectRuleText = null,
+        Continuation = null, ToolMessages = [], ProjectRuleText = null, SkillSnapshot = null,
+        ProjectRuleSource = ProjectRuleSource is null ? null : ProjectRules.PublicSource,
         Tools = Tools.Select(tool => tool.ForPublicView()).ToArray(),
         Reconciliations = Reconciliations.Select(record => record.ForPublicView()).ToArray()
     };
@@ -58,7 +65,11 @@ public sealed record HarnessStageRun(string Id, string Name, string Status, Date
     public DateTimeOffset? EndedAt { get; init; }
 }
 
-public sealed record ProjectRules(string Source, string Text);
+public sealed record ProjectRules(string Source, string Text)
+{
+    // Stored runs can contain absolute host paths, including snapshots created before this projection.
+    public const string PublicSource = "AGENTS.md";
+}
 public sealed record RunWorkspaceBinding(Guid? Id, string? Identity, long SessionRevision);
 
 public sealed record ApprovalDecision(Guid Id, int Revision, bool Approved)

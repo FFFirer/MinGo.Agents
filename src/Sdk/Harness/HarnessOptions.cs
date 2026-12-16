@@ -14,6 +14,10 @@ public sealed record HarnessOptions
     /// <summary>Receives policy diagnostic codes only; callback failures are isolated.</summary>
     public Action<string>? PolicyDiagnostic { get; init; }
     public TurnAdmission? Admission { get; init; }
+    public ISkillSource? Skills { get; init; }
+    /// <summary>Host authorization, evaluated on listing, new loads and recovery. May restrict by
+    /// session.Plan, including Profile. Version changes to captured policy through CompositionVersion.</summary>
+    public Func<AgentSession, SkillDescriptor, bool>? AllowSkill { get; init; }
     public Func<Guid, IReadOnlyList<AgentTool>>? WorkspaceTools { get; init; }
     public Func<Guid, ProjectRules?>? WorkspaceRules { get; init; }
     /// <summary>Validates workspace selection without invoking its tools.</summary>

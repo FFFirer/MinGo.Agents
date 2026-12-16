@@ -67,22 +67,40 @@ public sealed partial class AgentRuntime
         return (receipt, false);
     }
 
-    public async Task CancelInteractionAsync(Guid sessionId, Guid runId, Guid interactionId, int revision,
-        CancellationToken ct = default)
+    public Task CancelInteractionAsync(Guid sessionId, Guid runId, Guid interactionId, int revision,
+        CancellationToken ct = default) => CancelAsync(sessionId, runId, interactionId, revision, ct);
+
+    /// <summary>Revoke a paused skill run without authorizing another tool or model call.
+    /// Waiting interactions use CancelInteractionAsync. Unknown effects still require reconciliation.</summary>
+    public Task CancelPausedSkillAsync(Guid sessionId, Guid runId, int revision, CancellationToken ct = default) =>
+        CancelAsync(sessionId, runId, null, revision, ct);
+
+    private async Task CancelAsync(Guid sessionId, Guid runId, Guid? interactionId, int revision, CancellationToken ct)
     {
         using var lease = operations.Enter(sessionId);
         var session = await store.GetAsync(sessionId, ct) ?? throw new KeyNotFoundException();
         RequireLocal(session);
         var run = session.Runs.FirstOrDefault(r => r.Id == runId) ?? throw new KeyNotFoundException();
-        run = run.WithLegacyApproval();
-        if (run.Status != "waiting_for_human" || run.Revision != revision ||
-            !run.Interactions.Any(i => i.Id == interactionId && i.Status == "pending")) throw new ApprovalConflictException();
+        if (interactionId is not null)
+        {
+            run = run.WithLegacyApproval();
+            if (run.Status != "waiting_for_human" ||
+                !run.Interactions.Any(i => i.Id == interactionId && i.Status == "pending")) throw new ApprovalConflictException();
+        }
+        else
+        {
+            run = RunRecovery.RecoverInterrupted(run);
+            if (run is not { Status: "paused", SkillSnapshot: not null, Continuation: not null } ||
+                run.Tools.Concat(run.Continuation.Pending).Any(tool => tool.Status is "running" or "unknown" or "projecting"))
+                throw new ApprovalConflictException();
+        }
+        if (run.Revision != revision) throw new ApprovalConflictException();
         var now = DateTimeOffset.UtcNow;
         var cancelled = run with
         {
-            Status = "cancelled", Revision = checked(revision + 1), EndedAt = now, Continuation = null, ApprovalId = null,
+            Status = "cancelled", Revision = checked(revision + 1), EndedAt = now, Continuation = null, ApprovalId = null, PauseReason = null,
             Tools = run.Tools.Select(RunRecovery.MarkUnfinished).ToArray(),
-            Stages = run.Stages.Select(s => s.Status == "waiting_for_human" ? s with { Status = "cancelled", EndedAt = now } : s).ToArray(),
+            Stages = run.Stages.Select(s => s.Status is "waiting_for_human" or "paused" ? s with { Status = "cancelled", EndedAt = now } : s).ToArray(),
             Interactions = run.Interactions.Select(i => i.Id == interactionId ? i with { Status = "cancelled" } : i).ToArray()
         };
         await store.CommitAsync(session with { UpdatedAt = now,

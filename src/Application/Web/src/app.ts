@@ -7,6 +7,11 @@ import WorkspacePicker from "./WorkspacePicker.tsx";
 import ReconciliationPanel from "./ReconciliationPanel.tsx";
 import Transcript from "./Transcript.tsx";
 import RemoteAgentPanel from "./RemoteAgentPanel.tsx";
+import Button from "./Button.tsx";
+import SkillPicker from "./SkillPicker.tsx";
+import {
+  RunSkill, sameSkill, SessionSkill, sessionSkills, SkillSelection, skillErrorMessage,
+} from "./skills.ts";
 import { el, json, request } from "./api.ts";
 import { loadSessionLinks } from "./session-links.ts";
 import { resolvePage, sessionPath } from "./routes.ts";
@@ -27,11 +32,53 @@ let workspaces = { enabled: false, items: [] };
 
 let navigation = 0;
 let displayedId;
+let skillQuery: AbortController | undefined;
+let canManageSkills = false;
+let managementCheck: Promise<void> | undefined;
+
+interface SkillComposerState {
+  items: SessionSkill[];
+  selected?: SessionSkill;
+  loading: boolean;
+  error: string;
+}
 
 function view(id) {
   if (!views.has(id))
-    views.set(id, { session: null, draft: "", attempts: [], workspaceId: "", harnessId: harnesses[0]?.harnessId });
+    views.set(id, {
+      session: null, draft: "", attempts: [], workspaceId: "", harnessId: harnesses[0]?.harnessId,
+      skills: { items: [], loading: false, error: "" } satisfies SkillComposerState,
+    });
   return views.get(id);
+}
+
+async function refreshSkills(id: string, state): Promise<SessionSkill[] | undefined> {
+  if (id !== activeId || !state.session || state.session.remote) return;
+  skillQuery?.abort();
+  const query = new AbortController();
+  skillQuery = query;
+  const skills: SkillComposerState = state.skills;
+  skills.loading = true;
+  skills.error = "";
+  syncControls();
+  try {
+    const items = await sessionSkills(id, query.signal);
+    if (query.signal.aborted) return;
+    skills.items = items;
+    if (!items.length && !managementCheck) {
+      managementCheck = request("/skills").then(() => { canManageSkills = true; })
+        .catch(() => { managementCheck = undefined; })
+        .finally(() => syncControls());
+    }
+    return items;
+  } catch (error) {
+    if (!query.signal.aborted) skills.error = skillErrorMessage(error);
+  } finally {
+    if (skillQuery === query) {
+      skills.loading = false;
+      if (id === activeId) syncControls();
+    }
+  }
 }
 
 function harnessName(id) {
@@ -78,7 +125,7 @@ function syncControls() {
   el("composer").hidden = isRemote;
   el("local-context-footer").hidden = isRemote;
   if (isRemote) {
-    for (const id of ["session-context", "attachment-picker", "models", "workspace-select", "reconciliation", "human-interaction"])
+    for (const id of ["session-context", "attachment-picker", "models", "workspace-select", "skill-select", "reconciliation", "human-interaction"])
       renderComponent(el(id), null);
     for (const id of ["approval", "run-pause", "model-setup"]) el(id).hidden = true;
     const sequence = navigation;
@@ -165,7 +212,11 @@ function syncControls() {
           state.feedback = { text: "模型配置已保存，下次运行生效。", level: "success" };
           void refreshSessions().catch(() => {});
         } catch (error) { state.feedback = { text: error.message, level: "error" }; }
-        finally { state.action = false; show(state); }
+        finally {
+          state.action = false;
+          if (sessionId === activeId) void refreshSkills(sessionId, state);
+          show(state);
+        }
         return;
       }
       selectedModelId = id;
@@ -202,7 +253,11 @@ function syncControls() {
         } catch { /* Preserve the last confirmed binding if refresh also fails. */ }
       }
       state.feedback = { text: error.message, level: "error" };
-    } finally { state.action = false; show(state); }
+    } finally {
+      state.action = false;
+      if (workspaceSessionId === activeId) void refreshSkills(workspaceSessionId, state);
+      show(state);
+    }
   }
   workspaceSelect.hidden = !(existing
     ? Boolean(state.session?.workspaceId) || state.session?.plan?.toolNames.some((name) =>
@@ -262,6 +317,29 @@ function syncControls() {
     : "请先添加提供商并启用至少一个模型。";
   const approval = pendingApproval(state);
   const reconciliation = state.session?.runs?.findLast(run => run.status === "needs_reconciliation");
+  const skillHost = el("skill-select");
+  const skills: SkillComposerState = state.skills;
+  const skillDisabled = busy || profileMismatch || Boolean(approval || reconciliation) ||
+    state.session?.runs?.some(run => ["paused", "running"].includes(run.status));
+  skillHost.hidden = existing ? !state.session : !selectedModelId || !harness;
+  if (existing) {
+    const id = activeId;
+    renderComponent(skillHost, skillHost.hidden ? null : SkillPicker, {
+      ...skills, canManage: canManageSkills, sessionId: id, disabled: Boolean(skillDisabled),
+      onOpen: () => void refreshSkills(id, state),
+      onSelect: (skill?: SessionSkill) => {
+        skills.selected = skill;
+        if (state.feedback?.skillError) state.feedback = null;
+        show(state);
+      },
+    });
+  } else {
+    renderComponent(skillHost, skillHost.hidden ? null : Button, {
+      type: "button", disabled: busy || state.uploading, children: "选用技能",
+      "aria-label": "创建会话并选用技能",
+      onClick: () => void startWithSkill(state),
+    });
+  }
   state.reconciliationDrafts ??= {};
   renderComponent(el("reconciliation"), ReconciliationPanel, {
     sessionId: activeId, run: reconciliation ?? state.session?.runs?.at(-1), busy,
@@ -333,6 +411,7 @@ function syncControls() {
     : busy || state.uploading ||
       Boolean(approval || paused || reconciliation) ||
       modelMissing || profileMismatch ||
+      Boolean(skills.selected && skills.loading) ||
       (existing ? !state.session : !selectedModelId || !harness);
   el("session-actions").hidden = !existing;
   el("session-actions-trigger").disabled = busy || !state.session;
@@ -379,6 +458,8 @@ function transcriptMessages(state) {
   const localById = new Map<string, any>(
     state.attempts.map((turn) => [turn.runId, turn]),
   );
+  const localRun = (run) => localById.get(run.id) ??
+    state.attempts.find((turn) => turn.executionId === run.turnExecutionId);
   let position = 0;
 
   function addAttempt(at, turn) {
@@ -394,30 +475,41 @@ function transcriptMessages(state) {
       completed.set(run.assistantMessageIndex, run);
       position = run.assistantMessageIndex + 1;
     } else if (run.id !== state.turn?.runId) {
-      const local = localById.get(run.id);
+      const local = localRun(run);
       addAttempt(local?.position ?? position, {
         prompt: run.input,
-        attachments: run.attachments ?? local?.attachments ?? [],
+        attachments: local?.attachments?.length ? local.attachments : run.attachments ?? [],
         text: run.output || local?.text,
         tools: run.status === "running" && local ? local.tools : run.tools,
         status: local?.status ?? run.status,
         error: local?.error,
         key: local?.key ?? run.id,
         runId: run.id,
+        skill: run.skill,
+        selectedSkill: local?.selectedSkill,
+        skillLoadFailed: local?.skillLoadFailed,
       });
     }
   }
 
   for (const turn of state.attempts) {
-    if (!runs.some((run) => run.id === turn.runId))
+    if (!runs.some((run) => run.id === turn.runId || run.turnExecutionId === turn.executionId))
       addAttempt(turn.position, turn);
   }
 
   const messages = [];
   function appendAttempt(turn) {
+    const skill: RunSkill | undefined = turn.skill ?? turn.selectedSkill;
+    const retryable = turn.status === "failed" || (turn.status === "interrupted" && !turn.tools?.length);
     messages.push(
       { role: "user", text: turn.prompt, attachments: turn.attachments ?? [], key: turn.key + "-prompt" },
-      { ...turn, role: "assistant" },
+      {
+        ...turn, role: "assistant",
+        retrySkill: skill && retryable
+          ? () => void retrySkillTurn(state.session.id, state, skill, turn.prompt, turn.attachments)
+          : undefined,
+        retryDisabled: Boolean(state.turn || state.action || state.loading || state.uploading),
+      },
     );
   }
 
@@ -429,6 +521,7 @@ function transcriptMessages(state) {
       ...history[index],
       key: run?.id ?? history[index].key ?? "message-" + index,
       tools: run?.tools ?? history[index].tools ?? [],
+      skill: run?.skill,
     });
   }
   if (
@@ -452,6 +545,11 @@ async function navigate(id, push = false) {
   sessionStorage.setItem("mingo.chatPath", path);
   setSessionActionsOpen(false);
   const sequence = ++navigation;
+  if (activeId !== id) {
+    skillQuery?.abort();
+    view(activeId).skills.loading = false;
+    skillQuery = undefined;
+  }
   activeId = id;
   if (push) history.pushState(null, "", path);
   const state = view(id);
@@ -470,6 +568,7 @@ async function navigate(id, push = false) {
     workspaces = latestWorkspaces;
     state.session = session;
     state.feedback = null;
+    if (!session.remote) void refreshSkills(id, state);
     const pending = JSON.parse(
       sessionStorage.getItem(executionKey(id)) ?? "null",
     );
@@ -478,7 +577,7 @@ async function navigate(id, push = false) {
       Date.now() - pending.createdAt > submissionRetryWindow
     ) {
       sessionStorage.removeItem(executionKey(id));
-      if (pending.body?.text && !state.draft) state.draft = pending.body.text;
+      restoreSubmission(state, pending);
       if (execution) void followExecution(id, state, { execution });
       return;
     }
@@ -644,6 +743,70 @@ const executionKey = (id) => "mingo.pendingExecution." + id;
 const executionPath = (id, executionId) =>
   "/sessions/" + id + "/executions/" + executionId;
 
+interface HistoricalAttachment { name: string; mediaType: string; id?: string; size?: number }
+interface SubmittedAttachment extends HistoricalAttachment { id: string; size: number }
+interface PendingExecution {
+  execution: { id: string; prompt?: string };
+  path?: string;
+  body?: { text?: string; skill?: SkillSelection; [key: string]: unknown };
+  createdAt?: number;
+  draft?: string;
+  skill?: SessionSkill;
+  attachments?: SubmittedAttachment[];
+}
+
+function restoreSubmission(state, submission: PendingExecution) {
+  if (submission.body?.text !== undefined && !state.draft)
+    state.draft = submission.draft ?? submission.body.text;
+  if (submission.attachments?.length) state.attachments = submission.attachments;
+  if (submission.skill) state.skills.selected = submission.skill;
+}
+
+async function retrySkillTurn(
+  id: string, state, skill: RunSkill, prompt: string, attachments: HistoricalAttachment[],
+) {
+  if (id !== activeId || state.turn || state.action || state.loading || state.uploading) return;
+  if (state.draft || state.attachments?.length || state.skills.selected) {
+    state.feedback = { text: "请先处理当前草稿，再重试技能轮次。", level: "warning" };
+    show(state);
+    return;
+  }
+  if (el("send").disabled) return;
+  state.action = true;
+  show(state);
+  const items = await refreshSkills(id, state);
+  state.action = false;
+  if (id !== activeId) return;
+  const selection = items?.find((item) => item.available && sameSkill(item, skill));
+  const references: SubmittedAttachment[] = [];
+  const missingFiles: string[] = [];
+  for (const file of attachments ?? []) {
+    if (file.id && typeof file.size === "number") references.push({ ...file, id: file.id, size: file.size });
+    else missingFiles.push(file.name);
+  }
+  if (!selection || missingFiles.length) {
+    const versionError = selection ? "" : items
+      ? "原技能版本已不可用。请重新选择技能后发送。"
+      : state.skills.error || "无法校验原技能版本，请重试。";
+    state.feedback = {
+      text: versionError + (missingFiles.length
+        ? `请重新上传原附件 ${missingFiles.join("、")} 后发送。`
+        : ""),
+      level: selection ? "warning" : "error", skillError: !selection,
+    };
+    state.draft = prompt;
+    state.attachments = references;
+    state.skills.selected = selection ?? {
+      ...skill, description: "", available: false, requiresWorkspace: false, requiredTools: [],
+    } satisfies SessionSkill;
+    show(state);
+    return;
+  }
+  state.skills.selected = selection;
+  state.attachments = references;
+  void generate(id, state, prompt);
+}
+
 function createExecutionId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
@@ -665,7 +828,8 @@ function generate(id, state, submittedDraft, approval = null) {
   const base = "/sessions/" + id;
   const prompt = approval?.run.input ?? submittedDraft.trim();
   const continuing = approval?.run.status === "paused";
-  const pending = {
+  const skill: SessionSkill | undefined = approval ? undefined : state.skills.selected;
+  const pending: PendingExecution = {
     createdAt: Date.now(),
     execution: { id: executionId, prompt },
     path: approval
@@ -685,7 +849,12 @@ function generate(id, state, submittedDraft, approval = null) {
             revision: approval.run.revision,
             approved: approval.approved,
           }
-        : { executionId, text: prompt, sessionRevision: state.session?.revision, attachmentIds: (state.attachments ?? []).map(file => file.id) },
+        : {
+          executionId, text: prompt, sessionRevision: state.session?.revision,
+          attachmentIds: (state.attachments ?? []).map(file => file.id),
+          ...(skill && { skill: { id: skill.id, digest: skill.digest } }),
+        },
+    ...(!approval && { skill, draft: submittedDraft, attachments: state.attachments }),
   };
   // Answers and approval reasons stay in memory. Refresh recovers from the server snapshot.
   if (!approval?.item) sessionStorage.setItem(executionKey(id), JSON.stringify(pending));
@@ -695,22 +864,14 @@ function generate(id, state, submittedDraft, approval = null) {
 async function followExecution(
   id,
   state,
-  {
-    execution,
-    path,
-    body,
-    createdAt,
-  }: {
-    execution: any;
-    path?: string;
-    body?: { text?: string; [key: string]: unknown };
-    createdAt?: number;
-  },
+  pending: PendingExecution,
 ) {
+  const { execution, path, body, createdAt, attachments, skill } = pending;
   const turn: Record<string, any> = {
     executionId: execution.id,
     prompt: execution.prompt ?? "",
-    attachments: state.attachments ?? [],
+    attachments: attachments ?? state.attachments ?? [],
+    selectedSkill: skill,
     text: "",
     tools: [],
     accepted: !path,
@@ -752,7 +913,7 @@ async function followExecution(
         } catch (error) {
           if (error.status !== 404) throw error;
         }
-        if (Date.now() - createdAt > submissionRetryWindow)
+        if (createdAt === undefined || Date.now() - createdAt > submissionRetryWindow)
           throw new Error("无法确认消息是否已提交，已停止自动重试。");
         const response = await request(path, "POST", body);
         if (body?.submissionId) {
@@ -765,9 +926,10 @@ async function followExecution(
       });
       turn.accepted = true;
       if (body?.attachmentIds) state.attachments = [];
+      if (skill && sameSkill(state.skills.selected, skill)) state.skills.selected = undefined;
       show(state);
     }
-    sessionStorage.setItem(executionKey(id), JSON.stringify({ execution }));
+    sessionStorage.setItem(executionKey(id), JSON.stringify({ execution, attachments, skill }));
     let offset = 0;
     await retryConnection(async () => {
       const url = executionPath(id, execution.id);
@@ -827,9 +989,16 @@ async function followExecution(
     state.feedback = null;
   } catch (error) {
     sessionStorage.removeItem(executionKey(id));
-    if ((!turn.accepted || !turn.runId) && body?.text && !state.draft) state.draft = body.text;
-    turn.status = "failed";
-    turn.error = error.message;
+    if (error.code === "execution_already_accepted") {
+      turn.accepted = true;
+      turn.status = "recorded";
+      if (body?.attachmentIds) state.attachments = [];
+      if (skill && sameSkill(state.skills.selected, skill)) state.skills.selected = undefined;
+    } else {
+      if (!turn.accepted || (!skill && !turn.runId)) restoreSubmission(state, pending);
+      turn.status = "failed";
+      turn.error = skill ? skillErrorMessage(error) : error.message;
+    }
   }
 
   try {
@@ -839,14 +1008,23 @@ async function followExecution(
       // Execution streams are transient. The saved receipt survives a restart.
       if (turn.status === "failed" && !turn.runId) turn.status = "recorded";
     }
-    state.feedback = null;
+    const savedRun = state.session.runs.find(run =>
+      run.id === turn.runId || run.turnExecutionId === turn.executionId);
+    if (turn.accepted && turn.status === "failed" && skill)
+      turn.skillLoadFailed = !savedRun?.skill;
+    state.feedback = turn.status === "recorded"
+      ? { text: "该请求已受理，可在会话历史中查看运行记录。", level: "success" }
+      : null;
   } catch {
     state.feedback = {
       text: "暂时无法确认最新历史，请刷新会话。",
       level: "error",
     };
   }
-  if (turn.status === "failed" || turn.status === "stopped") {
+  if (!turn.accepted && body?.text !== undefined) {
+    state.feedback = { text: turn.error, level: "error", skillError: Boolean(skill) };
+    if (skill && id === activeId) void refreshSkills(id, state);
+  } else if (turn.status === "failed" || turn.status === "stopped") {
     turn.tools = turn.tools.map((tool) =>
       tool.status === "running" ? { ...tool, status: "unknown" } : tool,
     );
@@ -876,6 +1054,51 @@ el("continue-run").onclick = () => {
   const run = state.session?.runs?.findLast((item) => item.status === "paused");
   if (run) void generate(activeId, state, "", { run });
 };
+
+async function createSession(draft, title: string) {
+  const sequence = navigation;
+  draft.action = true;
+  draft.feedback = { text: "正在创建会话…", level: "loading" };
+  show(draft);
+  try {
+    const session = await json("/sessions", "POST", {
+      modelId: selectedModelId,
+      harnessId: draft.harnessId,
+      reasoningEffort: selectedReasoningEffort || null,
+      workspaceId:
+        !el("workspace-select").hidden && workspaces.enabled ? draft.workspaceId || null : null,
+      title: Array.from(title).slice(0, 48).join(""),
+    });
+    const state = view(session.id);
+    state.session = session;
+    state.pendingContextTokens = draft.contextByModel?.[session.modelId];
+    state.attachments = draft.attachments;
+    state.draft = draft.draft;
+    if (views.get(null) === draft) views.delete(null);
+    if (activeId === null && sequence === navigation) {
+      activeId = session.id;
+      const path = sessionPath(session.id);
+      history.pushState(null, "", path);
+      sessionStorage.setItem("mingo.chatPath", path);
+    }
+    void refreshSessions().catch(() => {});
+    return { id: session.id, state };
+  } finally {
+    draft.action = false;
+  }
+}
+
+async function startWithSkill(draft) {
+  try {
+    const { id, state } = await createSession(draft, draft.draft.trim());
+    if (id !== activeId) return;
+    show(state);
+    document.querySelector<HTMLButtonElement>("#skill-select .model-picker-trigger")?.click();
+  } catch (error) {
+    draft.feedback = { text: skillErrorMessage(error), level: "error", skillError: true };
+    show(draft);
+  }
+}
 
 el("composer").onsubmit = async (event) => {
   event.preventDefault();
@@ -911,44 +1134,24 @@ el("composer").onsubmit = async (event) => {
     }
     return;
   }
+  const skills: SkillComposerState = state.skills;
+  const selected = skills.selected;
+  if (selected && (skills.error ||
+      !skills.items.some((item) => item.available && sameSkill(item, selected)))) {
+    state.feedback = { text: "本轮技能需要重新校验。请重新选择版本，或移除技能后发送。", level: "error", skillError: true };
+    show(state);
+    return;
+  }
   state.draft = "";
   if (!id) {
     const draft = state;
-    const sequence = navigation;
-    draft.action = true;
-    draft.feedback = { text: "正在创建会话…", level: "loading" };
-    show(draft);
     try {
-      const session = await json("/sessions", "POST", {
-        modelId: selectedModelId,
-        harnessId: draft.harnessId,
-        reasoningEffort: selectedReasoningEffort || null,
-        workspaceId:
-          !el("workspace-select").hidden && workspaces.enabled
-            ? state.workspaceId || null
-            : null,
-        title: Array.from(prompt).slice(0, 48).join(""),
-      });
-      id = session.id;
-      state = view(id);
-      state.session = session;
-      state.pendingContextTokens = draft.contextByModel?.[session.modelId];
-      state.attachments = draft.attachments;
-      if (views.get(null) === draft) views.delete(null);
-      if (activeId === null && sequence === navigation) {
-        activeId = id;
-        const path = sessionPath(id);
-        history.pushState(null, "", path);
-        sessionStorage.setItem("mingo.chatPath", path);
-      }
-      void refreshSessions().catch(() => {});
+      ({ id, state } = await createSession(draft, prompt));
     } catch (error) {
       if (!draft.draft) draft.draft = submittedDraft;
       draft.feedback = { text: error.message, level: "error" };
-      return;
-    } finally {
-      draft.action = false;
       show(draft);
+      return;
     }
   }
   if (state.pendingContextTokens) {

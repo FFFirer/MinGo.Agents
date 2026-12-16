@@ -61,6 +61,9 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
         try
         {
             session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
+            if (session.Remote is not null) throw new RemoteSessionOperationException();
+            if (request.TurnExecutionId is { } executionId && session.HasTurnExecution(executionId))
+                throw new DuplicateTurnException();
             if (resumeId is null && request.ExpectedSessionRevision is { } expectedSession && session.Revision != expectedSession)
                 throw new SessionRevisionConflictException(id, expectedSession, session.Revision);
             session = session with { Runs = session.Runs.Select(RecoverInterrupted).ToArray() };
@@ -129,7 +132,10 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             if (previous?.PlanId is { } planId && planId != preset.Id ||
                 previous?.PlanVersion is { } planVersion && planVersion != preset.Version)
                 throw new InvalidOperationException("The run does not match the saved harness plan.");
+            var initialIdentity = request.Skill is not null && session.WorkspaceId is { } selectedWorkspace
+                ? options.WorkspaceIdentity?.Invoke(selectedWorkspace) : previous?.Workspace?.Identity;
             var allowedTools = registrations.ResolveTools(session, preset, options);
+            var skill = SkillAccess.Resolve(session, request.Skill, previous, options, allowedTools);
             string HashComposition(string approvalIdentity) => HarnessComposition.Hash(new
             {
                 Pipeline = compositionIdentity, options.CompositionVersion,
@@ -145,10 +151,18 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             // Builder already binds every actual policy in Pipeline. Its SDK-owned combining
             // delegate needs a stable identity: raw IL tokens change when unrelated types are added.
             var compositionHash = HashComposition(options.BuilderApproval ? "harness-builder-policy-v1" : HarnessComposition.Describe(options.RequiresApproval));
+            // Only a skill-bearing run binds the frozen content and host authorization.
+            // The current catalog, file revisions and enablement apply to new loads only.
+            if (skill is not null)
+                compositionHash = HarnessComposition.Hash(new
+                {
+                    Base = compositionHash, Skill = skill,
+                    Policy = HarnessCallbackIdentity.Apply(HarnessComposition.Describe(options.AllowSkill), options.CallbackIdentityAliases)
+                });
             // Exact compatibility with the verified stage-4 Release delegate. All remaining
             // fields (including underlying host policies, components, tools and routes) must match.
             const string stage4Approval = "MinGo.Agents.Harness.HarnessBuilder+<>c__DisplayClass41_0:Boolean <Build>b__3(MinGo.Agents.Core.ToolCall):5214C5A88EB90649716EAA49A729906203AAB3B46220A6E847B3AB491CD1068F";
-            var compatibleLegacy = previous is not null && preset.Profile is null && options.BuilderApproval &&
+            var compatibleLegacy = skill is null && previous is not null && preset.Profile is null && options.BuilderApproval &&
                 previous.CompositionHash == HashComposition(stage4Approval);
             if (previous is not null && previous.CompositionHash != compositionHash && !compatibleLegacy)
                 throw new InvalidOperationException(previous.CompositionHash is null
@@ -176,11 +190,15 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
 
             var rules = previous is null && session.WorkspaceId is { } ruleWorkspace
                 ? options.WorkspaceRules?.Invoke(ruleWorkspace) : null;
+            var workspaceIdentity = session.WorkspaceId is { } boundWorkspace && (previous is null || skill is not null)
+                ? options.WorkspaceIdentity?.Invoke(boundWorkspace) : null;
+            if (skill is not null && initialIdentity != workspaceIdentity)
+                throw new SkillAccessException("skill_workspace_changed");
             run = previous is null ? new AgentRun(invocationId ?? Guid.NewGuid(), model.Id, input, DateTimeOffset.UtcNow, "running", [])
             {
                 ProjectRuleSource = rules?.Source, ProjectRuleText = rules?.Text,
-                Workspace = new(session.WorkspaceId, session.WorkspaceId is { } boundWorkspace
-                    ? options.WorkspaceIdentity?.Invoke(boundWorkspace) : null, session.Revision),
+                SkillSnapshot = skill, Skill = skill?.Descriptor, TurnExecutionId = request.TurnExecutionId,
+                Workspace = new(session.WorkspaceId, workspaceIdentity, session.Revision),
                 Attachments = attachments,
                 ContextLimits = ModelContextLimits.Resolve(session.ContextLimits, provider.ContextLimits),
                 TaskId = string.IsNullOrWhiteSpace(taskId) ? null : taskId.Trim(),
@@ -220,9 +238,9 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 Runs = session.Runs.Where(item => item.Id != run.Id).Append(run).ToArray() };
             if (previous is null)
             {
-                var manager = new SessionContextManager(store, registrations, options, pipeline);
-                if (manager.ShouldCompress(session, new AgentMessage("user", input) { Attachments = attachments }))
+                if (SessionContextManager.ShouldCompress(session, history[^1], preset, allowedTools, run))
                 {
+                    var manager = new SessionContextManager(store, registrations, options, pipeline);
                     yield return new AgentEvent("context_compression_start");
                     var compression = await manager.CompressAsync(session, "threshold", ct, trace.Context, run.Id);
                     session = compression.Session;
@@ -248,8 +266,8 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
             operations.Attach(id, run.Id, inbox);
             yield return new AgentEvent("run_start") { RunId = run.Id };
             if (accepted is not null) yield return new AgentEvent("interaction_resolved") { RunId = run.Id };
-            if (run.ProjectRuleSource is { } source)
-                yield return new AgentEvent("project_rules", source) { RunId = run.Id };
+            if (run.ProjectRuleSource is not null)
+                yield return new AgentEvent("project_rules", ProjectRules.PublicSource) { RunId = run.Id };
             IReadOnlyList<HarnessStage?> plan = [null];
             if (preset is { Stages.Count: > 0 })
                 plan = preset.Stages;
@@ -330,11 +348,14 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                     }
                     if (update.Type == "context_limit")
                     {
+                        if (skill is not null)
+                            update = update with { Text = "技能和本轮内容超出可用输入预算。请压缩上下文、缩短输入或移除技能后重试。" };
                         if (stage is not null)
                             stages[^1] = stages[^1] with { Status = "failed", EndedAt = DateTimeOffset.UtcNow };
                         await SaveRunAsync(session, run with
                         {
                             Status = "failed", EndedAt = DateTimeOffset.UtcNow,
+                            FailureCode = skill is null ? null : "skill_context_limit",
                             Continuation = null, ApprovalId = null, PauseReason = null,
                             StageIndex = index, StageOutputs = stageOutputs.ToArray(), Stages = stages.ToArray(),
                             ModelCalls = [.. modelCalls, .. snapshot.ModelCalls.Select(StampCall)],

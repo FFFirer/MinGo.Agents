@@ -2,6 +2,7 @@ export const workflowsPath = "/settings/workflows";
 export const usagePath = "/settings/usage";
 export const toolsPath = "/settings/tools";
 export const workspacesPath = "/settings/workspaces";
+export const skillsPath = "/settings/skills";
 export const harnessesPath = "/settings/harnesses";
 export const providersPath = "/settings/providers";
 export const newProviderPath = providersPath + "/new";
@@ -55,6 +56,7 @@ export function resolvePage(pathname) {
   if (path === toolsPath) return { kind: "tools" };
   if (path === "/settings/appearance") return { kind: "appearance" };
   if (path === workspacesPath) return { kind: "workspaces" };
+  if (path === skillsPath) return { kind: "skills" };
   if (path === harnessesPath) return { kind: "harnesses" };
   if (path === providersPath) return { kind: "provider-list" };
   if (path === newProviderPath) return { kind: "provider-new" };

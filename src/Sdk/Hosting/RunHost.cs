@@ -29,6 +29,7 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
     public string? DefaultHarnessId => agent.DefaultHarnessId ?? (agent.ListHarnesses().Any(plan => plan.Id == "general") ? "general" : agent.ListHarnesses().FirstOrDefault()?.Id);
     public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => agent.ListAsync(ct);
     public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => agent.GetAsync(id, ct);
+    public IReadOnlyList<SkillDescriptor> ListSkills(AgentSession session) => agent.ListSkills(session);
     public Task<RunRecoveryInfo?> GetRecoveryAsync(Guid sessionId, Guid runId, CancellationToken ct = default) =>
         agent.GetRecoveryAsync(sessionId, runId, ct);
     public Task<AgentSession> ReconcileAsync(Guid sessionId, Guid runId, ReconciliationDecision decision, CancellationToken ct = default)
@@ -104,12 +105,18 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
 
     public Task ValidateAttachmentsAsync(Guid id, IReadOnlyList<AgentAttachment> attachments, CancellationToken ct) => agent.ValidateAttachmentsAsync(id, attachments, ct);
     public bool Submit(Guid sessionId, Guid executionId, string prompt, string? taskId = null, IReadOnlyList<AgentAttachment>? attachments = null) =>
-        Start(sessionId, executionId, prompt.Trim(), ct => attachments is { Count: > 0 }
-            ? agent.RunWithAttachmentsAsync(sessionId, prompt, attachments, taskId, ct) : agent.RunAsync(sessionId, prompt, taskId, ct));
+        SubmitTurn(new(sessionId, null, prompt) { Attachments = attachments?.ToArray() ?? [], TaskId = taskId, TurnExecutionId = executionId });
 
     public bool Submit(Guid sessionId, Guid executionId, string prompt, string? taskId,
-        IReadOnlyList<AgentAttachment>? attachments, long expectedRevision) => Start(sessionId, executionId, prompt.Trim(),
-            ct => agent.RunAsync(new RunTurnInput(sessionId, prompt, expectedRevision) { Attachments = attachments ?? [], TaskId = taskId }, ct));
+        IReadOnlyList<AgentAttachment>? attachments, long expectedRevision) =>
+        Submit(executionId, new RunTurnInput(sessionId, prompt, expectedRevision) { Attachments = attachments ?? [], TaskId = taskId });
+
+    public bool Submit(Guid executionId, RunTurnInput input) =>
+        SubmitTurn(new(input.SessionId, null, input.Prompt) { Attachments = input.Attachments.ToArray(), TaskId = input.TaskId,
+            Skill = input.Skill, ExpectedSessionRevision = input.ExpectedRevision, TurnExecutionId = executionId });
+
+    private bool SubmitTurn(HarnessRunRequest request) =>
+        Start(request.SessionId, request.TurnExecutionId!.Value, request.Prompt!.Trim(), ct => agent.RunTurnAsync(request, ct));
 
     public bool Decide(Guid sessionId, Guid executionId, Guid runId, ApprovalDecision decision) =>
         Start(sessionId, executionId, null, ct => agent.DecideAsync(sessionId, runId, decision, ct));
@@ -203,6 +210,9 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
                 ApprovalConflictException => new("error", "运行状态已变更或待执行工具已不可用，请刷新会话。"),
                 ReconciliationConflictException => new("error", "此运行需要先核对未知工具结果，请刷新会话。"),
                 SessionRevisionConflictException => new("error", "会话配置已变化，请刷新后重新提交。"),
+                SkillAccessException { Code: "skill_capability_missing" } => new("error", "当前会话缺少技能所需的工作区或工具，请调整配置后重试。"),
+                SkillAccessException => new("error", "所选技能不可用、权限或版本已变化，请刷新后重新选择。"),
+                DuplicateTurnException => new("error", "该请求已受理，请刷新会话查看运行记录。"),
                 TurnCapacityException { Code: "provider_capacity" } => new("error", "此模型提供商正在处理较多请求，请稍后重试。"),
                 TurnCapacityException => new("error", "服务正在处理较多请求，请稍后重试。"),
                 _ => new("error", "生成失败，请检查模型配置后重试。")

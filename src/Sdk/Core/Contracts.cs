@@ -10,6 +10,9 @@ public sealed record AgentMessage(string Role, string Text, ToolCall? Call = nul
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsResultPreview { get; init; }
     public bool PreserveInContext { get; init; }
+    /// <summary>Exclude message text from context diagnostics while retaining it in the model request.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HideFromContextPreview { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ModelResponseMetadata? ModelResponse { get; init; }
 }

@@ -5,7 +5,7 @@ namespace MinGo.Agents.Harness;
 internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistrations registrations,
     HarnessOptions options, HarnessPipeline pipeline)
 {
-    internal (IModelProvider Provider, ModelContextLimits Limits, ModelRequest Request) ContextRequest(AgentSession session, AgentMessage? pending = null)
+    internal (IModelProvider Provider, ModelContextLimits Limits, ModelRequest Request) ContextRequest(AgentSession session)
     {
         var model = registrations.Catalog.Models.GetValueOrDefault(session.ModelId)
             ?? throw new InvalidOperationException("The session model is unavailable.");
@@ -18,14 +18,20 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
         var rules = session.WorkspaceId is { } workspace ? options.WorkspaceRules?.Invoke(workspace) : null;
         var run = new AgentRun(Guid.NewGuid(), model.Id, "", DateTimeOffset.UtcNow, "running", [])
             { ProjectRuleText = rules?.Text };
+        return (provider, ModelContextLimits.Resolve(session.ContextLimits, provider.ContextLimits),
+            BuildRequest(session, plan, tools, run, null));
+    }
+
+    private static ModelRequest BuildRequest(AgentSession session, HarnessDefinition plan,
+        IReadOnlyDictionary<string, AgentTool> tools, AgentRun run, AgentMessage? pending)
+    {
         var stage = plan.Stages.FirstOrDefault();
         var history = HarnessContext.BuildHistory(session, pending is null ? session.Messages : [.. session.Messages, pending], plan.ReplayToolMessages);
         var context = HarnessContext.ForStage(history, plan, stage, run, []);
         var system = context.FirstOrDefault(m => m.Role == "system");
         var definitions = tools.Values.Where(t => stage is null || stage.ToolNames.Contains(t.Definition.Name))
             .Select(t => t.Definition).ToArray();
-        return (provider, ModelContextLimits.Resolve(session.ContextLimits, provider.ContextLimits),
-            new(session.Id, system?.Text, context.Where(m => !ReferenceEquals(m, system)).ToArray(), definitions));
+        return new(session.Id, system?.Text, context.Where(m => !ReferenceEquals(m, system)).ToArray(), definitions);
     }
 
     internal static int CompressionBoundary(AgentSession session)
@@ -36,12 +42,14 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
     }
 
 
-    internal bool ShouldCompress(AgentSession session, AgentMessage pending)
+    internal static bool ShouldCompress(AgentSession session, AgentMessage pending, HarnessDefinition plan,
+        IReadOnlyDictionary<string, AgentTool> tools, AgentRun run)
     {
         if (!session.AutoCompressContext || CompressionBoundary(session) <= (session.ContextSummary?.MessageCount ?? 0)) return false;
-        var standalone = ContextRequest(session with { Messages = [], ContextSummary = null }, pending);
-        if (ContextProjector.Project(standalone.Request, standalone.Limits, 0).Diagnostics.After.Exceeded) return false;
-        var (_, limits, request) = ContextRequest(session, pending);
+        var limits = run.ContextLimits!;
+        var standalone = BuildRequest(session with { Messages = [], ContextSummary = null }, plan, tools, run, pending);
+        if (ContextProjector.Project(standalone, limits, 0).Diagnostics.After.Exceeded) return false;
+        var request = BuildRequest(session, plan, tools, run, pending);
         var budget = ContextProjector.Project(request, limits, 0).Diagnostics.After;
         return budget.EstimatedInputTokens >= budget.InputLimit * 0.9;
     }
@@ -161,7 +169,11 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
             error is OperationCanceledException ? "cancelled" : error is null ? "completed" : "failed",
             started, DateTimeOffset.UtcNow, before, after, calls.AsReadOnly(),
             error is null ? null : error is OperationCanceledException ? "cancelled" : error is SummaryTruncatedException ? "summary_output_truncated" : "compression_failed")
-            { Summary = error is null ? next.ContextSummary : null };
+            {
+                Summary = error is null ? next.ContextSummary : null,
+                TurnExecutionId = error is not null && runId.HasValue
+                    ? session.Runs.FirstOrDefault(run => run.Id == runId)?.TurnExecutionId : null
+            };
         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var committed = await store.CommitAsync(next with { ContextOperations = [.. session.ContextOperations, record],
             UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, cleanup.Token);

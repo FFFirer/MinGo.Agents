@@ -81,6 +81,12 @@ if (args is ["--ledger-only"])
     return;
 }
 
+if (args is ["--skills-only"])
+{
+    await SkillContracts.VerifyAsync();
+    return;
+}
+
 if (args is ["--profiles-only"])
 {
     await ProfileContracts.VerifyAsync();
@@ -119,6 +125,7 @@ await ReconciliationContracts.VerifyAsync();
 await ModelCallLedgerContracts.VerifyAsync();
 await ProfileContracts.VerifyAsync();
 await WorkspaceContracts.VerifyAsync();
+await SkillContracts.VerifyAsync();
 await RemoteAgentContracts.VerifyAsync();
 await WorkflowTaskContracts.VerifyAsync();
 

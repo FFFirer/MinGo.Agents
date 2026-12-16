@@ -256,9 +256,19 @@ public sealed partial class AgentRuntime
     public IAsyncEnumerable<AgentEvent> RunAsync(Guid id, string prompt, string? taskId,
         CancellationToken ct = default) => Execute(new(id, null, prompt) { TaskId = taskId }, ct);
 
+    internal IReadOnlyList<SkillDescriptor> ListSkills(AgentSession session)
+    {
+        if (session.Remote is not null) return [];
+        var effective = ForPlan(session.Plan);
+        CheckProfileModel(session.Plan, session.ModelId);
+        return SkillAccess.List(session, effective.registrations, effective.options);
+    }
+
     public IAsyncEnumerable<AgentEvent> RunAsync(RunTurnInput input, CancellationToken ct = default) =>
         Execute(new(input.SessionId, null, input.Prompt) { ExpectedSessionRevision = input.ExpectedRevision,
-            Attachments = input.Attachments.ToArray(), TaskId = input.TaskId }, ct);
+            Attachments = input.Attachments.ToArray(), TaskId = input.TaskId, Skill = input.Skill }, ct);
+
+    internal IAsyncEnumerable<AgentEvent> RunTurnAsync(HarnessRunRequest request, CancellationToken ct) => Execute(request, ct);
 
     public IAsyncEnumerable<AgentEvent> DecideAsync(Guid id, Guid runId, ApprovalDecision decision,
         CancellationToken ct = default) => Execute(new(id, runId, null) { Decision = decision }, ct);

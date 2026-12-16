@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Sdk/Hosting/MinGo.Agents.Hosting.csproj" />
     <ProjectReference Include="../../src/Sdk/Providers/MinGo.Agents.Providers.csproj" />
+    <ProjectReference Include="../../src/Sdk/Skills/MinGo.Agents.Skills.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

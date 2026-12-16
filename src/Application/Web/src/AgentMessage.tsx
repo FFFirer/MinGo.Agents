@@ -1,11 +1,12 @@
-import { createViewState, effect } from "./view-state.ts";
-import { createEffect, onCleanup, Show, For } from "solid-js";
+import { Show, For } from "solid-js";
 
 import MarkdownMessage from "./MarkdownMessage.tsx";
 import ToolActivity from "./ToolActivity.tsx";
-export default function AgentMessage(props: any) {
-  const { raw, state } = createViewState();
-  const tick = () => Promise.resolve();
+import Button from "./Button.tsx";
+import { skillSources } from "./skills.ts";
+import type { Message, Tool } from "./types.ts";
+
+export default function AgentMessage(props: Message & { tools: Tool[] }) {
 
   const runStatuses = {
     running: "正在生成…",
@@ -24,6 +25,14 @@ export default function AgentMessage(props: any) {
           <>
             <article class="message assistant" aria-label="Agent">
               {" "}
+              <Show when={props.skill ?? props.selectedSkill}>{(skill) => (
+                <p class="message-skill">
+                  {props.skill ? "手动加载技能" : props.skillLoadFailed ? "技能加载失败" :
+                    props.status === "failed" ? "技能加载未确认" : "已选择技能"}
+                  {" · "}{skill().name}{" · "}{skillSources[skill().source]}{" · "}
+                  <code title={skill().digest}>{skill().digest.slice(0, 8)}</code>
+                </p>
+              )}</Show>
               <Show when={props.tools.length > 0}>
                 <ToolActivity tools={props.tools}></ToolActivity>
               </Show>{" "}
@@ -47,13 +56,18 @@ export default function AgentMessage(props: any) {
                   <summary>查看错误详情</summary> <div>{props.error}</div>{" "}
                 </details>
               </Show>{" "}
+              <Show when={props.retrySkill}>
+                <Button type="button" disabled={props.retryDisabled} onClick={() => props.retrySkill?.()}>
+                  重试技能轮次
+                </Button>
+              </Show>
             </article>
           </>
         }
       >
         <article class="message user" aria-label="你">
           {props.text}
-          <For each={props.attachments ?? []}>{(file: any) => <p>附件：{file.name} · {file.mediaType}</p>}</For>
+          <For each={props.attachments ?? []}>{(file) => <p>附件：{file.name} · {file.mediaType}</p>}</For>
         </article>
       </Show>
     </>

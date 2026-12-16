@@ -19,6 +19,10 @@ public sealed record AgentSession(Guid Id, string Title, string ModelId,
     public ModelRouteBinding? Route { get; init; }
     public IReadOnlyDictionary<string, SessionModelPreference> ModelPreferences { get; init; } = new Dictionary<string, SessionModelPreference>();
 
+    /// <summary>Includes failed compression preflights whose ordinary run was never started.</summary>
+    public bool HasTurnExecution(Guid executionId) => Runs.Any(run => run.TurnExecutionId == executionId) ||
+        ContextOperations.Any(operation => operation.TurnExecutionId == executionId);
+
     /// <summary>The store and SDK queries are trusted; use this projection for application responses.</summary>
     public AgentSession ForPublicView() => this with
     {
@@ -44,4 +48,6 @@ public sealed record ContextOperation(Guid Id, string Reason, string Status, Dat
     string? ErrorCode = null)
 {
     public SessionContextSummary? Summary { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? TurnExecutionId { get; init; }
 }
