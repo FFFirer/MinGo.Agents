@@ -7,7 +7,7 @@ using MinGo.Agents.Skills;
 internal static class SkillManagementApi
 {
     private const int MaxUploadBytes = SkillDocument.MaxBytes + 16 * 1024;
-    private sealed record StateEdit(bool? Enabled, string? Digest);
+    private sealed record StateEdit(bool? Enabled, string? Digest, string? Revision);
 
     internal static void MapSkillManagement(this WebApplication app)
     {
@@ -24,6 +24,8 @@ internal static class SkillManagementApi
 
         var application = api.MapGroup("/skills");
         application.MapGet("", (SkillSettings skills) => Results.Ok(skills.List((Guid?)null)));
+        application.MapGet("/libraries", (SkillSettings skills) => Results.Ok(skills.Libraries(null, false)));
+        application.MapPost("/refresh", (SkillSettings skills) => Results.Ok(skills.Libraries(null, true)));
         application.MapGet("/{id}", (string id, SkillSettings skills) => Results.Ok(skills.Get(null, id)));
         application.MapPost("", Import);
         application.MapPut("/{id}/state", (string id, HttpRequest request, SkillSettings skills, CancellationToken ct) =>
@@ -36,6 +38,8 @@ internal static class SkillManagementApi
 
         var project = api.MapGroup("/workspaces/{workspace:guid}/skills");
         project.MapGet("", (Guid workspace, SkillSettings skills) => Results.Ok(skills.List(workspace)));
+        project.MapGet("/libraries", (Guid workspace, SkillSettings skills) => Results.Ok(skills.Libraries(workspace, false)));
+        project.MapPost("/refresh", (Guid workspace, SkillSettings skills) => Results.Ok(skills.Libraries(workspace, true)));
         project.MapGet("/{id}", (Guid workspace, string id, SkillSettings skills) => Results.Ok(skills.Get(workspace, id)));
         project.MapPut("/{id}/state", (Guid workspace, string id, HttpRequest request, SkillSettings skills, CancellationToken ct) =>
             SetState(workspace, id, request, skills, ct));
@@ -82,7 +86,7 @@ internal static class SkillManagementApi
         catch (Exception error) when (error is JsonException or InvalidOperationException or BadHttpRequestException)
         { return Error(400, "skill_invalid_state"); }
         if (edit?.Enabled is not { } enabled) return Error(400, "skill_invalid_state");
-        return Results.Ok(skills.SetState(workspace, id, enabled, ReadDigest(edit.Digest)));
+        return Results.Ok(skills.SetState(workspace, id, enabled, ReadDigest(edit.Digest), edit.Revision));
     }
 
     private static string ReadDigest(string? digest) => digest is { Length: 64 } && digest.All(char.IsAsciiHexDigit)

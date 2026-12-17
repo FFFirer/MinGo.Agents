@@ -2,7 +2,9 @@
 
 范围对应[实施计划](skills-implementation-plan.md)阶段 1–5。P0 实现、离线回归和交付审查已完成，真实模型抽查与外部试用待执行。A、B 见[下方交接记录](#ab-验收与交接)，后续结果见[批次 C](skills-c-verification.md)、[批次 D](skills-d-verification.md)、[批次 E](skills-e-verification.md)、[批次 F](skills-f-verification.md)及[批次 G](skills-g-verification.md)。
 
-## 模型与预算
+第三方目录与 Registry 的后续批次见[H–P 执行计划](skills-third-party.md#执行计划与模型选择)，由 Sol / medium 负责设计与问题排查，Terra / medium 负责实现与回归。H–P 单独估算，以下 A–G 的模型分配、强度调整与预算仅作历史记录。
+
+## A–G 模型与预算
 
 默认选择 gpt-6.2-sol，推理强度 medium，速度 Standard。把审批恢复、执行身份和跨层审查交给 gpt-6.3-astra，默认 medium，遇到难以复现的状态问题再用 high。按批次串行执行，切换时只交接相关差异、失败用例和未决问题。模型分工由任务发起时选择，本文不自动切换模型或限制消费。
 

@@ -18,7 +18,7 @@ public static class ToolResultReader
             ct.ThrowIfCancellationRequested();
             var reference = args.GetProperty("reference").GetString();
             var message = messages().LastOrDefault(m => m.Role == "tool" && m.Call is { } call &&
-                (m.ResultReference ?? call.Id) == reference && call.Name != Name)
+                (m.ResultReference ?? call.Id) == reference && call.Name != Name && call.Name != "read_skill_resource")
                 ?? throw new ArgumentException("Tool result reference is unavailable in this context.");
             return ValueTask.FromResult(JsonSerializer.Serialize(Read(message.Text, reference!,
                 args.TryGetProperty("offset", out var offset) ? offset.GetInt32() : 0,
@@ -35,7 +35,7 @@ public static class ToolResultReader
     }
 
     internal static AgentMessage Project(AgentMessage message, int limit) =>
-        message.Role == "tool" && !message.IsResultPreview && message.Call?.Name != Name && message.Text.Length > limit
+        message.Role == "tool" && !message.IsResultPreview && message.Call?.Name != Name && message.Call?.Name != "read_skill_resource" && message.Text.Length > limit
             ? message with { IsResultPreview = true, Text = JsonSerializer.Serialize(Read(message.Text, message.ResultReference ?? message.Call!.Id, 0, limit), Json) +
                 "\nUse read_tool_result with reference and nextOffset to read more." }
             : message;

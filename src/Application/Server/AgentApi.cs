@@ -323,7 +323,7 @@ internal static class AgentApi
             async (Guid id, Guid runId, string reference, int? offset, int? limit, SessionQueries queries, CancellationToken ct) =>
             {
                 var run = await queries.GetRunAsync(id, runId, ct);
-                var result = run?.Tools.LastOrDefault(t => t.Call.Id == reference)?.Result;
+                var result = run?.Tools.LastOrDefault(t => t.Call.Id == reference)?.ForPublicView().Result;
                 if (result is null) return Results.NotFound();
                 try { return Results.Ok(ToolResultReader.Read(result, reference, offset ?? 0, limit ?? ToolResultReader.PageSize)); }
                 catch (ArgumentOutOfRangeException) { return Results.BadRequest(new { message = "读取范围无效。" }); }

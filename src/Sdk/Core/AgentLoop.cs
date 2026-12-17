@@ -452,11 +452,12 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 context.Add(new AgentMessage("tool", execution.Result!, execution.Call)
                 {
                     ResultReference = Guid.NewGuid().ToString("N"),
+                    HideFromContextPreview = execution.Call.Name == "read_skill_resource",
                     ToolError = execution.Status == "failed"
                 });
                 SaveToolProgress(round, index + 1);
                 await Checkpoint(ct);
-                yield return new AgentLoopEvent("tool", execution.Call.Name + " · " + execution.Result)
+                yield return new AgentLoopEvent("tool", execution.Call.Name == "read_skill_resource" ? execution.Call.Name : execution.Call.Name + " · " + execution.Result)
                 {
                     Execution = execution.ForPublicView()
                 };

@@ -45,7 +45,21 @@ internal static class HarnessContext
             context.Add(new("user", "Summary of earlier conversation (reference material):\n" + summary.Text) { PreserveInContext = true });
         for (var index = start; index < history.Count; index++)
         {
-            if (replayTools && toolMessages.TryGetValue(index, out var messages)) context.AddRange(messages);
+            // Resource results belong only to the run that authorized the snapshot. Exclude
+            // the entire exchange so assistant/tool call ordering remains valid for providers.
+            if (replayTools && toolMessages.TryGetValue(index, out var messages))
+            {
+                for (var i = 0; i < messages.Count;)
+                {
+                    var end = i + 1;
+                    if (messages[i].Role == "assistant")
+                        while (end < messages.Count && messages[end].Role == "tool") end++;
+                    var batch = messages.Skip(i).Take(end - i);
+                    if (!batch.Any(m => m.Call?.Name == "read_skill_resource" ||
+                        (m.Calls?.Any(c => c.Name == "read_skill_resource") ?? false))) context.AddRange(batch);
+                    i = end;
+                }
+            }
             context.Add(history[index]);
         }
         return context;

@@ -93,11 +93,13 @@ public sealed partial class HarnessBuilder
                     Components = profile.Components.Select(item => new { item.Id, item.Version, ParametersHash = ToolArguments.Hash(item.Parameters.GetRawText()), item.Before, item.After }).ToArray(),
                     Resources = resources
                 });
+                if (profile.AllowSkillResources)
+                    executionId = HarnessComposition.Hash(new { Base = executionId, AllowSkillResources = true });
                 var binding = new HarnessProfileBinding(executionId, profile.Models, profile.DefaultModel, profile.ContextTokens,
-                    profile.OutputTokens, profile.Components, Array.AsReadOnly(resources));
+                    profile.OutputTokens, profile.Components, Array.AsReadOnly(resources)) { AllowSkillResources = profile.AllowSkillResources };
                 var plan = HarnessPlan.Compile(new(profile.Id, profile.Name,
                     string.Join("\n\n", new[] { profile.Instructions }.Concat(resources.Select(resource => resource.Content)).Where(text => text.Length > 0)),
-                    profile.Tools.Select(tool => tool.Id).ToArray(), profile.MaxToolRounds)
+                    profile.Tools.Select(tool => tool.Id).Concat(profile.AllowSkillResources ? ["read_skill_resource"] : Array.Empty<string>()).ToArray(), profile.MaxToolRounds)
                 {
                     Version = profile.Version, Profile = binding, RequiredTools = profile.Tools.Select(tool => tool.Id).ToArray(),
                     IncludeGeneralTools = profile.IncludeGeneralTools, Stages = profile.Stages

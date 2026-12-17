@@ -6,6 +6,7 @@ internal sealed class AgentOptions
     public string? HarnessProfilesPath { get; set; }
     public bool SkillsEnabled { get; set; } = true;
     public bool EnableMeetingNotesSkill { get; set; }
+    public SkillLibraryOptions[] SkillLibraries { get; set; } = [];
     public string SessionDirectory { get; set; } = "data/harness-sessions";
     public string ProviderSettingsPath { get; set; } = "data/providers.json";
     public Dictionary<string, ProviderOptions> Providers { get; set; } = [];
@@ -13,6 +14,15 @@ internal sealed class AgentOptions
     public UsageRate[] UsageRates { get; set; } = [];
     public ApprovalOptions Approval { get; set; } = new();
     public ToolOptions Tools { get; set; } = new();
+
+    public sealed class SkillLibraryOptions
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Root { get; set; } = "";
+        public string Scope { get; set; } = "application";
+        public string Mode { get; set; } = "Flat";
+    }
 
     public sealed class ProviderOptions
     {

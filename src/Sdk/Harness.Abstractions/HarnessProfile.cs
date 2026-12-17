@@ -27,6 +27,8 @@ public sealed record HarnessProfile
     public int? ContextTokens { get; init; }
     public int? OutputTokens { get; init; }
     public bool IncludeGeneralTools { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AllowSkillResources { get; init; }
     public IReadOnlyList<HarnessStage> Stages { get; init; } = [];
 }
 public sealed record HarnessProfileDocument
@@ -38,4 +40,8 @@ public sealed record HarnessProfileDocument
 }
 public sealed record HarnessProfileBinding(string ExecutionId, IReadOnlyList<HarnessProfileReference> Models,
     string? DefaultModel, int? ContextTokens, int? OutputTokens,
-    IReadOnlyList<HarnessProfileComponent> Components, IReadOnlyList<HarnessInstructionSnapshot> Resources);
+    IReadOnlyList<HarnessProfileComponent> Components, IReadOnlyList<HarnessInstructionSnapshot> Resources)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AllowSkillResources { get; init; }
+}

@@ -9,6 +9,7 @@ internal static class SkillContracts
 {
     public static async Task VerifyAsync()
     {
+        VerifyDiscovery();
         const string marker = "PRIVATE MEETING NOTES INSTRUCTIONS";
         var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
         using var listener = new ActivityListener
@@ -100,6 +101,7 @@ internal static class SkillContracts
             "An unselected turn changed the legacy run shape.");
         Console.WriteLine("Skills: stable inline ID, zero-workspace chat route, one copy per stage, next turn isolation and public diagnostic filtering passed.");
         await VerifyBudgetsAsync();
+        await VerifyResourcesAsync();
         var root = Directory.CreateTempSubdirectory("mingo-skill-recovery-");
         try
         {
@@ -111,6 +113,35 @@ internal static class SkillContracts
             "Skill content appeared in exported operation diagnostics.");
     }
 
+    private static void VerifyDiscovery()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mingo-discovery-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            void Write(string relative, string name, bool valid = true)
+            {
+                var dir = Path.Combine(root, relative);
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "SKILL.md"), valid ? $"---\nname: {name}\ndescription: Sample\n---\nBody\n" : "invalid");
+            }
+            Write("same", "same");
+            Write(Path.Combine("same", "same"), "same");
+            Write(Path.Combine("group", "same"), "same");
+            Write("bad", "bad", false);
+            try { Directory.CreateSymbolicLink(Path.Combine(root, "linked"), Path.Combine(root, "same")); }
+            catch (Exception error) when (error is UnauthorizedAccessException or IOException or PlatformNotSupportedException) { }
+            var recursive = new SkillDiscovery(root, SkillDiscoveryMode.Recursive).Scan();
+            Check(recursive.ErrorCode is null && recursive.Candidates.Select(x => x.RelativePath).SequenceEqual(new[] { "bad", "group/same", "same", "same/same" }), "Recursive discovery ordering or nesting failed.");
+            Check(recursive.Candidates[0].File.Document is null && recursive.Candidates.Skip(1).All(x => x.File.Document is not null), "Discovery validation failed.");
+            Check(new SkillDiscovery(root, SkillDiscoveryMode.Flat).Scan().Candidates.Count == 2, "Flat discovery changed depth.");
+            Check(new SkillDiscovery(Path.Combine(root, "same"), SkillDiscoveryMode.Single).Scan().Candidates.Single().RelativePath == ".", "Single discovery failed.");
+            Check(new SkillDiscovery(root, SkillDiscoveryMode.Recursive, maxCandidates: 1).Scan() is { ErrorCode: "skill_catalog_limit", Limit: "candidates", Candidates.Count: 0 }, "Candidate limit published partial results.");
+            Check(new SkillDiscovery(root, SkillDiscoveryMode.Recursive, maxEntries: 1).Scan() is { ErrorCode: "skill_catalog_limit", Limit: "entries", Candidates.Count: 0 }, "Entry limit published partial results.");
+            Check(new SkillDiscovery(root, SkillDiscoveryMode.Recursive, maxDepth: 1).Scan() is { ErrorCode: "skill_catalog_limit", Limit: "depth", Candidates.Count: 0 }, "Depth limit published partial results.");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private static async Task ExpectFailure(IAsyncEnumerable<AgentEvent> source, string code)
     {
         try { await ReadAsync(source); throw new Exception("Unexpected success for " + code); }
@@ -119,16 +150,72 @@ internal static class SkillContracts
 
     private const string Secret = "PRIVATE_REFERENCE_73F405";
 
+    private static async Task VerifyResourcesAsync()
+    {
+        var source = new Source { Resource = new string('z', 4000) };
+        var provider = new ResourceProbe();
+        var profile = HarnessProfileRegistry.Parse("""{"schemaVersion":1,"profiles":[{"id":"resources","name":"Resources","allowSkillResources":true,"maxToolRounds":6,"stages":[{"id":"read","name":"Read","instructions":"Read","toolNames":["read_skill_resource"],"maxToolRounds":6}]}]}""");
+        var runtime = new HarnessBuilder().AddModels([new ModelProviderRegistration("probe", provider)], [new("probe", "probe", "test")])
+            .AddProfiles(profile, new HarnessProfileRegistry()).Build(new InMemorySessionStore(), new HarnessOptions { Skills = source });
+        var session = await runtime.CreateAsync("probe", null, "resources");
+        var call = new ToolCall("r", "read_skill_resource", "{}");
+        var ordinary = new ToolCall("n", "clock", "{}");
+        var executions = new[] {
+            new ToolExecution(0, call, "projecting") { OriginalResult = new string('a', 4000) },
+            new ToolExecution(1, call, "failed") { OriginalResult = new string('b', 4000) },
+            new ToolExecution(2, call, "completed") { OriginalResult = new string('c', 4000) },
+            new ToolExecution(3, call, "failed") { OriginalResult = "error", OriginalIsError = true },
+            new ToolExecution(4, ordinary, "completed") { OriginalResult = "other" }
+        };
+        var assembly = typeof(HarnessBuilder).Assembly;
+        var usageMethod = assembly.GetType("MinGo.Agents.Harness.RunExecution")!.GetMethod("ResourceUsage", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        Check((int)usageMethod.Invoke(null, [executions])! == 12000, "Recovery did not count successful physical resource reads across projection states.");
+        var messages = new AgentMessage[] {
+            new("assistant", "") { Calls = [ordinary] }, new("tool", "clock result") { Call = ordinary },
+            new("assistant", "") { Calls = [call, ordinary] }, new("tool", "private resource") { Call = call }, new("tool", "mixed clock") { Call = ordinary },
+            new("assistant", "") { Calls = [ordinary] }, new("tool", "later clock") { Call = ordinary }
+        };
+        var runForReplay = new AgentRun(Guid.NewGuid(), "probe", "input", DateTimeOffset.UtcNow, "completed", []) { AssistantMessageIndex = 0, ToolMessages = messages };
+        var history = new AgentMessage[] { new("assistant", "final") };
+        var buildHistory = assembly.GetType("MinGo.Agents.Harness.HarnessContext")!.GetMethod("BuildHistory", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var replay = (IReadOnlyList<AgentMessage>)buildHistory.Invoke(null, [session with { Runs = [runForReplay] }, history, true])!;
+        Check(replay.Select(m => m.Text).SequenceEqual(new[] { "", "clock result", "", "later clock", "final" }), "Resource replay filtering lost independent exchanges or retained a mixed batch.");
+        var deniedProfile = HarnessProfileRegistry.Parse("""{"schemaVersion":1,"profiles":[{"id":"resources","name":"Resources","maxToolRounds":6}]}""");
+        var denied = new HarnessBuilder().AddModels([new ModelProviderRegistration("probe", provider)], [new("probe", "probe", "test")])
+            .AddProfiles(deniedProfile, new HarnessProfileRegistry()).Build(new InMemorySessionStore(), new HarnessOptions { Skills = source });
+        var deniedSession = await denied.CreateAsync("probe", null, "resources");
+        var authorizedProfile = HarnessProfileRegistry.Parse("""{"schemaVersion":1,"profiles":[{"id":"resources","name":"Resources","allowSkillResources":true,"maxToolRounds":6}]}""");
+        var authorized = new HarnessBuilder().AddModels([new ModelProviderRegistration("probe", provider)], [new("probe", "probe", "test")])
+            .AddProfiles(authorizedProfile, new HarnessProfileRegistry()).Build(new InMemorySessionStore(), new HarnessOptions { Skills = source });
+        var authorizedSession = await authorized.CreateAsync("probe", null, "resources");
+        Check(authorizedSession.Plan.Profile!.ExecutionId != deniedSession.Plan.Profile!.ExecutionId, "Resource authorization was not bound to profile identity.");
+        var events = await ReadAsync(runtime.RunAsync(new RunTurnInput(session.Id, "Read", session.Revision) { Skill = new(source.Item.Id, source.Item.Digest) }));
+        var run = (await runtime.GetAsync(session.Id))!.Runs.Single();
+        Check(provider.Reads == 6 && run.Tools.Count(t => t.Status == "completed") == 4 && run.Tools.Last().Status == "failed", "Resource cumulative budget failed.");
+        Check(!JsonSerializer.Serialize(events).Contains(source.Resource) && !JsonSerializer.Serialize(run.ForPublicView()).Contains(source.Resource), "Resource leaked in public output.");
+    }
+
+    private sealed class ResourceProbe : IModelProvider
+    {
+        public int Reads;
+        public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? delta, CancellationToken ct)
+        {
+            Check(request.Tools.Any(t => t.Name == "read_skill_resource"), "Resource tool not authorized.");
+            return Task.FromResult(Reads++ < 5 ? new AgentMessage("assistant", "") { Calls = [new(Guid.NewGuid().ToString(), "read_skill_resource", "{\"path\":\"references/a.md\"}")] } : new AgentMessage("assistant", "done"));
+        }
+    }
+
     private sealed class Source : ISkillSource
     {
         internal int Loads;
         internal SkillDescriptor Item = new("inline:notes", "notes", "inline", "Notes", "v1");
         internal string Body = Secret;
+        internal string Resource = "original resource";
         public IReadOnlyList<SkillDescriptor> List(AgentSession session) => [Item];
         public SkillSnapshot Resolve(AgentSession session, SkillSelection selection)
         {
             Loads++;
-            return new(Item, Body); // Deliberately return the current version even for stale selections.
+            return new(Item, Body) { Resources = [new("references/a.md", Resource, "digest")] }; // Deliberately return the current version even for stale selections.
         }
     }
 
@@ -229,6 +316,7 @@ internal static class SkillContracts
             !JsonSerializer.Serialize(waiting.ForPublicView()).Contains(Secret), "Initial approval admission was not isolated.");
         var decision = new ApprovalDecision(waiting.ApprovalId!.Value, waiting.Revision, true);
         source.Body = "new version";
+        source.Resource = "changed resource";
         source.Item = source.Item with { Digest = "v2" };
         authorized = false;
         await ExpectFailure(Build(source).DecideAsync(session.Id, waiting.Id, decision), "skill_forbidden");
@@ -249,6 +337,9 @@ internal static class SkillContracts
         runtime = Build(null);
         await ReadAsync(runtime.ContinueAsync(session.Id, paused.Id, paused.Revision));
         var completed = (await runtime.GetAsync(session.Id))!;
+        Check(completed.Runs.Single().SkillSnapshot?.Resources is [{ Path: "references/a.md", Text: "original resource" }] &&
+            !JsonSerializer.Serialize(completed.ForPublicView()).Contains("original resource", StringComparison.Ordinal),
+            "Restart did not preserve the private resource snapshot.");
         Check(completed.Runs.Single() is { Status: "completed", Skill.Digest: "v1" } && provider.Requests.Count == 2 &&
             effects == 1 && source.Loads == 1 && provider.Requests.All(request =>
                 request.SystemPrompt!.Contains("Project instructions") && request.Messages.Count(m => m.Text.Contains(Secret)) == 1)
