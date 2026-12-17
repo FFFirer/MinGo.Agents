@@ -24,10 +24,12 @@ internal static class DependencyGuard
         new("MinGo.Agents.Providers.ExtensionsAI", ["MinGo.Agents.Core"], ["MinGo.Agents.Core"]),
         new("MinGo.Agents.Tools", ["MinGo.Agents.Core"], ["MinGo.Agents.Core"]),
         new("MinGo.Agents.Server",
-            ["MinGo.Agents.Hosting", "MinGo.Agents.Skills", "MinGo.Agents.Providers", "MinGo.Agents.Tools",
-                "MinGo.Agents.Harness.Sqlite", "MinGo.Agents.Orchestration"],
-            ["MinGo.Agents.Hosting", "MinGo.Agents.Skills", "MinGo.Agents.Providers", "MinGo.Agents.Tools",
-                "MinGo.Agents.Harness.Sqlite", "MinGo.Agents.Orchestration"]),
+            ["MinGo.Agents.Core", "MinGo.Agents.Harness", "MinGo.Agents.Harness.Abstractions", "MinGo.Agents.Hosting",
+                "MinGo.Agents.Invocation", "MinGo.Agents.Orchestration", "MinGo.Agents.Providers", "MinGo.Agents.Skills",
+                "MinGo.Agents.Tools", "MinGo.Agents.Harness.Sqlite"],
+            ["MinGo.Agents.Core", "MinGo.Agents.Harness", "MinGo.Agents.Harness.Abstractions", "MinGo.Agents.Hosting",
+                "MinGo.Agents.Invocation", "MinGo.Agents.Orchestration", "MinGo.Agents.Providers", "MinGo.Agents.Skills",
+                "MinGo.Agents.Tools", "MinGo.Agents.Harness.Sqlite"]),
         new("MinGo.Agents.Embedded", ["MinGo.Agents.Hosting", "MinGo.Agents.Providers", "MinGo.Agents.Skills"],
             ["MinGo.Agents.Hosting", "MinGo.Agents.Providers", "MinGo.Agents.Skills"])
     ];

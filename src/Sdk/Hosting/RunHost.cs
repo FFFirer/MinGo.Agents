@@ -213,8 +213,8 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
                 SkillAccessException { Code: "skill_capability_missing" } => new("error", "当前会话缺少技能所需的工作区或工具，请调整配置后重试。"),
                 SkillAccessException => new("error", "所选技能不可用、权限或版本已变化，请刷新后重新选择。"),
                 DuplicateTurnException => new("error", "该请求已受理，请刷新会话查看运行记录。"),
-                TurnCapacityException { Code: "provider_capacity" } => new("error", "此模型提供商正在处理较多请求，请稍后重试。"),
-                TurnCapacityException => new("error", "服务正在处理较多请求，请稍后重试。"),
+                TurnCapacityException { Code: "provider_capacity" } => new("error", "此模型提供商正在处理较多请求，请稍后重试。") { Code = "provider_capacity" },
+                TurnCapacityException => new("error", "服务正在处理较多请求，请稍后重试。") { Code = "global_capacity" },
                 _ => new("error", "生成失败，请检查模型配置后重试。")
             };
             try { reportError?.Invoke(sessionId, exception.GetType().Name); } catch { /* Diagnostics must not interrupt completion. */ }

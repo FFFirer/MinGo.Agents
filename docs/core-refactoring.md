@@ -10,7 +10,11 @@
 
 ```mermaid
 flowchart TD
+    Server --> Core
+    Server --> Harness
+    Server --> Harness.Abstractions
     Server --> Hosting
+    Server --> Invocation
     Server --> Skills
     Server --> Providers
     Server --> Tools

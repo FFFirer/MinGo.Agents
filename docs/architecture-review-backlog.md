@@ -12,7 +12,7 @@
 | --- | --- | --- | --- | --- |
 | AR-12 | 补全依赖守护断言 | P0 | 极小 | ✅ 已完成 |
 | AR-13 | 修正 README 漂移 | P0 | 极小 | ✅ 已完成 |
-| AR-14 | 修复测试工程边界 | P0 | 小 | 待办 |
+| AR-14 | 修复测试工程边界 | P0 | 小 | ✅ 已完成 |
 | AR-03 | `AgentApi` 按端点域拆分 | P1 | 小-中 | 待办 |
 | AR-04 | `ProviderSettings` 按域拆分 | P1 | 小-中 | 待办 |
 | AR-01 | `RunExecution.ExecuteAsync` 拆分 | P1 | 中 | 待办 |
@@ -90,13 +90,22 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 
 约束：只改文档；每个端点以源码路由为准，不臆造。
 
-### AR-14 修复测试工程边界
+### AR-14 修复测试工程边界 ✅
 
-现状：`tests/CoreContracts` 通过 `<Compile Include>` 直接编译 `src/Application/Server` 下的 ServerTelemetry、UsageRate、ApplicationHarnesses，绕过项目边界；`ApplicationCompositionIdentity` 的 IL 指纹因此变成构建相关的脆弱耦合。
+完成内容：
 
-改动：改为 ProjectReference 引用 Server，或把被测契约下沉到 SDK；中文文案断言改为断言错误码；解除测试对 IL 指纹的耦合（与 AR-07 协同）。
+1. `tests/CoreContracts/CoreContracts.csproj` 删除 3 个指向 `src/Application/Server` 的 `<Compile Include>`（ServerTelemetry、UsageRate、ApplicationHarnesses），改为 `<ProjectReference>` 引用 `MinGo.Agents.Server`（与 `tests/RegistryContracts` 既有模式一致）；Server 侧用 `<InternalsVisibleTo Include="CoreContracts" />` 提供内部访问。
+2. 引用 Server 后 `MinGo.Agents.Server.dll` 进入测试输出，AR-12 的运行时引用守护因此覆盖 Server：按实际引用在 Server.csproj 补声明 `Core`、`Harness`、`Harness.Abstractions`、`Invocation`，并同步扩展 `DependencyGuard` 的 Server 规则；`docs/core-refactoring.md` 依赖图同步补这 4 条边。
+3. 中文文案断言改为结构化断言：`AgentEvent` 增加可选 `Code` 属性，`RunHost` 为容量不足错误写入 `provider_capacity` / `global_capacity`；测试改为断言 `providerError.Code == "provider_capacity"` 与 `globalError.Code == "global_capacity"`（原为 `Text.Contains("模型提供商")` / `StartsWith("服务正在处理")`）。README 事件说明同步补充 `code`。
+4. 测试用自身类型定位程序集（`typeof(RefactoringContracts).Assembly.Location`），消除与 Server 全局 `Program` 类型的名字冲突（原 `typeof(Program)` 触发 CS0436 警告）。
+5. IL 指纹耦合：移除源码直编译后，Server 回调指纹只在其自身程序集计算，不再随测试编译方式变化；`tests/CoreContracts/Program.cs` 的 `--callback-identities` 诊断分支随 AR-07 配置化一并移除。
 
-验收：测试工程不再出现指向 `src/Application/Server` 的 `<Compile Include>`；构建 0 警告；契约套件通过。
+证据：
+
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，依赖守护 13 条规则与运行时引用通过，Hosting 容量断言通过。
+- `dotnet run --project tests/RegistryContracts -c Release` → 退出码 0（`Registry contracts passed.`）。
+- `tests/` 下所有 csproj 已无 `Compile Include`。
 
 ## 四 · P1 拆巨石
 
@@ -254,4 +263,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | --- | --- | --- |
 | AR-12 | 已完成（2026-12-17） | 新增 `tests/CoreContracts/DependencyGuard.cs`；13 条分层规则 + 运行时引用一致性；构建 0 警告 0 错误；契约套件退出码 0；反向验证（临时加越界引用）如期失败并撤回 |
 | AR-13 | 已完成（2026-12-17） | 修正 `feedback.ts` 引用；HTTP API 表重写为 5 组共 95 个端点行；审批范围对齐 `Program.cs:113-114`；`core-refactoring.md` 依赖图补齐 `Providers.ExtensionsAI`、`Skills` 与 AR-12 显式化直接引用；已合并主线 `f681dec` 后执行 |
-| AR-14 ～ AR-17 | 未开始 | — |
+| AR-14 | 已完成（2026-12-17） | 删除 Server 源码 `<Compile Include>`，改为 ProjectReference + InternalsVisibleTo；Server 补 4 条显式引用并更新守护矩阵与依赖图；容量断言改用新增的 `AgentEvent.Code`；构建 0 警告，CoreContracts 与 RegistryContracts 退出码 0 |
+| AR-15 ～ AR-17 | 未开始 | — |

@@ -302,7 +302,7 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 | `GET /api/usage/calls/{callId}` | 读取单次模型调用详情 |
 | `GET /api/sessions/{sessionId}/runs/{runId}` | 读取指定运行的用量与调用明细 |
 
-事件保留 `type` 和 `text`，运行时事件包含 `runId`。新增 `run_start` 和 `tool_start`，工具开始及结果事件带结构化 `execution`。同一会话只接受一个正在执行的生成或修改操作，冲突时返回 HTTP 409。浏览器停止或断开连接时，服务取消尚在运行的生成。成功的用户消息和助手回复一起写入会话文件。失败时本轮不进入后续模型的对话上下文，运行记录仍可通过会话详情的 `runs` 查询。
+事件保留 `type` 和 `text`，运行时事件包含 `runId`；容量不足的错误事件在 `code` 中给出 `provider_capacity` 或 `global_capacity`。新增 `run_start` 和 `tool_start`，工具开始及结果事件带结构化 `execution`。同一会话只接受一个正在执行的生成或修改操作，冲突时返回 HTTP 409。浏览器停止或断开连接时，服务取消尚在运行的生成。成功的用户消息和助手回复一起写入会话文件。失败时本轮不进入后续模型的对话上下文，运行记录仍可通过会话详情的 `runs` 查询。
 
 在同一个聊天页面切换会话时，已开始的生成会继续运行。停止按钮只取消当前会话的生成。
 

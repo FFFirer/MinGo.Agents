@@ -204,7 +204,7 @@ async Task VerifyHosting()
     var otherId = Guid.NewGuid();
     Require(host.Submit(other.Id, otherId, "provider full"), "Admission failure must be queryable.");
     var providerError = (await Collect(host.Find(other.Id, otherId)!.ReadAsync(0, timeout.Token))).Last();
-    Require(providerError.Text?.Contains("模型提供商") == true, "Provider limit should apply across sessions.");
+    Require(providerError.Code == "provider_capacity", "Provider limit should apply across sessions.");
 
     var independentId = Guid.NewGuid();
     Require(host.Submit(independent.Id, independentId, "second provider"), "Other provider should be admitted.");
@@ -213,7 +213,7 @@ async Task VerifyHosting()
     var globalId = Guid.NewGuid();
     Require(host.Submit(global.Id, globalId, "global full"), "Global failure must be queryable.");
     var globalError = (await Collect(host.Find(global.Id, globalId)!.ReadAsync(0, timeout.Token))).Last();
-    Require(globalError.Text?.StartsWith("服务正在处理") == true, "Global limit should apply across providers.");
+    Require(globalError.Code == "global_capacity", "Global limit should apply across providers.");
 
     Require(host.Stop(independent.Id, independentId), "Cancellation should find the background run.");
     Require((await Collect(independentRun.ReadAsync(0, timeout.Token))).Last().Type == "stopped" &&
@@ -415,7 +415,7 @@ async Task VerifySqliteImport()
         RedirectStandardOutput = true,
         UseShellExecute = false
     };
-    startChild.ArgumentList.Add(typeof(Program).Assembly.Location);
+    startChild.ArgumentList.Add(typeof(RefactoringContracts).Assembly.Location);
     startChild.ArgumentList.Add("sqlite-crash");
     startChild.ArgumentList.Add(database);
     using var child = System.Diagnostics.Process.Start(startChild)!;
