@@ -71,6 +71,8 @@ builder.Services.AddSingleton<IReadOnlyDictionary<string, IModelProtocol>>(sp =>
 builder.Services.AddSingleton<ProviderSettings>();
 builder.Services.AddSingleton<ToolSettings>();
 builder.Services.AddSingleton<SkillSettings>();
+builder.Services.AddSingleton<RegistryPackages>();
+builder.Services.AddSingleton<ISkillRegistryAdapter, SkillsShRegistry>();
 builder.Services.AddSingleton<ApplicationProfileCatalog>();
 builder.Services.AddSingleton<McpSettings>();
 using var mcpHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -146,6 +148,8 @@ await app.Services.GetRequiredService<McpSettings>().LoadAsync(app.Lifetime.Appl
 McpSettings.Map(app);
 app.MapAgentApi();
 app.MapSkillManagement();
+app.MapSkillRegistries();
+RegistryPackages.MapRegistryPackages(app);
 app.MapUsageApi();
 app.MapGet("/settings", () => Results.Redirect(ProvidersSettingsRoute));
 app.MapGet("/settings.html", () => Results.Redirect(ProvidersSettingsRoute));

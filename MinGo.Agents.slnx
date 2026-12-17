@@ -20,5 +20,6 @@
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="tests/CoreContracts/CoreContracts.csproj" />
+    <Project Path="tests/RegistryContracts/RegistryContracts.csproj" />
   </Folder>
 </Solution>

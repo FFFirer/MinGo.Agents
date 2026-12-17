@@ -48,6 +48,11 @@ def verify(folder, endpoint):
     trusted = snapshot["Runs"][0]
     run_id = trusted["Id"]
     trusted["Tools"][0].update(OriginalResult=raw_marker, ProjectionInput=projection_marker, Result=visible)
+    resource_marker = "private-skill-resource-marker"
+    resource = copy.deepcopy(trusted["Tools"][0])
+    resource["Call"].update(Id="resource-test", Name="read_skill_resource")
+    resource.update(Result=resource_marker, OriginalResult=resource_marker)
+    trusted["Tools"].append(resource)
     saved_path.write_text(json.dumps(snapshot), encoding="utf-8")
     process, log, base = smoke.launch(folder, endpoint, False)
     try:
@@ -55,8 +60,13 @@ def verify(folder, endpoint):
                      f"/api/sessions/{session_id}/runs/{run_id}/tools/clock/result?offset=4490&limit=50"]:
             status, body = smoke.request(base, path)
             encoded = json.dumps(body)
-            assert status == 200 and raw_marker not in encoded and projection_marker not in encoded, (path, body)
+            assert status == 200 and raw_marker not in encoded and projection_marker not in encoded and resource_marker not in encoded, (path, body)
             assert "visible" in encoded or "-tail" in encoded, (path, body)
+        try:
+            smoke.request(base, f"/api/sessions/{session_id}/runs/{run_id}/tools/resource-test/result")
+            raise AssertionError("Skill resource result lookup succeeded")
+        except urllib.error.HTTPError as error:
+            assert error.code == 404
         try:
             smoke.request(base, f"/api/sessions/{uuid.uuid4()}/runs/{run_id}/tools/clock/result")
             raise AssertionError("Cross-session result lookup succeeded")

@@ -10,6 +10,36 @@
 
 正文会发送给本轮所选的模型供应商。远端 Agent 不接收本地技能。以保存的快照恢复技能运行时，模型仍接收原版本正文。公开历史、事件和汇总保留描述和摘要。模型可以在答复中引用它收到的正文。管理预览和原始存储的访问人员可以读取文档及快照。
 
+## 配置第三方技能
+
+在 Server 配置中合并以下示例。将示例路径、仓库名和 40 位提交 SHA 替换为实际值后重启。只启用所需来源。应用库路径由服务器解析，工作区库路径相对于当前绑定的工作区。
+
+```json
+{
+  "Agent": {
+    "SkillLibraries": [
+      { "Id": "team", "Name": "团队技能", "Scope": "application", "Root": "C:/team/skills", "Mode": "Recursive" },
+      { "Id": "repo", "Name": "项目扩展", "Scope": "workspace", "Root": ".claude/skills", "Mode": "Flat" }
+    ]
+  },
+  "SkillRegistry": {
+    "SkillsSh": { "Enabled": true, "TokenEnvironmentVariable": "VERCEL_OIDC_TOKEN" },
+    "GitHub": {
+      "Repositories": ["example/skills"],
+      "Commits": ["example/skills@0123456789abcdef0123456789abcdef01234567"]
+    }
+  }
+}
+```
+
+每个挂载库使用独立的 Id。`Single` 指向包含 SKILL.md 的技能目录，`Flat` 检查直接子目录，`Recursive` 扫描多层分组。进入技能管理页选择对应范围并刷新，按库名和相对路径核对同名技能。挂载库只读，启停保存在 Server。文件变更后重新预览并确认。
+
+skills.sh 检索使用指定环境变量中的令牌。检索结果可查看来源，GitHub 安装需要另行提供允许列表中的仓库、提交和准确子目录。仓库根目录就是技能时子目录留空。核对预览中的正文和文件清单后安装。预览凭据十分钟内有效，服务重启后重新预览。首次安装后在已安装包中单独启用。再次安装会添加候选版本，切换或回退后需要重新确认。脚本不会执行。
+
+按需读取已安装包的文本资源时，在 `Agent:HarnessProfilesPath` 指向的配置文件中，为指定 Profile 设置 `"allowSkillResources": true` 并允许工具轮次。分阶段运行还需在目标阶段的 `toolNames` 中列出 `read_skill_resource`。授权变更会改变 Profile 执行身份，切换前先处理待恢复运行。工具按快照中的相对路径读取，单次最多 4000 个字符，每次运行合计最多 16000 个字符。所读取的文本会发送给当前模型，模型答复可能引用它。
+
+备份时一并保存 `data/registry-packages` 和挂载库配置。移除远端允许列表不会撤销已安装版本，需要在管理页禁用或卸载。已保存运行使用原快照。
+
 ## 暂停新技能运行
 
 1. 在候选 Server 设置 `Agent__SkillsEnabled=false` 并重启。会话技能清单为空，旧选择提交返回 404 `skill_not_found`，导入返回 403 `skills_disabled`。普通对话、历史和已保存的启停记录可继续使用。管理预览仍可检查文件。

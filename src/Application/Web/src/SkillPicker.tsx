@@ -3,7 +3,7 @@ import Button from "./Button.tsx";
 import ComposerPicker from "./ComposerPicker.tsx";
 import Icon from "./Icon.tsx";
 import { skillsPath } from "./routes.ts";
-import { sameSkill, SessionSkill, skillSources } from "./skills.ts";
+import { sameSkill, SessionSkill, skillOrigin } from "./skills.ts";
 
 export default function SkillPicker(props: {
   items: SessionSkill[];
@@ -23,7 +23,7 @@ export default function SkillPicker(props: {
   const items = createMemo(() => props.items.map((item) => ({
     id: item.digest + ":" + item.id,
     name: item.name,
-    provider: skillSources[item.source],
+    provider: skillOrigin(item),
     unavailable: !item.available,
     detail: [item.description, reason(item), item.digest.slice(0, 8)].filter(Boolean).join(" · "),
   })));
@@ -31,7 +31,7 @@ export default function SkillPicker(props: {
     <div class="skill-picker">
       <ComposerPicker kind="skill" label="技能" searchLabel="搜索技能"
         items={items()} selectedId={valid() ? props.selected?.digest + ":" + props.selected?.id : undefined}
-        selectionParts={props.selected ? [props.selected.name, valid() ? skillSources[props.selected.source] : "需重新校验"] : undefined}
+        selectionParts={props.selected ? [props.selected.name, valid() ? skillOrigin(props.selected) : "需重新校验"] : undefined}
         viewKey={props.sessionId} disabled={props.disabled}
         onOpen={props.onOpen} hideEmpty={props.loading || Boolean(props.error)}
         onSelect={(key: string) => {

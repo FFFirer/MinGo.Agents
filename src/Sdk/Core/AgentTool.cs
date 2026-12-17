@@ -30,7 +30,8 @@ public sealed record ToolExecution(int Round, ToolCall Call, string Status, stri
     public Guid? ReconciliationId { get; init; }
     public ToolExecution ForPublicView() => this with
     {
-        Call = Call with { ThoughtSignature = null }, OriginalResult = null, OriginalIsError = false, ProjectionInput = null
+        Call = Call with { ThoughtSignature = null }, OriginalResult = null, OriginalIsError = false, ProjectionInput = null,
+        Result = Call.Name == "read_skill_resource" ? null : Result
     };
     public Guid? SourceModelCallId { get; init; }
     public DateTimeOffset? StartedAt { get; init; }

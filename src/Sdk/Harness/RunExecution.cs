@@ -7,6 +7,10 @@ namespace MinGo.Agents.Harness;
 internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations registrations,
     SessionOperations operations, HarnessOptions options, HarnessPipeline pipeline, string compositionIdentity)
 {
+    internal static int ResourceUsage(IEnumerable<ToolExecution> tools) => tools
+        .Where(t => t.Call.Name == "read_skill_resource" && t.OriginalResult is not null && !t.OriginalIsError)
+        .Sum(t => t.OriginalResult!.Length);
+
     public async IAsyncEnumerable<AgentEvent> ExecuteAsync(HarnessRunRequest request,
         [EnumeratorCancellation] CancellationToken ct)
     {
@@ -136,6 +140,29 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                 ? options.WorkspaceIdentity?.Invoke(selectedWorkspace) : previous?.Workspace?.Identity;
             var allowedTools = registrations.ResolveTools(session, preset, options);
             var skill = SkillAccess.Resolve(session, request.Skill, previous, options, allowedTools);
+            if (skill?.Resources is { Count: > 0 } resources && preset.Profile?.AllowSkillResources == true)
+            {
+                if (allowedTools.ContainsKey("read_skill_resource")) throw new InvalidOperationException("Reserved skill resource tool name.");
+                var frozenResources = resources.ToDictionary(r => r.Path, StringComparer.Ordinal);
+                const int resourceBudget = 16000;
+                var resourceUsed = ResourceUsage(previous?.Tools ?? []);
+                var expandedTools = allowedTools.ToDictionary(StringComparer.Ordinal);
+                expandedTools.Add("read_skill_resource", new AgentTool(
+                    new("read_skill_resource", "Read an authorized skill text resource by exact path. Maximum 4000 characters.",
+                        System.Text.Json.JsonSerializer.SerializeToElement(new { type = "object", properties = new { path = new { type = "string" }, offset = new { type = "integer", minimum = 0 } }, required = new[] { "path" }, additionalProperties = false })),
+                    (args, token) => {
+                        token.ThrowIfCancellationRequested();
+                        var path = args.GetProperty("path").GetString();
+                        if (path is null || !frozenResources.TryGetValue(path, out var resource)) throw new ArgumentException("Resource unavailable.");
+                        var offset = args.TryGetProperty("offset", out var value) ? value.GetInt32() : 0;
+                        if (offset < 0 || offset > resource.Text.Length) throw new ArgumentOutOfRangeException(nameof(offset));
+                        var length = Math.Min(4000, resource.Text.Length - offset);
+                        if (length > resourceBudget - resourceUsed) throw new InvalidOperationException("Skill resource read budget exhausted.");
+                        resourceUsed += length;
+                        return ValueTask.FromResult(resource.Text.Substring(offset, length));
+                    }));
+                allowedTools = expandedTools;
+            }
             string HashComposition(string approvalIdentity) => HarnessComposition.Hash(new
             {
                 Pipeline = compositionIdentity, options.CompositionVersion,
@@ -323,7 +350,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
                     var update = new AgentEvent(fact.Type, fact.Text)
                     {
                         RunId = run.Id, StageId = stage?.Id,
-                        Execution = fact.Execution is { } execution ? execution with { StageId = stage?.Id } : null
+                        Execution = fact.Execution is { } execution ? (execution with { StageId = stage?.Id }).ForPublicView() : null
                     };
                     if (update.Type == "steering_applied")
                     {

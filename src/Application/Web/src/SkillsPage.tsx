@@ -1,21 +1,26 @@
 import { createEffect, createMemo, createSignal, For, JSX, onCleanup, onMount, Show } from "solid-js";
 import { json, request } from "./api.ts";
 import Button from "./Button.tsx";
+import RegistrySkills from "./RegistrySkills.tsx";
+import GitHubSkillPreview from "./GitHubSkillPreview.tsx";
+import PackageVersions from "./PackageVersions.tsx";
 import { confirmAction } from "./notifications.ts";
 import {
   importSkill, managementPath, ManagedSkill, SkillPreview, SkillStatus,
-  skillErrorMessage, skillSources, skillStatuses, skillValidationMessage,
+  skillErrorMessage, skillOrigin, skillStatuses, skillValidationMessage,
 } from "./skills.ts";
 
 type WorkspaceChoice = { id: string; name: string };
+type LibraryDiagnostic = { id: string; name: string; errorCode: string | null; limit: string | null };
 
 export default function SkillsPage(props: { navigationToggle: () => JSX.Element }) {
   const [workspaces, setWorkspaces] = createSignal<WorkspaceChoice[]>([]);
   const [workspaceError, setWorkspaceError] = createSignal("");
   const [workspace, setWorkspace] = createSignal("");
-  const [source, setSource] = createSignal("application");
+  const [source, setSource] = createSignal("");
   const [status, setStatus] = createSignal<SkillStatus | "">("");
   const [entries, setEntries] = createSignal<ManagedSkill[]>([]);
+  const [libraries, setLibraries] = createSignal<LibraryDiagnostic[]>([]);
   const [loading, setLoading] = createSignal(true);
   const [listError, setListError] = createSignal("");
   const [notice, setNotice] = createSignal("");
@@ -57,8 +62,11 @@ export default function SkillsPage(props: { navigationToggle: () => JSX.Element 
     setLoading(true);
     setListError("");
     try {
-      const items: ManagedSkill[] = await json(managementPath(scope), "GET", undefined, query.signal);
-      if (!query.signal.aborted) setEntries(items);
+      const [items, diagnostics]: [ManagedSkill[], LibraryDiagnostic[]] = await Promise.all([
+        json(managementPath(scope), "GET", undefined, query.signal),
+        json(`${managementPath(scope)}/libraries`, "GET", undefined, query.signal),
+      ]);
+      if (!query.signal.aborted) { setEntries(items); setLibraries(diagnostics); }
     } catch (cause) {
       if (!query.signal.aborted) setListError(skillErrorMessage(cause));
     } finally {
@@ -138,7 +146,7 @@ export default function SkillsPage(props: { navigationToggle: () => JSX.Element 
         setNotice("技能已移除。");
       } else {
         await request(path + "/state", "PUT", {
-          enabled: action === "enable", digest: item.digest,
+          enabled: action === "enable", digest: item.digest, revision: item.registryRevision,
         }, lifetime.signal);
         if (lifetime.signal.aborted) return;
         setNotice(action === "enable" ? "技能已启用。" : "技能已禁用。");
@@ -166,7 +174,7 @@ export default function SkillsPage(props: { navigationToggle: () => JSX.Element 
           {props.navigationToggle()}
           <h1>技能</h1>
         </div>
-        <Button ref={refresh} type="button" disabled={saving()} onClick={() => void reload(workspace())}>
+        <Button ref={refresh} type="button" disabled={saving()} onClick={async () => { const scope = workspace(); try { await json(`${managementPath(scope)}/refresh`, "POST"); if (scope === workspace()) await reload(scope); } catch (error) { if (scope === workspace()) setListError(skillErrorMessage(error)); } }}>
           刷新清单
         </Button>
       </div>
@@ -175,7 +183,7 @@ export default function SkillsPage(props: { navigationToggle: () => JSX.Element 
           技能库
           <select value={workspace()} disabled={saving()} onChange={(event) => {
             setEntries([]);
-            setSource(event.currentTarget.value ? "" : "application");
+            setSource("");
             setError("");
             setNotice("");
             setWorkspace(event.currentTarget.value);
@@ -190,6 +198,8 @@ export default function SkillsPage(props: { navigationToggle: () => JSX.Element 
             <select value={source()} onChange={(event) => setSource(event.currentTarget.value)}>
               <option value="">全部</option>
               <option value="application">应用库</option>
+              <option value="mounted">挂载库</option>
+              <option value="registry">已安装包</option>
               <option value="inline">内置</option>
             </select>
           </label>
@@ -205,6 +215,8 @@ export default function SkillsPage(props: { navigationToggle: () => JSX.Element 
           </select>
         </label>
       </div>
+      <Show when={!workspace()}><RegistrySkills /><GitHubSkillPreview onChanged={() => void reload(workspace())} /></Show>
+      <For each={libraries().filter(item => item.errorCode)}>{(item) => <p role="alert">{item.name || item.id}：{skillValidationMessage(item.errorCode!)}{item.limit ? ` (${item.limit})` : ""}</p>}</For>
       <Show when={workspaceError()}>
         <p role="alert">无法读取项目清单。{workspaceError()}</p>
         <Button type="button" onClick={() => void loadWorkspaces()}>重试读取项目</Button>
@@ -231,7 +243,7 @@ export default function SkillsPage(props: { navigationToggle: () => JSX.Element 
               <li>
                 <div>
                   <strong>{item.name}</strong>
-                  <small>{skillSources[item.source]} · {skillStatuses[item.status]}</small>
+                  <small>{skillOrigin(item)} · {skillStatuses[item.status]}</small>
                   <Show when={item.description}><small>{item.description}</small></Show>
                 </div>
                 <Button type="button" aria-label={`预览 ${item.name}`} aria-haspopup="dialog"
@@ -258,7 +270,7 @@ export default function SkillsPage(props: { navigationToggle: () => JSX.Element 
         <Show when={selected() && !preview() && !previewError()}><p role="status">正在读取预览…</p></Show>
         <Show when={preview()}>{(item) => (
           <>
-            <p>{skillSources[item().source]} · {skillStatuses[item().status]}</p>
+            <p>{skillOrigin(item())} · {skillStatuses[item().status]}</p>
             <Show when={item().description}><p>{item().description}</p></Show>
             <Show when={item().digest}><p>版本 <code>{item().digest}</code></p></Show>
             <Show when={item().errorCode}>{(code) => <p role="alert">{skillValidationMessage(code())}</p>}</Show>
@@ -266,6 +278,8 @@ export default function SkillsPage(props: { navigationToggle: () => JSX.Element 
             <Show when={item().requiredTools.length}><p>所需工具 {item().requiredTools.join("、")}</p></Show>
             <Show when={item().compatibility}><p>兼容性声明 {item().compatibility}。请核对声明中的外部依赖。</p></Show>
             <Show when={item().allowedTools}><p>工具声明 {item().allowedTools}。运行权限由会话配置决定。</p></Show>
+            <Show when={item().source === "registry"}><PackageVersions id={item().id.slice(9)} onChanged={() => { dialog.close(); closePreview(); void reload(workspace()); }} /></Show>
+            <Show when={item().source === "mounted"}><p>当前只加载正文，未加载附属资源。</p></Show>
             <Show when={item().text}>
               <p>选用后，正文会发送给本轮使用的模型。请确认正文和模型的数据使用范围。</p>
               <pre aria-label="技能正文" tabIndex={0}>{item().text}</pre>

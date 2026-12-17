@@ -120,6 +120,15 @@ def verify(folder, endpoint, sqlite, hold):
     a, b = folder / "Workspace-A", folder / "Workspace-B"
     project_a = write_skill(a, "decision-notes", "PROJECT-A-PRIVATE")
     project_b = write_skill(b, "decision-notes", "PROJECT-B-PRIVATE")
+    mounted = folder / "mounted" / "group" / "mounted-skill"
+    mounted.mkdir(parents=True)
+    mounted_file = mounted / "SKILL.md"
+    mounted_file.write_bytes(document("mounted-skill", "MOUNTED-V1"))
+    mount_root = folder / "mounted"
+    for root in (a, b):
+        directory = root / "shared" / "mounted-skill"
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_bytes(document("mounted-skill", "WORKSPACE-MOUNT"))
     for root, label in ((a, "A"), (b, "B")):
         (root / "sample.txt").write_text("DATA-" + label)
     (a / "AGENTS.md").write_text("PROJECT-RULE-A")
@@ -128,7 +137,13 @@ def verify(folder, endpoint, sqlite, hold):
 
     def start(skills_enabled=True):
         with patch.dict(os.environ, {"Agent__HarnessProfilesPath": str(catalog), "Agent__EnableMeetingNotesSkill": "true",
-                                     "Agent__SkillsEnabled": str(skills_enabled).lower()}):
+                                     "Agent__SkillsEnabled": str(skills_enabled).lower(),
+                                     "Agent__SkillLibraries__0__Id": "local", "Agent__SkillLibraries__0__Name": "Local",
+                                     "Agent__SkillLibraries__0__Root": str(mount_root), "Agent__SkillLibraries__0__Mode": "Recursive",
+                                     "Agent__SkillLibraries__1__Id": "shared", "Agent__SkillLibraries__1__Name": "Shared",
+                                     "Agent__SkillLibraries__1__Root": "shared", "Agent__SkillLibraries__1__Scope": "workspace",
+                                     "Agent__SkillLibraries__2__Id": "invalid", "Agent__SkillLibraries__2__Name": "Invalid",
+                                     "Agent__SkillLibraries__2__Root": "relative-not-allowed"}):
             return smoke.launch(folder, endpoint, sqlite)
 
     process, log, base = start()
@@ -136,6 +151,19 @@ def verify(folder, endpoint, sqlite, hold):
         aid, bid = [result(call(base, "/api/settings/workspaces", {"path": str(root), "enable": True}), 200)["selectedId"]
                     for root in (a, b)]
         app, a_path, b_path = "/api/skills", f"/api/workspaces/{aid}/skills", f"/api/workspaces/{bid}/skills"
+        local = names(base, app)["mounted-skill"]
+        diagnostics = result(call(base, app + "/libraries"), 200)
+        assert any(d["id"] == "invalid" and d["errorCode"] == "skill_invalid_library" for d in diagnostics)
+        ma = names(base, a_path)["mounted-skill"]
+        mb = names(base, b_path)["mounted-skill"]
+        assert local["relativePath"] == "group/mounted-skill" and len({local["id"], ma["id"], mb["id"]}) == 3
+        result(call(base, f"{b_path}/{ma['id']}"), 404, "skill_not_found")
+        enable(base, app, local)
+        enable(base, a_path, ma)
+        remove(base, app, local, 403, "skill_read_only")
+        mounted_file.write_bytes(document("mounted-skill", "MOUNTED-V2"))
+        enable(base, app, local, status=409, code="skill_version_changed")
+        assert names(base, app)["mounted-skill"]["status"] == "changed"
         inline = names(base, app)["meeting-notes"]
         marker = "APPLICATION-PRIVATE"
         body = document("decision-notes", f'{marker}\n<img src="/unexpected-resource" onerror="window.skillXss=true">')
@@ -161,6 +189,8 @@ def verify(folder, endpoint, sqlite, hold):
         pure = create(base, "纯对话技能")
         project = create(base, "项目代码评审", aid)
         other = create(base, "另一个项目", bid)
+        submit(base, pure, local, 409, "skill_version_changed")
+        submit(base, other, ma, 404, "skill_not_found")
 
         if hold:
             application = folder / "data" / "skills" / "decision-notes" / "SKILL.md"
@@ -322,12 +352,20 @@ def verify(folder, endpoint, sqlite, hold):
                 future.result()
             race = document("racing-import", "race marker")
             assert sorted(pool.map(lambda _: upload(base, race)[0], range(6))) == [201, 409, 409, 409, 409, 409]
+        enable(base, app, names(base, app)["mounted-skill"])
         smoke.stop(process, log)
         process = log = None
         abandoned = folder / "data" / f"skills-{uuid.uuid4().hex}.tmp"
         abandoned.mkdir()
         (abandoned / "SKILL.md").write_bytes(document("abandoned", "Unused write"))
+        mount_root = folder / "mounted-replacement"
+        replacement = mount_root / "group" / "mounted-skill"
+        replacement.mkdir(parents=True)
+        (replacement / "SKILL.md").write_bytes(mounted_file.read_bytes())
         process, log, base = start()
+        replacement_item = names(base, app)["mounted-skill"]
+        assert replacement_item["id"] != local["id"] and replacement_item["status"] == "disabled"
+        result(call(base, f"{app}/{local['id']}"), 404, "skill_not_found")
         assert not abandoned.exists()
         assert names(base, app)["decision-notes"]["status"] == "enabled"
         assert names(base, app)["requires-tool"]["status"] == "disabled"

@@ -1,11 +1,14 @@
 import { apiError, json } from "./api.ts";
 
-export type SkillSource = "inline" | "application" | "project";
+export type SkillSource = "inline" | "application" | "project" | "mounted" | "registry";
 export type SkillStatus = "disabled" | "enabled" | "changed" | "invalid";
 export interface SkillSelection { id: string; digest: string }
 interface SkillIdentity {
   name: string;
   source: SkillSource;
+  libraryId?: string | null;
+  libraryName?: string | null;
+  relativePath?: string | null;
 }
 export interface SkillRequirements {
   requiresWorkspace: boolean;
@@ -25,6 +28,7 @@ export interface ManagedSkill extends SkillIdentity, SkillRequirements {
   errorCode?: string | null;
   canEnable: boolean;
   canRemove: boolean;
+  registryRevision?: string | null;
 }
 export interface SkillPreview extends ManagedSkill {
   text: string | null;
@@ -33,8 +37,11 @@ export interface SkillPreview extends ManagedSkill {
 }
 
 export const skillSources: Record<SkillSource, string> = {
-  inline: "内置", application: "应用库", project: "项目",
+  inline: "内置", application: "应用库", project: "项目", mounted: "挂载库", registry: "已安装包",
 };
+export function skillOrigin(item: SkillIdentity) {
+  return item.source === "mounted" ? [item.libraryName || "挂载库", item.relativePath].filter(Boolean).join(" · ") : skillSources[item.source];
+}
 export const skillStatuses: Record<SkillStatus, string> = {
   disabled: "未启用", enabled: "已启用", changed: "内容已变更", invalid: "解析失败",
 };
@@ -50,6 +57,8 @@ const validationErrors: Record<string, string> = {
   skill_file_missing: "找不到 SKILL.md。",
   skill_invalid_description: "请填写有效的技能描述。",
   skill_invalid_format: "技能文件格式无效，请检查 UTF-8 编码、YAML 头和正文。",
+  skill_invalid_library: "技能库配置无效。",
+  skill_catalog_limit: "技能库超过扫描上限，请缩小范围。",
   skill_invalid_metadata: "技能头部包含无效字段。",
   skill_invalid_name: "技能名称无效。",
   skill_invalid_yaml: "无法解析 YAML 头。",
