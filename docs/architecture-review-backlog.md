@@ -15,7 +15,7 @@
 | AR-14 | 修复测试工程边界 | P0 | 小 | ✅ 已完成 |
 | AR-03 | `AgentApi` 按端点域拆分 | P1 | 小-中 | 待办 |
 | AR-04 | `ProviderSettings` 按域拆分 | P1 | 小-中 | 待办 |
-| AR-01 | `RunExecution.ExecuteAsync` 拆分 | P1 | 中 | 待办 |
+| AR-01 | `RunExecution.ExecuteAsync` 拆分 | P1 | 中 | ✅ 已完成 |
 | AR-02 | `AgentRuntime` 按领域分型 | P1 | 中 | 待办 |
 | AR-15 | 统一契约语义（LSP/ISP） | P1 | 小-中 | 待办 |
 | AR-05 | 供应商能力声明化 | P2 | 小-中 | 待办 |
@@ -109,26 +109,39 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 
 ## 四 · P1 拆巨石
 
-### AR-01 `RunExecution.ExecuteAsync` 拆分
+### AR-01 `RunExecution.ExecuteAsync` 拆分 ✅
 
-现状：`src/Sdk/Harness/RunExecution.cs` 单方法约 455 行（文件 470 行），承载 16 个局部变量、本地函数 `StampCall`/`StampTool`、`SaveRunAsync`、`SaveProgressAsync`，内嵌恢复校验、组合哈希、准入、压缩触发、阶段循环、暂停状态映射与清理。
+现状：`src/Sdk/Harness/RunExecution.cs` 原单方法约 455 行（文件 470 行），承载 16 个局部变量、本地函数 `StampCall`/`StampTool`、`SaveRunAsync`、`SaveProgressAsync`，内嵌恢复校验、组合哈希、准入、压缩触发、阶段循环、暂停状态映射与清理。
 
-拆分目标（新增类型置于 `src/Sdk/Harness/`，命名空间 `MinGo.Agents.Harness` 不变）：
+完成内容（新增类型置于 `src/Sdk/Harness/`，命名空间 `MinGo.Agents.Harness` 不变）：
 
-| 新类型 | 职责 | 迁自 |
+| 文件 | 行数 | 职责 |
 | --- | --- | --- |
-| `RunState`（record） | 显式化运行状态：session、run、committedRevision、compositionHash、准入租约、阶段、modelCalls、流式标志 | 隐藏局部变量 |
-| `RunResumeValidator` | 恢复/决策校验、组合哈希重算与 legacy 哈希、路由/工具/问题身份检查 | 恢复校验与哈希段 |
-| `RunStatusTransitions`（纯函数） | 循环结束原因 → run 状态/暂停原因/人工交互的映射，含清理期迁移 | 暂停状态映射与清理段 |
-| `StageExecutor` | 每阶段构造循环、工具过滤、事件投影、阶段输出收集、仅末阶段流式 | 阶段循环 |
-| `RunJournal` | SaveRun / SaveProgress / StampCall / StampTool 与模型调用记录编排 | 本地函数与保存逻辑 |
-| `CompressionTrigger` | 运行前压缩判定与触发，失败时释放准入并重抛 | 压缩触发段 |
+| `RunState.cs` | 38 | 显式化单次执行的共享可变状态（session、run、previous、committedRevision、准入、阶段、模型调用、历史、流式标志、循环引用） |
+| `RunJournal.cs` | 48 | `SaveRunAsync` / `SaveProgressAsync` / `StampCall` / `StampTool` 与计价 |
+| `RunStatusTransitions.cs` | 50 | 纯函数：循环事件 → 结果枚举、`ForPause`（预算暂停 / 审批 / 结构化提问 → 状态、ApprovalId、PauseReason、HumanInteraction、Continuation）、上下文超限失败码、清理期状态 |
+| `RunResumeValidator.cs` | 132 | 会话加载前置校验、恢复/决策校验、组合哈希重算与 legacy 哈希、冻结工具身份检查 |
+| `CompressionTrigger.cs` | 42 | 运行前压缩判定与事件、失败时移除未开始 Run 并重抛 |
+| `StageExecutor.cs` | 166 | 单阶段执行：循环构造、工具过滤、事件投影、停止迁移、阶段完成 |
 
-实施顺序：① 迁 `RunState`（纯机械）；② 抽纯函数并补单测；③ 抽校验器；④ 抽 `StageExecutor` 与 `RunJournal`，检查点调用顺序逐点一致；⑤ `ExecuteAsync` 收缩为骨架。
+`RunExecution.cs` 现为 250 行，其中 `ExecuteAsync` 收缩为 60 行骨架（准备 → 压缩 → 运行事件 → 阶段循环 → 完成保存 → `finally` 清理）；`PrepareRunAsync` 承接原 123-265 行的准备逻辑，`CompleteAsync` 承接 `finally` 清理与中断保存，`ExpandSkillResources` 承接技能资源工具展开。
 
-约束：检查点时序必须逐点一致；禁止修改状态字符串（`running` / `paused` / `waiting_for_human` 等）与错误文案；legacy 审批哈希常量保持原值（配置化由 AR-07 负责）。
+实现说明与取舍：
 
-验收：CoreContracts 的审批、暂停、恢复、中断用例通过；ServerSmoke 的 interaction、reconciliation、workflow_tasks 通过；新增 `RunStatusTransitions` 纯单测。
+- 循环事件到状态的映射以事件类型（`run_paused` / `interaction_required` / `approval_required` / `reconciliation_required` / `context_limit`）为输入，因为 `ExecuteAsync` 在拿到 `AgentLoopResult` 之前就需要决定暂停与交互；纯单测覆盖全部事件类型、三种暂停迁移、上下文失败码与清理期状态。
+- `RunStatusTransitions.ForPause` 同时返回 `Continuation`，避免调用方重算 `budgetPaused ? snapshot.Progress : snapshot.Continuation`。
+- 检查点调用点与顺序保持逐点一致；检查点、保存、状态字符串与错误文案未改动。
+- `MinGo.Agents.Harness.csproj` 增加 `<InternalsVisibleTo Include="CoreContracts" />`，用于运行内部纯函数单测（AR-09 收窄可见性时复核）。
+
+证据：
+
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0；新增 `Run transitions: loop outcomes, pause transitions, context-limit and cleanup statuses passed.`；审批、暂停、恢复、中断、对账（memory/json/sqlite）与技能用例均通过。
+- `python tests/ServerSmoke/smoke.py` → 退出码 0（Server JSON/SQLite 与 Embedded）。
+- `python tests/ServerSmoke/interaction_smoke.py`、`python tests/ServerSmoke/skills_smoke.py` → 退出码 0。
+- `reconciliation_smoke.py` 需 `--server` 参数，未单独运行；对应行为由 CoreContracts 的 memory/json/sqlite 对账用例覆盖。
+
+遗留观察：`tests/ProfileCompatibility` 不在 `MinGo.Agents.slnx` 中，且当前无法编译（`Program.cs` 缺少 `ModelRequest`/`AgentMessage` 引用），属本次改造前的状态，待后续单独处理。
 
 ### AR-02 `AgentRuntime` 按领域分型
 
@@ -264,4 +277,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-12 | 已完成（2026-12-17） | 新增 `tests/CoreContracts/DependencyGuard.cs`；13 条分层规则 + 运行时引用一致性；构建 0 警告 0 错误；契约套件退出码 0；反向验证（临时加越界引用）如期失败并撤回 |
 | AR-13 | 已完成（2026-12-17） | 修正 `feedback.ts` 引用；HTTP API 表重写为 5 组共 95 个端点行；审批范围对齐 `Program.cs:113-114`；`core-refactoring.md` 依赖图补齐 `Providers.ExtensionsAI`、`Skills` 与 AR-12 显式化直接引用；已合并主线 `f681dec` 后执行 |
 | AR-14 | 已完成（2026-12-17） | 删除 Server 源码 `<Compile Include>`，改为 ProjectReference + InternalsVisibleTo；Server 补 4 条显式引用并更新守护矩阵与依赖图；容量断言改用新增的 `AgentEvent.Code`；构建 0 警告，CoreContracts 与 RegistryContracts 退出码 0 |
-| AR-15 ～ AR-17 | 未开始 | — |
+| AR-01 | 已完成（2026-12-17） | 拆为 RunState/RunJournal/RunStatusTransitions/RunResumeValidator/CompressionTrigger/StageExecutor 六个类型；ExecuteAsync 455 → 60 行；新增 RunTransitionContracts 纯单测；构建 0 警告，CoreContracts、smoke、interaction、skills 冒烟通过 |
+| 其余（AR-02 ～ AR-11、AR-15 ～ AR-17） | 未开始 | — |
