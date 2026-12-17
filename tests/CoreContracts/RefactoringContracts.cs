@@ -29,13 +29,7 @@ internal static class RefactoringContracts
 
     private static void VerifyDependencies()
     {
-        Check(typeof(IAgentInvocation).Assembly.GetReferencedAssemblies().All(reference =>
-            !reference.Name!.StartsWith("MinGo.Agents.", StringComparison.Ordinal)), "Invocation depends on an implementation layer.");
-        Check(typeof(WorkflowRunner).Assembly.GetReferencedAssemblies().Where(reference =>
-            reference.Name!.StartsWith("MinGo.Agents.", StringComparison.Ordinal)).All(reference =>
-            reference.Name == "MinGo.Agents.Invocation"), "Orchestration depends on Hosting or Harness.");
-        Check(typeof(AgentRuntime).Assembly.GetReferencedAssemblies().All(reference =>
-            !reference.Name!.Contains("Sqlite", StringComparison.OrdinalIgnoreCase)), "Harness requires SQLite.");
+        DependencyGuard.Verify();
         Check(typeof(AgentEvent).Assembly == typeof(ISessionStore).Assembly &&
             typeof(ModelUpdate).Assembly == typeof(ProtocolModelProvider).Assembly, "Contracts belong to the wrong layer.");
     }

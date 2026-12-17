@@ -5,7 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Core/MinGo.Agents.Core.csproj" />
     <ProjectReference Include="../Harness/MinGo.Agents.Harness.csproj" />
+    <ProjectReference Include="../Harness.Abstractions/MinGo.Agents.Harness.Abstractions.csproj" />
     <ProjectReference Include="../Invocation/MinGo.Agents.Invocation.csproj" />
   </ItemGroup>
 </Project>
