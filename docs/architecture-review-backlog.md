@@ -1,0 +1,256 @@
+# 架构评审改进任务列表
+
+日期：2026-12-16 创建，2026-12-17 起改为单会话逐项推进。来源：一次只读架构评审（对照 Microsoft Agent Framework / Microsoft.Extensions.AI / Semantic Kernel）。
+
+执行方式：单会话串行推进，一次一项，不再使用 Orca 编排任务（编排 Run 与 17 个任务已于 2026-12-17 移除）。基线：`master` 213b559（`feat: 支持应用与工作区 Skills 管理…`）。本文件是唯一任务列表，完成一项即勾选并回填证据。
+
+约定：与[底层扩展能力改造计划](extension-roadmap.md)一致——状态字符串、公开事件名与错误文案在改造期间禁止顺手修改，它们被契约测试与 Server 断言文本耦合。
+
+## 一 · 总览
+
+| 编号 | 改进项 | 优先级 | 规模 | 状态 |
+| --- | --- | --- | --- | --- |
+| AR-12 | 补全依赖守护断言 | P0 | 极小 | ✅ 已完成 |
+| AR-13 | 修正 README 漂移 | P0 | 极小 | 待办 |
+| AR-14 | 修复测试工程边界 | P0 | 小 | 待办 |
+| AR-03 | `AgentApi` 按端点域拆分 | P1 | 小-中 | 待办 |
+| AR-04 | `ProviderSettings` 按域拆分 | P1 | 小-中 | 待办 |
+| AR-01 | `RunExecution.ExecuteAsync` 拆分 | P1 | 中 | 待办 |
+| AR-02 | `AgentRuntime` 按领域分型 | P1 | 中 | 待办 |
+| AR-15 | 统一契约语义（LSP/ISP） | P1 | 小-中 | 待办 |
+| AR-05 | 供应商能力声明化 | P2 | 小-中 | 待办 |
+| AR-08 | 供应商注册表注入化 | P2 | 小 | 待办 |
+| AR-06 | 工具语义元数据化 | P2 | 小 | 待办 |
+| AR-07 | 组合指纹配置化 | P2 | 小 | 待办 |
+| AR-09 | 静态状态收敛 | P2 | 小 | 待办 |
+| AR-10 | 运行时注册表原子改写 | P2 | 小 | 待办 |
+| AR-11 | 读时投影语义显式化 | P2 | 小 | 待办 |
+| AR-16 | AIFunction / IChatClient 双向适配 | P3 | 大 | 待办 |
+| AR-17 | 测试迁移到标准框架 | P3 | 大 | 待办 |
+
+## 二 · 推进顺序与回归基线
+
+串行推进，前置项完成后再动依赖项：
+
+```
+AR-12 → AR-13 → AR-14
+AR-01 → AR-02
+AR-03 → AR-04
+AR-15 → AR-16
+AR-05 → AR-08 → AR-09
+AR-06 → AR-07 → AR-10 → AR-11 → AR-17
+```
+
+每项完成后的回归基线：
+
+```powershell
+dotnet build MinGo.Agents.slnx -c Release            # 目标：0 警告 0 错误
+dotnet run --project tests/CoreContracts -c Release   # 契约套件
+python tests/ServerSmoke/smoke.py                    # HTTP/SSE 冒烟
+python tests/ProfileCompatibility/verify.py          # 预设兼容
+```
+
+`tests/CoreContracts` 支持按子命令收敛范围（`--tasks-only`、`--profiles-only`、`--workspace-only`、`--provider-expansion-only` 等），改动范围大时先跑专项再跑全量。
+
+## 三 · P0 护栏
+
+### AR-12 补全依赖守护断言 ✅
+
+现状：`tests/CoreContracts/RefactoringContracts.cs` 的 `VerifyDependencies` 只有 4 条断言，README 声明的模块规则多数未锁定；`Hosting`、`Harness`、`Harness.Sqlite` 通过传递引用隐式获得 `MinGo.Agents.Core`。
+
+完成内容：
+
+1. 新增 `tests/CoreContracts/DependencyGuard.cs`，用声明式矩阵锁定 13 个项目的允许与必需直接引用：Core 与 Invocation 为零依赖；Harness.Abstractions → Core；Harness → Abstractions + Core；Harness.Sqlite → Abstractions + Core；Skills → Abstractions；Hosting → Harness + Abstractions + Invocation + Core；Orchestration → Invocation；Providers / Providers.ExtensionsAI / Tools → Core；Server → Hosting + Skills + Providers + Tools + Harness.Sqlite + Orchestration；Embedded → Hosting + Providers + Skills。
+2. 守护三类越界：未列入矩阵的引用、必需引用缺失、SDK 层依赖 `src/Application`。
+3. 运行时一致性：程序集实际引用的每个 MinGo 程序集必须在 csproj 中直接声明，不允许靠传递引用隐式获得。
+4. 顺带修复隐式传递依赖：`Harness`、`Harness.Sqlite`、`Hosting` 显式声明 `Core`（`Hosting` 另声明 `Harness.Abstractions`）；测试工程显式声明 `Harness` 与 `Harness.Abstractions`。
+5. `RefactoringContracts.VerifyDependencies` 改为调用守护，并保留契约同层校验。
+
+证据：
+
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Dependency guard: 13 layering rules and runtime references verified.`。
+- 反向验证：临时给 `Harness` 加 `Orchestration` 引用后守护失败并报 `MinGo.Agents.Harness references MinGo.Agents.Orchestration, which is not an allowed dependency.`（退出码 -532462766），撤回后复测通过。
+- 守护首次运行时即发现 `Embedded` 未声明新增的 `Skills` 依赖，矩阵按 `master` 实际边补齐。
+
+### AR-13 修正 README 漂移
+
+现状：README 与实现仍有漂移。逐条复核 `master` 后的有效项：
+
+| 编号 | 漂移 | 状态 |
+| --- | --- | --- |
+| D1 | 默认会话目录 | ✅ 已修复（README 现写 `data/harness-sessions`） |
+| D2 | 前端反馈脚本写 `src/Application/Web/src/feedback.js`，实际为 `src/Application/Web/src/feedback.ts`（README:118） | 待修 |
+| D3 | HTTP API 表遗漏端点（per-provider CRUD、provider-types、workspaces、tools、mcp、workflows、attachments、agents+remote、usage、runs/{rid}、context、interactions、recovery、reconcile、continue、steer，以及 `master` 新增的 skills 端点） | 待修 |
+| D4 | 预设工具表 | ✅ 已修复（README 已含 `request_user_input`） |
+| D5 | 默认审批范围描述窄于代码（代码还强制 MCP 托管工具与命令工具审批） | 待修 |
+| D6 | `docs/core-refactoring.md` 依赖图缺 `Providers.ExtensionsAI → Core` 边（该文件当前完全没有 `ExtensionsAI` 字样） | 待修 |
+
+约束：只改文档；每个端点以源码路由为准，不臆造。
+
+验收：逐条给出 README 行号与源码对照；构建保持 0 警告。
+
+### AR-14 修复测试工程边界
+
+现状：`tests/CoreContracts` 通过 `<Compile Include>` 直接编译 `src/Application/Server` 下的 ServerTelemetry、UsageRate、ApplicationHarnesses，绕过项目边界；`ApplicationCompositionIdentity` 的 IL 指纹因此变成构建相关的脆弱耦合。
+
+改动：改为 ProjectReference 引用 Server，或把被测契约下沉到 SDK；中文文案断言改为断言错误码；解除测试对 IL 指纹的耦合（与 AR-07 协同）。
+
+验收：测试工程不再出现指向 `src/Application/Server` 的 `<Compile Include>`；构建 0 警告；契约套件通过。
+
+## 四 · P1 拆巨石
+
+### AR-01 `RunExecution.ExecuteAsync` 拆分
+
+现状：`src/Sdk/Harness/RunExecution.cs` 单方法约 455 行（文件 470 行），承载 16 个局部变量、本地函数 `StampCall`/`StampTool`、`SaveRunAsync`、`SaveProgressAsync`，内嵌恢复校验、组合哈希、准入、压缩触发、阶段循环、暂停状态映射与清理。
+
+拆分目标（新增类型置于 `src/Sdk/Harness/`，命名空间 `MinGo.Agents.Harness` 不变）：
+
+| 新类型 | 职责 | 迁自 |
+| --- | --- | --- |
+| `RunState`（record） | 显式化运行状态：session、run、committedRevision、compositionHash、准入租约、阶段、modelCalls、流式标志 | 隐藏局部变量 |
+| `RunResumeValidator` | 恢复/决策校验、组合哈希重算与 legacy 哈希、路由/工具/问题身份检查 | 恢复校验与哈希段 |
+| `RunStatusTransitions`（纯函数） | 循环结束原因 → run 状态/暂停原因/人工交互的映射，含清理期迁移 | 暂停状态映射与清理段 |
+| `StageExecutor` | 每阶段构造循环、工具过滤、事件投影、阶段输出收集、仅末阶段流式 | 阶段循环 |
+| `RunJournal` | SaveRun / SaveProgress / StampCall / StampTool 与模型调用记录编排 | 本地函数与保存逻辑 |
+| `CompressionTrigger` | 运行前压缩判定与触发，失败时释放准入并重抛 | 压缩触发段 |
+
+实施顺序：① 迁 `RunState`（纯机械）；② 抽纯函数并补单测；③ 抽校验器；④ 抽 `StageExecutor` 与 `RunJournal`，检查点调用顺序逐点一致；⑤ `ExecuteAsync` 收缩为骨架。
+
+约束：检查点时序必须逐点一致；禁止修改状态字符串（`running` / `paused` / `waiting_for_human` 等）与错误文案；legacy 审批哈希常量保持原值（配置化由 AR-07 负责）。
+
+验收：CoreContracts 的审批、暂停、恢复、中断用例通过；ServerSmoke 的 interaction、reconciliation、workflow_tasks 通过；新增 `RunStatusTransitions` 纯单测。
+
+### AR-02 `AgentRuntime` 按领域分型
+
+现状：`src/Sdk/Harness/AgentRuntime.cs` 322 行、6 个 partial 文件、约 51 个 public 成员，仍是单一类型；`RenameAsync`（约 242-251 行）缺运行中守卫与修订参数；模型解析链重复 5 处以上；守护-变更-提交模板重复 9 处且分叉。
+
+拆分目标（保留 `AgentRuntime` facade 与旧签名，Server / Embedded / RunHost 零改动起步）：
+
+| 新类型 | 方法 |
+| --- | --- |
+| `AgentSessionDirectory` | ListAsync / GetAsync / CreateAsync / DeleteAsync / RenameAsync |
+| `AgentSessionConfiguration` | ConfigureModelAsync 系列、ConfigureContextAsync、ConfigureContextWindowAsync、ConfigureAutoContextAsync、ConfigureWorkspaceAsync |
+| `AgentInteractionService` | AcceptInteractionAsync / CancelInteractionAsync |
+| `AgentReconciliationService` | GetRecoveryAsync / ReconcileAsync |
+| `AgentContextService` | GetContextAsync / CompressContextAsync |
+| `AgentRuntime`（保留） | RunAsync 系列、RunWithAttachments、DecideAsync、ContinueAsync 系列、Execute、模型/工具/预设目录 |
+
+同步修复：提取单一入口 `MutateSessionAsync(id, expectedRevision?, Func<AgentSession, AgentSession>, ct)`；提取单一 `ResolveSessionExecution(session)`；`RunHost` 去掉重复的 `ConfigureModelAsync` 转发。
+
+验收：public 签名兼容；新增共享模板与解析链单测；CoreContracts 全量通过。
+
+### AR-03 `AgentApi` 按端点域拆分
+
+现状：`src/Application/Server/AgentApi.cs` 549 行，混合会话、运行、事件流、上下文、交互、核对与用量查询；`master` 新增 `SkillApi.Map(api)`（41 行）与 `SkillManagementApi`（120 行）端点。
+
+改动：按端点域拆为会话域、运行域、事件流域、上下文域、交互与核对域、Skills 域；公共过滤器与路由辅助单独成类。`master` 已把设置域的 loopback/Origin 校验抽到 `src/Application/Server/SettingsAccess.cs`，但 `src/Application/Server/McpSettings.cs:145-152` 仍有一份内联实现，拆分时统一到同一处。
+
+约束：路由路径、请求与响应结构、状态码、错误码保持不变；不改文案。
+
+验收：ServerSmoke 端点矩阵通过；拆分前后 HTTP 端点矩阵对照表无差异。
+
+### AR-04 `ProviderSettings` 按域拆分
+
+现状：`ProviderSettings` 同时承担供应商实例解析、模型目录构建、协议默认、计价与校验；调用点集中在 `src/Application/Server/Program.cs:92-126` 的装配闭包。
+
+改动：拆为供应商实例解析、模型目录构建、协议默认值、计价与校验；保留公开方法签名；清理 Program.cs 装配闭包中混杂的策略选择与校验逻辑。
+
+验收：构建 0 警告；CoreContracts 供应商与计价用例通过；拆分前后供应商目录、模型目录、计价结果一致。
+
+## 五 · P1 契约语义
+
+### AR-15 统一契约语义（LSP / ISP）
+
+1. **模型提供方能力面差异**：`src/Sdk/Providers.ExtensionsAI/ChatClientModelProvider.cs:29`（ReasoningEffort 抛 `NotSupportedException`）、`:36`（ThoughtSignature 拒绝重放）、`:89`（未知 content 抛异常）与 `ProtocolModelProvider` 支持面不同；`ObserveResponse` 去重语义不一致。方案：引入 `ModelProviderCapabilities` 声明，不支持项显式降级；去重语义统一以 Core 模型完成为准。
+2. **路由解析默认实现**：`src/Sdk/Core/ModelRouting.cs:7-8` 的默认 `SelectRoute` 对显式协议抛异常，唯一实现覆盖为接受 → 改为返回显式结果。
+3. **调用能力标志**：`src/Sdk/Invocation/Invocation.cs:7-17` 用 11 个布尔协商语义 → 分组为查询/控制/检视三组 record，并写明 `Query=false` 时 `QueryAsync` 的契约。
+
+验收：新增能力声明与降级路径的契约测试；现有支持路径行为不变。
+
+## 六 · P2 开闭原则与静态状态
+
+### AR-05 供应商能力声明化
+
+现状：`src/Sdk/Providers/ProviderDirectory.cs:70-82` 用类型判断（`supplier is DashScopeSupplier`）、`:81` 用标识判断（`supplier.Id == "deepseek"`）、`:227-235` 另一处特判。
+
+改动：DeepSeekThinking、PreserveChatReasoning、协议限制、特殊参数下沉为 `ISupplierAdapter` 的能力声明；通用工厂不再做类型测试与标识比较。
+
+验收：新增测试用适配器不改通用工厂即可注册并发现。
+
+### AR-08 供应商注册表注入化
+
+现状：`ProviderDirectory.Suppliers` 为静态单例注册表，`ModelCapacityCatalog.Apply` 反向回查该静态表。
+
+改动：注册表改为构建期注入实例，`ModelCapacityCatalog` 依赖显式传入的注册表。
+
+验收：无静态单例访问点；供应商注册与目录构建用例通过。
+
+### AR-06 工具语义元数据化
+
+现状：`src/Sdk/Core/AgentLoop.cs:63` 与 `:348-349` 以委托等值（`Execute == UserInput.Tool.Execute`）识别提问工具，保留名 `read_tool_result` 硬编码，问题解析内嵌在循环里。
+
+改动：以工具元数据（如 `ToolSemantics.Kind = AskUser | ResultReference`）替代委托等值与硬编码名称；问题解析移出循环。
+
+验收：新增同类工具无需修改循环。
+
+### AR-07 组合指纹配置化
+
+现状：`src/Sdk/Harness/RunExecution.cs:150-152` 硬编码 legacy 审批指纹字符串；`src/Application/Server/ApplicationCompositionIdentity.cs:8-14` 用 IL 指纹白名单串接宿主与 SDK，指纹随构建顺序变化。
+
+改动：组合身份改为组件 ID + 版本 + 语义哈希的声明式来源；legacy 值仅作兼容回退并标注失效期限；与 AR-14 协同解除测试耦合。
+
+验收：恢复时的组合哈希校验用例通过；重命名或调整构建顺序不再改变指纹值。
+
+### AR-09 静态状态收敛
+
+现状：`FileSessionStore.Gates`、`FileWorkflowStore.Gates`、`FileModelCallStore.Gates` 三处进程级静态锁；`HarnessComposition.Empty` 静态默认（直构 `AgentRuntime` 时静默失去全部中间件与策略）；`MinGo.Agents.Core.csproj` 与 `MinGo.Agents.Harness.csproj` 的 `InternalsVisibleTo` 表明抽象有漏（`AgentMessage.ToolCalls` 被跨程序集消费）。
+
+改动：静态锁改为实例级锁服务（跨进程限制写进类型文档）；组合默认值改为显式必填或显式空组合；收窄 `InternalsVisibleTo`。
+
+验收：并发契约用例通过；不再需要 `InternalsVisibleTo` 的内部成员改为公开契约或下沉。
+
+### AR-10 运行时注册表原子改写
+
+现状：`src/Sdk/Harness/RuntimeRegistrations.cs:12` 的 `AddPlan` 是读-改-写字典；`AgentRuntime.SetTools` / `SetModelCatalog` 交叉改写预设运行时。
+
+改动：不可变字典 + 原子替换（锁或 `Interlocked`），所有写入口走同一替换路径。
+
+验收：并发新增预设与并发切换工具目录不丢更新。
+
+### AR-11 读时投影语义显式化
+
+现状：`RunRecovery.RecoverInterrupted` 在 `GetAsync` / `ListAsync` 时改写内存副本但不持久化。
+
+改动：二选一并写进契约注释与文档：(a) 立即持久化派生修订；(b) 保持投影但明确标注"派生状态、不持久"。
+
+验收：中断恢复用例通过；契约文档更新。
+
+## 七 · P3 中期
+
+### AR-16 AIFunction / IChatClient 双向适配
+
+现状：桥接是单向的（`IChatClient` → Core）且是功能子集。
+
+改动：`AgentTool → AIFunction`；`AIFunction → AgentTool`；`IModelProvider → IChatClient` 包装，使 MinGo provider 可作为 `ChatClientAgent` 内核接入 MAF 工作流。
+
+关键约束：MinGo 循环拥有工具执行权；桥接到 `ChatClientAgent` 时必须禁用 `FunctionInvokingChatClient` 或只暴露 `AIFunctionDeclaration`（现有 ChatClientContracts 已断言该点）。
+
+### AR-17 测试迁移到标准框架
+
+现状：`tests/CoreContracts` 为自研 console 断言，失败即中止后续套件，断言耦合中文文案与中间件精确顺序；Web 无测试与 lint 门禁。
+
+改动：迁移到 xUnit / MSTest（`dotnet test`、可过滤、失败不中止）；断言改为结构化事实；ServerSmoke 进 CI；Web 补 typecheck 门禁与最小组件测试。
+
+## 八 · 不纳入本轮
+
+- AgentEvent 字符串判别联合改为类型化事件层：SSE 与 Web 是既有消费者，序列化兼容风险最高，放到最后单独提案。
+- 多租户配额、分布式会话锁、长期记忆与向量检索：与当前单实例本地部署模型不匹配，留在[上下文能力 backlog](context-management-backlog.md)。
+- 远端结构化提问、异步提问、多人审批链：见[人工交互 backlog](human-interaction-backlog.md)。
+
+## 九 · 回填记录
+
+| 编号 | 状态 | 记录 |
+| --- | --- | --- |
+| AR-12 | 已完成（2026-12-17） | 新增 `tests/CoreContracts/DependencyGuard.cs`；13 条分层规则 + 运行时引用一致性；构建 0 警告 0 错误；契约套件退出码 0；反向验证（临时加越界引用）如期失败并撤回 |
+| AR-13 ～ AR-17 | 未开始 | — |
