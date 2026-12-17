@@ -115,7 +115,7 @@ PWA 使用 HTTPS 或 localhost。Service Worker 缓存应用外壳和版本化�
 
 ### 实现约定
 
-- **状态与级别**。在现有 `src/Application/Web/src/feedback.js` 统一管理反馈文案、视觉级别和无障碍属性。`loading` 表示进行中，用于刷新和生成等异步操作。开始新操作时替换旧反馈，结束时切换到相应级别或清空。异步响应只能更新其所属操作和区域，避免切换会话或提供商后显示过期结果。
+- **状态与级别**。在现有 `src/Application/Web/src/feedback.ts` 统一管理反馈文案、视觉级别和无障碍属性。`loading` 表示进行中，用于刷新和生成等异步操作。开始新操作时替换旧反馈，结束时切换到相应级别或清空。异步响应只能更新其所属操作和区域，避免切换会话或提供商后显示过期结果。
 - **展示位置**。字段校验显示在字段旁，并用 `aria-describedby` 关联文案。表单提交、模型刷新和对话生成分别在各自区域展示。只有影响整个页面的故障才使用页面顶部横幅。每个区域保留一个当前操作反馈位置，减少重复播报。
 - **播报与焦点**。信息、成功和警告使用预先挂载的 `role="status"` 区域。需要立即处理的错误用 `role="alert"` 播报一次。对正在更新的内容区域设置 `aria-busy`，结束后清除。常规反馈保持当前焦点，提交校验失败时将焦点定位到首个无效字段。颜色搭配清晰文案，必要时辅以图标。
 - **确认与恢复**。删除会话、移除提供商、放弃未保存修改属于操作前确认，沿用现有确认流程，明确对象和后果。操作失败时提供适用的下一步，例如重试或检查连接配置。界面文案使用可读的错误信息，避免直接展示堆栈、密钥或上游响应原文。
@@ -180,24 +180,127 @@ dotnet run --project examples/Embedded -- "第一轮" "请总结上一轮"
 
 ## HTTP API
 
+`/api/settings` 下的端点仅接受本机回环请求。下表按域分组，路径参数沿用 ASP.NET Core 路由语法。
+
+设置与提供商：
+
 | 请求 | 用途 |
 | --- | --- |
 | `GET /api/settings/providers` | 查看提供商、模型和密钥配置状态 |
+| `GET /api/settings/provider-types` | 列出可用的提供商类型 |
+| `GET /api/settings/providers/{id}` | 读取单个提供商配置 |
+| `POST /api/settings/providers` | 新增提供商实例 |
+| `PUT /api/settings/providers/{id}` | 更新提供商实例 |
+| `DELETE /api/settings/providers/{id}` | 删除提供商实例 |
+| `POST /api/settings/providers/test` | 测试提供商的连接与凭据 |
+| `POST /api/settings/providers/discover` | 从上游发现可用模型 |
 | `GET /api/settings/providers/{id}/models` | 从上游获取指定提供商的模型和协议元数据 |
 | `PUT /api/settings/providers` | 保存提供商和模型目录 |
 | `PUT /api/settings/providers/{id}/credential` | 保存或移除提供商密钥 |
+| `GET /api/settings/tools` | 查看内置工具及可用状态 |
+| `GET /api/settings/tools/configuration` | 读取工具配置 |
+| `PUT /api/settings/tools/configuration` | 保存工具配置 |
+| `GET /api/settings/tools/mcp` | 列出托管 MCP 条目 |
+| `POST /api/settings/tools/mcp` | 新增托管 MCP 条目 |
+| `PUT /api/settings/tools/mcp/{id}` | 更新托管 MCP 条目 |
+| `POST /api/settings/tools/mcp/{id}/refresh` | 刷新托管 MCP 条目 |
+| `DELETE /api/settings/tools/mcp/{id}` | 删除托管 MCP 条目 |
+| `GET /api/settings/workspaces` | 列出工作区 |
+| `POST /api/settings/workspaces` | 添加工作区 |
+| `PUT /api/settings/workspaces` | 编辑工作区 |
+| `GET /api/settings/workspaces/validate-directory` | 校验目录是否可用 |
+| `GET /api/settings/workspaces/directories` | 浏览目录候选项 |
+
+模型与会话：
+
+| 请求 | 用途 |
+| --- | --- |
 | `GET /api/models` | 列出可选模型 |
-| `GET /api/sessions` | 按更新时间返回会话摘要 |
 | `GET /api/harnesses` | 列出 Harness、默认项及声明的工具范围 |
+| `GET /api/harness-components` | 列出可组合的 Harness 组件 |
+| `GET /api/workspaces` | 列出会话可选的工作区 |
+| `GET /api/sessions` | 按更新时间返回会话摘要，可按 `harnessId` 过滤 |
 | `POST /api/sessions` | 根据 `{ modelId, harnessId, title?, workspaceId? }` 创建会话 |
 | `GET /api/sessions/{id}` | 读取会话及已提交消息 |
 | `PATCH /api/sessions/{id}` | 根据 `{ title }` 重命名 |
 | `DELETE /api/sessions/{id}` | 删除会话 |
+| `PATCH /api/sessions/{id}/model` | 切换会话模型、推理强度或协议 |
+| `PATCH /api/sessions/{id}/workspace` | 更换或清除会话的工作区绑定 |
+| `PATCH /api/sessions/{id}/configuration` | 修改上下文预算或输出预留 |
+
+执行、上下文与交互：
+
+| 请求 | 用途 |
+| --- | --- |
 | `POST /api/sessions/{id}/turns` | 提交 `{ text, executionId }`，接受后返回 202 |
-| `POST /api/sessions/{id}/runs/{runId}/decision` | 提交 `{ id, revision, approved, executionId }` 继续审批后的执行 |
+| `POST /api/attachments` | 上传附件，按查询参数 `name` 命名并返回临时标识 |
 | `GET /api/sessions/{id}/execution` | 查询正在执行的任务 |
+| `GET /api/sessions/{id}/executions/{executionId}` | 查询指定执行的状态 |
 | `GET /api/sessions/{id}/executions/{executionId}/events?offset=0` | 订阅 SSE，可从已处理事件数继续 |
+| `POST /api/sessions/{id}/executions/{executionId}/steer` | 向正在执行的运行追加纠偏消息 |
 | `POST /api/sessions/{id}/executions/{executionId}/stop` | 显式停止指定执行 |
+| `POST /api/sessions/{id}/runs/{runId}/decision` | 提交 `{ id, revision, approved, executionId }` 继续审批后的执行 |
+| `POST /api/sessions/{id}/runs/{runId}/continue` | 继续暂停的运行 |
+| `GET /api/sessions/{id}/runs/{runId}/recovery` | 读取中断或结果未知时的恢复信息 |
+| `POST /api/sessions/{id}/runs/{runId}/reconcile` | 提交工具结果核对结论并继续 |
+| `GET /api/sessions/{id}/runs/{runId}/tools/{reference}/result` | 分页读取工具结果 |
+| `GET /api/sessions/{id}/runs/{runId}/interactions` | 列出待处理的交互与审批 |
+| `GET /api/sessions/{id}/runs/{runId}/interactions/{iid}` | 读取单个交互 |
+| `POST /api/sessions/{id}/runs/{runId}/interactions/{iid}/responses` | 提交回答或审批决定 |
+| `POST /api/sessions/{id}/runs/{runId}/interactions/{iid}/continue` | 重启后继续已记录决定的运行 |
+| `POST /api/sessions/{id}/runs/{runId}/interactions/{iid}/cancel?revision={revision}` | 取消待处理的交互 |
+| `GET /api/sessions/{id}/context` | 读取上下文基础快照 |
+| `PATCH /api/sessions/{id}/context/policy` | 保存自动压缩策略 |
+| `POST /api/sessions/{id}/context/compress` | 手动压缩上下文 |
+
+技能与注册表：
+
+| 请求 | 用途 |
+| --- | --- |
+| `GET /api/sessions/{id}/skills` | 列出会话可用技能 |
+| `POST /api/sessions/{id}/runs/{runId}/cancel?revision={revision}` | 取消暂停中的技能运行 |
+| `GET /api/skills` | 列出应用技能库 |
+| `GET /api/skills/libraries` | 读取应用技能来源 |
+| `POST /api/skills/refresh` | 重新扫描应用技能来源 |
+| `POST /api/skills` | 导入技能 |
+| `GET /api/skills/{id}` | 读取单个技能 |
+| `PUT /api/skills/{id}/state` | 启用或停用应用技能版本 |
+| `DELETE /api/skills/{id}` | 移除应用技能 |
+| `GET /api/workspaces/{workspace}/skills` | 列出工作区技能 |
+| `GET /api/workspaces/{workspace}/skills/libraries` | 读取工作区技能来源 |
+| `POST /api/workspaces/{workspace}/skills/refresh` | 重新扫描工作区技能来源 |
+| `GET /api/workspaces/{workspace}/skills/{id}` | 读取单个工作区技能 |
+| `PUT /api/workspaces/{workspace}/skills/{id}/state` | 启用或停用工作区技能版本 |
+| `GET /api/skill-registries` | 列出启用的技能注册表 |
+| `GET /api/skill-registries/{registryId}/search` | 搜索注册表中的技能 |
+| `GET /api/skill-registries/{registryId}/items` | 读取注册表条目 |
+| `POST /api/skill-registry-previews` | 生成注册表技能安装预览 |
+| `POST /api/skill-packages` | 安装已预览的注册表技能 |
+| `GET /api/skill-packages/{id}` | 读取已安装的注册表技能 |
+| `PUT /api/skill-packages/{id}/active` | 切换启用的注册表技能版本 |
+| `DELETE /api/skill-packages/{id}` | 移除注册表技能 |
+
+工作流、远端 Agent 与用量：
+
+| 请求 | 用途 |
+| --- | --- |
+| `GET /api/settings/workflows/agents` | 列出可参与工作流的 Agent |
+| `GET /api/settings/workflows/components` | 列出工作流组件 |
+| `POST /api/settings/workflows/tasks` | 创建任务编排 |
+| `POST /api/settings/workflows/delegate` | 提交委派 |
+| `POST /api/settings/workflows` | 用旧 JSON 数组创建步骤计划 |
+| `GET /api/settings/workflows/{id}` | 读取工作流详情 |
+| `POST /api/settings/workflows/{id}/actions` | 推进任务动作 |
+| `POST /api/settings/workflows/{id}/advance` | 按依赖推进步骤 |
+| `POST /api/settings/workflows/{id}/resume` | 继续暂停步骤 |
+| `GET /api/agents` | 列出完整远端 Agent 目录 |
+| `POST /api/sessions/{id}/remote/turns` | 向远端 Agent 会话提交消息 |
+| `POST /api/sessions/{id}/remote/runs/{runId}/refresh` | 按原标识刷新远端运行 |
+| `POST /api/sessions/{id}/remote/runs/{runId}/commands` | 向远端运行提交命令 |
+| `POST /api/sessions/{id}/remote/runs/{runId}/resolution` | 提交远端人工核对结论 |
+| `GET /api/usage` | 按时间、模型、提供商或会话聚合用量 |
+| `GET /api/usage/calls/{callId}` | 读取单次模型调用详情 |
+| `GET /api/sessions/{sessionId}/runs/{runId}` | 读取指定运行的用量与调用明细 |
 
 事件保留 `type` 和 `text`，运行时事件包含 `runId`。新增 `run_start` 和 `tool_start`，工具开始及结果事件带结构化 `execution`。同一会话只接受一个正在执行的生成或修改操作，冲突时返回 HTTP 409。浏览器停止或断开连接时，服务取消尚在运行的生成。成功的用户消息和助手回复一起写入会话文件。失败时本轮不进入后续模型的对话上下文，运行记录仍可通过会话详情的 `runs` 查询。
 
@@ -257,7 +360,7 @@ Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮�
 
 - 单轮循环达到工具预算后调用模型收尾，收尾请求不声明工具。模型结束时以最后一次无工具调用的输出为答复，之前的文本继续作为流式进度展示。
 - 新预设会话保存定义快照。定义支持版本、必需工具和阶段输入来源。自定义阶段省略 `InputsFromStages` 时读取所有已完成阶段，显式传入空列表时跳过阶段交接。预设可设置 `ReplayToolMessages`，将上一轮最终阶段的工具消息用于后续模型调用。旧会话在首次执行时保存当前定义。
-- Server 默认审批 `workspace_edit`。聊天页面显示待执行参数。嵌入宿主用 `requiresApproval` 提供策略，并用 `DecideAsync` 恢复运行。服务配置 `Agent:Approval:RequireWorkspaceEdit=false` 可关闭其默认策略。
+- Server 默认审批托管 MCP 工具、`workspace_command` 与 `workspace_edit`。托管 MCP 工具与 `workspace_command` 始终需要审批；`Agent:Approval:RequireWorkspaceEdit=false` 仅关闭 `workspace_edit` 的默认审批。聊天页面显示待执行参数。嵌入宿主用 `requiresApproval` 提供策略，并用 `DecideAsync` 恢复运行。
 - 流中收到 `approval_required` 后，本次流结束。用 `GET /api/sessions/{id}/runs/{runId}` 获取 `approvalId` 和 `revision`，向同一路径追加 `/decision` 并提交 `POST`。JSON 请求体为 `{ "id": "<approvalId>", "revision": 1, "approved": true }`。批准或拒绝继续同一 Run，并通过 SSE 返回结果或下一项审批。
 - 等待审批可跨进程重启恢复，文件存储继续按单实例独占写入。相同决定可重复提交，冲突决定返回 409。执行中断且工具结果无法确认时，进入待核对状态；SDK/API/Web 可保存“已生效/未生效”和依据后继续原 Run，原工具不自动重放，详见[工具结果核对说明](docs/tool-result-reconciliation.md)。
 

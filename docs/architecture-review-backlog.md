@@ -2,7 +2,7 @@
 
 日期：2026-12-16 创建，2026-12-17 起改为单会话逐项推进。来源：一次只读架构评审（对照 Microsoft Agent Framework / Microsoft.Extensions.AI / Semantic Kernel）。
 
-执行方式：单会话串行推进，一次一项，不再使用 Orca 编排任务（编排 Run 与 17 个任务已于 2026-12-17 移除）。基线：`master` 213b559（`feat: 支持应用与工作区 Skills 管理…`）。本文件是唯一任务列表，完成一项即勾选并回填证据。
+执行方式：单会话串行推进，一次一项，不再使用 Orca 编排任务（编排 Run 与 17 个任务已于 2026-12-17 移除）。基线：`master`（2026-12-17 已合并至 `f681dec`：第三方技能目录与 Registry 管理）。本文件是唯一任务列表，完成一项即勾选并回填证据。
 
 约定：与[底层扩展能力改造计划](extension-roadmap.md)一致——状态字符串、公开事件名与错误文案在改造期间禁止顺手修改，它们被契约测试与 Server 断言文本耦合。
 
@@ -11,7 +11,7 @@
 | 编号 | 改进项 | 优先级 | 规模 | 状态 |
 | --- | --- | --- | --- | --- |
 | AR-12 | 补全依赖守护断言 | P0 | 极小 | ✅ 已完成 |
-| AR-13 | 修正 README 漂移 | P0 | 极小 | 待办 |
+| AR-13 | 修正 README 漂移 | P0 | 极小 | ✅ 已完成 |
 | AR-14 | 修复测试工程边界 | P0 | 小 | 待办 |
 | AR-03 | `AgentApi` 按端点域拆分 | P1 | 小-中 | 待办 |
 | AR-04 | `ProviderSettings` 按域拆分 | P1 | 小-中 | 待办 |
@@ -73,22 +73,22 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 - 反向验证：临时给 `Harness` 加 `Orchestration` 引用后守护失败并报 `MinGo.Agents.Harness references MinGo.Agents.Orchestration, which is not an allowed dependency.`（退出码 -532462766），撤回后复测通过。
 - 守护首次运行时即发现 `Embedded` 未声明新增的 `Skills` 依赖，矩阵按 `master` 实际边补齐。
 
-### AR-13 修正 README 漂移
+### AR-13 修正 README 漂移 ✅
 
-现状：README 与实现仍有漂移。逐条复核 `master` 后的有效项：
+完成内容（基线已合并主线 `f681dec`，含第三方技能目录与 Registry 管理）：
 
-| 编号 | 漂移 | 状态 |
+| 编号 | 漂移 | 处理 |
 | --- | --- | --- |
-| D1 | 默认会话目录 | ✅ 已修复（README 现写 `data/harness-sessions`） |
-| D2 | 前端反馈脚本写 `src/Application/Web/src/feedback.js`，实际为 `src/Application/Web/src/feedback.ts`（README:118） | 待修 |
-| D3 | HTTP API 表遗漏端点（per-provider CRUD、provider-types、workspaces、tools、mcp、workflows、attachments、agents+remote、usage、runs/{rid}、context、interactions、recovery、reconcile、continue、steer，以及 `master` 新增的 skills 端点） | 待修 |
-| D4 | 预设工具表 | ✅ 已修复（README 已含 `request_user_input`） |
-| D5 | 默认审批范围描述窄于代码（代码还强制 MCP 托管工具与命令工具审批） | 待修 |
-| D6 | `docs/core-refactoring.md` 依赖图缺 `Providers.ExtensionsAI → Core` 边（该文件当前完全没有 `ExtensionsAI` 字样） | 待修 |
+| D1 | 默认会话目录 | ✅ 主线已修复（README 现写 `data/harness-sessions`） |
+| D2 | 前端反馈脚本写成 `feedback.js` | 改为 `src/Application/Web/src/feedback.ts`（README:118） |
+| D3 | HTTP API 表遗漏端点 | 重写为五组表：设置与提供商、模型与会话、执行/上下文与交互、技能与注册表、工作流/远端 Agent 与用量；共 95 个端点行，逐条对照 `src/Application/Server` 下全部 `Map*` 调用（97 个映射，其余 2 个为 `/settings` 与 `/settings.html` 重定向），覆盖主线新增的 `SkillApi`、`SkillManagementApi`、`RegistryApi`、`RegistryPackages` 端点 |
+| D4 | 预设工具表漏 `request_user_input` | ✅ 主线已修复 |
+| D5 | 默认审批范围描述窄于代码 | 改为：托管 MCP 工具、`workspace_command` 始终需要审批，`Agent:Approval:RequireWorkspaceEdit=false` 仅关闭 `workspace_edit` 的默认审批（对照 `Program.cs:113-114` 与 `AgentOptions.cs:48`） |
+| D6 | `docs/core-refactoring.md` 依赖图缺边 | 按 `master` 当前直接引用重画：补 `Providers.ExtensionsAI → Core`、`Skills → Harness.Abstractions`、`Server/Embedded → Skills`，以及 AR-12 显式化的 `Harness → Core`、`Hosting → Core/Harness.Abstractions`、`Harness.Sqlite → Core`；并注明由 `DependencyGuard` 守护 |
+
+证据：`git diff --stat` 只改 `README.md`（+111/-）与 `docs/core-refactoring.md`；构建保持 0 警告 0 错误。
 
 约束：只改文档；每个端点以源码路由为准，不臆造。
-
-验收：逐条给出 README 行号与源码对照；构建保持 0 警告。
 
 ### AR-14 修复测试工程边界
 
@@ -253,4 +253,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | 编号 | 状态 | 记录 |
 | --- | --- | --- |
 | AR-12 | 已完成（2026-12-17） | 新增 `tests/CoreContracts/DependencyGuard.cs`；13 条分层规则 + 运行时引用一致性；构建 0 警告 0 错误；契约套件退出码 0；反向验证（临时加越界引用）如期失败并撤回 |
-| AR-13 ～ AR-17 | 未开始 | — |
+| AR-13 | 已完成（2026-12-17） | 修正 `feedback.ts` 引用；HTTP API 表重写为 5 组共 95 个端点行；审批范围对齐 `Program.cs:113-114`；`core-refactoring.md` 依赖图补齐 `Providers.ExtensionsAI`、`Skills` 与 AR-12 显式化直接引用；已合并主线 `f681dec` 后执行 |
+| AR-14 ～ AR-17 | 未开始 | — |

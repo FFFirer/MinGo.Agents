@@ -11,23 +11,31 @@
 ```mermaid
 flowchart TD
     Server --> Hosting
+    Server --> Skills
     Server --> Providers
     Server --> Tools
     Server --> Orchestration
     Server --> Harness.Sqlite
     Embedded --> Hosting
     Embedded --> Providers
+    Embedded --> Skills
     Hosting --> Harness
+    Hosting --> Harness.Abstractions
     Hosting --> Invocation
+    Hosting --> Core
+    Harness --> Core
     Harness --> Harness.Abstractions
+    Harness.Sqlite --> Core
     Harness.Sqlite --> Harness.Abstractions
     Harness.Abstractions --> Core
+    Skills --> Harness.Abstractions
     Providers --> Core
+    Providers.ExtensionsAI --> Core
     Tools --> Core
     Orchestration --> Invocation
 ```
 
-Invocation 无其他 MinGo 项目依赖。Orchestration 的执行只依赖 Invocation，不要求本地 Harness、HTTP 服务或 SQLite。Harness 不再携带 SQLite 包。图中列出直接项目引用；工具和模型的实现由宿主注入。
+Invocation 与 Core 无其他 MinGo 项目依赖。Orchestration 的执行只依赖 Invocation，不要求本地 Harness、HTTP 服务或 SQLite。Providers.ExtensionsAI 与 Tools 只依赖 Core，Skills 只依赖 Harness.Abstractions。Harness 不再携带 SQLite 包。图中列出直接项目引用；工具和模型的实现由宿主注入。这张直接引用矩阵与运行时引用一致性由 `tests/CoreContracts/DependencyGuard.cs` 守护。
 
 ## 逐项改造方向与原因
 
