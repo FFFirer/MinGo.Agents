@@ -17,7 +17,7 @@ internal static class SessionContextContracts
         Console.WriteLine("Session context: persisted summary, preserved transcript, next-request replay, atomic failure and concurrent exclusion");
     }
 
-    private static AgentRuntime Runtime(ISessionStore store, IModelProvider provider) => new(store,
+    private static AgentRuntime Runtime(ISessionStore store, IModelProvider provider) => AgentRuntime.CreateDirect(store,
         [new("fake", provider)], [new("fake", "fake", "fake")], tools: [],
         harnesses: [new("general", "General", "keep project rules", [], 0)]);
 

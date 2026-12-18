@@ -164,8 +164,9 @@ var directory = Path.Combine(Path.GetTempPath(), "mingo-contract-" + Guid.NewGui
 try
 {
     var memory = new InMemorySessionStore();
+    var fileSessions = new SemaphoreSlim(1);
     await VerifyHarnessContracts("memory", () => memory);
-    await VerifyHarnessContracts("JSON", () => new FileSessionStore(directory));
+    await VerifyHarnessContracts("JSON", () => new FileSessionStore(directory, fileSessions));
     await VerifyHarnessContracts("SQLite", () => new SqliteSessionStore(Path.Combine(directory, "contracts.db")));
     await VerifyLegacyJson();
     await VerifySqliteImport();
@@ -183,7 +184,7 @@ async Task VerifyHosting()
 {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     var provider = new BlockingProvider();
-    var runtime = new AgentRuntime(new InMemorySessionStore(), [new("fake", provider), new("other", provider)],
+    var runtime = AgentRuntime.CreateDirect(new InMemorySessionStore(), [new("fake", provider), new("other", provider)],
         [new("fake", "fake", "fake"), new("other", "other", "other")], options: new() { Admission = new(2, 1, new Dictionary<string, int>()) },
         harnesses: [new("general", "General", "", [], 2)]);
     var host = new RunHost(runtime, timeout.Token);
@@ -619,7 +620,7 @@ static AgentSession NewSession() => new(Guid.NewGuid(), "initial", "fake", DateT
 };
 
 static AgentRuntime CreateRuntime(ISessionStore store, ScriptedProvider provider, AgentTool countedTool) =>
-    new(store, [new("fake", provider)], [new("fake", "fake", "fake")], tools: [countedTool],
+    AgentRuntime.CreateDirect(store, [new("fake", provider)], [new("fake", "fake", "fake")], tools: [countedTool],
         harnesses: [NewSession().Plan], options: new() { RequiresApproval = _ => true });
 
 static async Task<List<AgentEvent>> Collect(IAsyncEnumerable<AgentEvent> events)

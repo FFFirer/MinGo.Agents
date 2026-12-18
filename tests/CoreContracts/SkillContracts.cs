@@ -238,7 +238,7 @@ internal static class SkillContracts
     {
         var provider = new Probe();
         var source = new Source();
-        var runtime = new AgentRuntime(new InMemorySessionStore(), [new("probe", provider)], [new("probe", "probe", "test")],
+        var runtime = AgentRuntime.CreateDirect(new InMemorySessionStore(), [new("probe", provider)], [new("probe", "probe", "test")],
             [], [new("chat", "Chat", "Host", [], 0)], new() { Skills = source });
         var session = await runtime.CreateAsync("probe", null, "chat");
         var host = new RunHost(runtime);
@@ -295,7 +295,7 @@ internal static class SkillContracts
         var identity = "root-a";
         var tool = new AgentTool(new("effect", "Count", JsonSerializer.SerializeToElement(new { type = "object" })),
             (_, _) => { effects++; return ValueTask.FromResult("counted"); });
-        AgentRuntime Build(ISkillSource? catalog, string policy = "one") => new(open(), [new("probe", provider)],
+        AgentRuntime Build(ISkillSource? catalog, string policy = "one") => AgentRuntime.CreateDirect(open(), [new("probe", provider)],
             [new("probe", "probe", "test")], [tool], [new("review", "Review", "Host", ["effect"], 1)], new()
             {
                 Skills = catalog, AllowSkill = (_, _) => authorized, RequiresApproval = _ => true,

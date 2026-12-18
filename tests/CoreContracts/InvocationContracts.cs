@@ -38,7 +38,7 @@ internal static class InvocationContracts
         var storePath = Path.Combine(directory, "sessions");
         var store = new FileSessionStore(storePath);
         var plan = new HarnessDefinition("general", "General", "", ["utc_time"], 2);
-        AgentRuntime CreateRuntime(ISessionStore sessions) => new(sessions,
+        AgentRuntime CreateRuntime(ISessionStore sessions) => AgentRuntime.CreateDirect(sessions,
             [new("fake", provider), new("blocking", blocking)],
             [new("fake", "fake", "fake"), new("blocking", "blocking", "blocking")],
             tools: [tool], harnesses: [plan]);

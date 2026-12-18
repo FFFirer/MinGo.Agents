@@ -26,7 +26,7 @@ var skills = Environment.GetEnvironmentVariable("MINGO_ENABLE_MEETING_NOTES_SKIL
     ? new InlineSkillSource([new("meeting-notes", "Summarize meeting notes.",
         "Organize notes into Summary, Decisions, and Action Items. Mark missing owners and due dates as To confirm.")])
     : null;
-var agent = new AgentRuntime(store, [new ModelProviderRegistration("compatible", provider)],
+var agent = AgentRuntime.CreateDirect(store, [new ModelProviderRegistration("compatible", provider)],
     [new AgentModel(model, "compatible", model)],
     tools: [AgentTool.UtcTime, hostTool],
     harnesses: [new HarnessDefinition("embedded", "Embedded", "", ["utc_time", "host_name"], 8)],

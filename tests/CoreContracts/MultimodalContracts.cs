@@ -33,7 +33,7 @@ internal static class MultimodalContracts
             if (parts.GetArrayLength() != 4) throw new Exception("Attachment content blocks missing: " + protocol);
             var folder = Path.Combine(Path.GetTempPath(), "mingo-media-" + Guid.NewGuid().ToString("N"));
             try {
-                AgentRuntime Runtime() => new(new FileSessionStore(folder), [new ModelProviderRegistration("test", provider)],
+                AgentRuntime Runtime() => AgentRuntime.CreateDirect(new FileSessionStore(folder), [new ModelProviderRegistration("test", provider)],
                     [new("model", "test", "model")], tools: [], harnesses: [new("general", "General", "", [], 0)]);
                 var runtime = Runtime(); var session = await runtime.CreateAsync("model", null, "general");
                 await foreach (var _ in runtime.RunWithAttachmentsAsync(session.Id, "", [image, text])) { }

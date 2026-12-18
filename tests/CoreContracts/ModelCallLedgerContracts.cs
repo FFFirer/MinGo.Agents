@@ -26,9 +26,10 @@ internal static class ModelCallLedgerContracts
             {
                 var folder = Path.Combine(root, backend); Directory.CreateDirectory(folder);
                 var memorySessions = new InMemorySessionStore(); var memoryLedger = new InMemoryModelCallStore();
+                var fileSessions = new SemaphoreSlim(1); var fileLedger = new SemaphoreSlim(1);
                 ISessionStore Sessions() => backend == "memory" ? memorySessions : backend == "json"
-                    ? new FileSessionStore(Path.Combine(folder, "sessions")) : new SqliteSessionStore(Path.Combine(folder, "sessions.db"));
-                IModelCallStore Ledger() => backend == "memory" ? memoryLedger : OpenLedger(backend, folder);
+                    ? new FileSessionStore(Path.Combine(folder, "sessions"), fileSessions) : new SqliteSessionStore(Path.Combine(folder, "sessions.db"));
+                IModelCallStore Ledger() => backend == "memory" ? memoryLedger : OpenLedger(backend, folder, fileLedger);
                 await HistoryFailure(Sessions, Ledger);
                 await StagesCompressionCancellation(Sessions, Ledger);
                 await WriteFailure(Sessions, Ledger);
@@ -39,8 +40,8 @@ internal static class ModelCallLedgerContracts
         }
         finally { Directory.Delete(root, true); }
     }
-    private static IModelCallStore OpenLedger(string backend, string folder) => backend == "json"
-        ? new FileModelCallStore(Path.Combine(folder, "ledger")) : new SqliteModelCallStore(Path.Combine(folder, "sessions.db"));
+    private static IModelCallStore OpenLedger(string backend, string folder, SemaphoreSlim? gate = null) => backend == "json"
+        ? new FileModelCallStore(Path.Combine(folder, "ledger"), gate) : new SqliteModelCallStore(Path.Combine(folder, "sessions.db"));
 
     private static async Task HistoryFailure(Func<ISessionStore> sessions, Func<IModelCallStore> ledger)
     {

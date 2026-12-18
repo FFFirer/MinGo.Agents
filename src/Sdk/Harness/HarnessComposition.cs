@@ -21,7 +21,6 @@ internal sealed class HarnessComposition(
     IToolAuthorizer[]? authorizers = null, IToolResultProjector[]? projectors = null,
     ITextFilter[]? filters = null, IHarnessObserver[]? observers = null, Action<string>? diagnostic = null)
 {
-    internal static HarnessComposition Empty { get; } = new([], [], [], "");
     internal string Identity { get; } = identity;
 
     internal async ValueTask<Scope> OpenAsync()

@@ -9,6 +9,7 @@ public sealed class AgentRuntime
     private readonly RuntimeRegistrations registrations;
     private readonly SessionOperations operations = new();
     private readonly HarnessOptions options;
+    private readonly HarnessComposition composition;
     private readonly SemaphoreSlim ledgerInitialization = new(1);
     private bool ledgerInitialized;
     private readonly Dictionary<string, AgentRuntime> profileRuntimes = new(StringComparer.Ordinal);
@@ -41,11 +42,19 @@ public sealed class AgentRuntime
         return entries.Concat(snapshots).DistinctBy(entry => entry.Call.Id).ToArray();
     }
 
-    public AgentRuntime(ISessionStore store, IEnumerable<ModelProviderRegistration> providers,
+    /// <summary>Creates a direct runtime without a middleware/policy composition. Hosts relying on builder-registered
+    /// policies or approval composition must construct through <see cref="HarnessBuilder"/>.</summary>
+    public static AgentRuntime CreateDirect(ISessionStore store, IEnumerable<ModelProviderRegistration> providers,
         IEnumerable<AgentModel> models, IEnumerable<AgentTool>? tools = null,
-        IEnumerable<HarnessDefinition>? harnesses = null, HarnessOptions? options = null)
+        IEnumerable<HarnessDefinition>? harnesses = null, HarnessOptions? options = null) =>
+        new(store, providers, models, tools, harnesses, options, new HarnessComposition([], [], [], ""));
+
+    internal AgentRuntime(ISessionStore store, IEnumerable<ModelProviderRegistration> providers,
+        IEnumerable<AgentModel> models, IEnumerable<AgentTool>? tools,
+        IEnumerable<HarnessDefinition>? harnesses, HarnessOptions? options, HarnessComposition composition)
     {
         this.store = store;
+        this.composition = composition;
         this.options = (options ?? new()) with { ModelCalls = options?.ModelCalls ?? new InMemoryModelCallStore(),
             CallbackIdentityAliases = HarnessCallbackIdentity.Freeze(options?.CallbackIdentityAliases) };
         registrations = new(providers, models, tools ?? [AgentTool.UtcTime], harnesses ?? []);
@@ -62,7 +71,7 @@ public sealed class AgentRuntime
     internal HarnessOptions Options => options;
     internal IReadOnlyDictionary<string, AgentRuntime> ProfileRuntimes => profileRuntimes;
 
-    internal HarnessComposition Composition { get; init; } = HarnessComposition.Empty;
+    internal HarnessComposition Composition => composition;
     public string? DefaultHarnessId { get; private set; }
 
     public void SetModelCatalog(AgentModelCatalog next)
@@ -165,7 +174,7 @@ public sealed class AgentRuntime
     public IAsyncEnumerable<AgentEvent> RunAsync(Guid id, string prompt, string? taskId,
         CancellationToken ct = default) => Execute(new(id, null, prompt) { TaskId = taskId }, ct);
 
-    internal IReadOnlyList<SkillDescriptor> ListSkills(AgentSession session)
+    public IReadOnlyList<SkillDescriptor> ListSkills(AgentSession session)
     {
         if (session.Remote is not null) return [];
         var effective = ForPlan(session.Plan);
@@ -177,7 +186,7 @@ public sealed class AgentRuntime
         Execute(new(input.SessionId, null, input.Prompt) { ExpectedSessionRevision = input.ExpectedRevision,
             Attachments = input.Attachments.ToArray(), TaskId = input.TaskId, Skill = input.Skill }, ct);
 
-    internal IAsyncEnumerable<AgentEvent> RunTurnAsync(HarnessRunRequest request, CancellationToken ct) => Execute(request, ct);
+    public IAsyncEnumerable<AgentEvent> RunTurnAsync(HarnessRunRequest request, CancellationToken ct) => Execute(request, ct);
 
     public IAsyncEnumerable<AgentEvent> DecideAsync(Guid id, Guid runId, ApprovalDecision decision,
         CancellationToken ct = default) => Execute(new(id, runId, null) { Decision = decision }, ct);
@@ -188,7 +197,7 @@ public sealed class AgentRuntime
     public IAsyncEnumerable<AgentEvent> ContinueAsync(RunResumeInput input, CancellationToken ct = default) =>
         Execute(new(input.SessionId, input.RunId, null) { Revision = input.Revision }, ct);
 
-    internal IAsyncEnumerable<AgentEvent> InvokeAsync(Guid sessionId, Guid invocationId, string? prompt,
+    public IAsyncEnumerable<AgentEvent> InvokeAsync(Guid sessionId, Guid invocationId, string? prompt,
         Guid? runId, int? revision, CancellationToken ct, string? taskId = null) =>
         Execute(new(sessionId, runId, prompt) { Revision = revision, InvocationId = invocationId, TaskId = taskId }, ct);
 

@@ -31,7 +31,7 @@ internal static class ContextContracts
         foreach (var window in new[] { 8000, 16000, 64000, 1000000 })
         {
             var provider = new WindowProbe();
-            var runtime = new AgentRuntime(new InMemorySessionStore(), [new("fake", provider)], [new("fake", "fake", "fake")],
+            var runtime = AgentRuntime.CreateDirect(new InMemorySessionStore(), [new("fake", provider)], [new("fake", "fake", "fake")],
                 tools: [], harnesses: [new("general", "General", "rules", [], 0)]);
             var session = await runtime.CreateAsync("fake", null, "general");
             var configured = (await runtime.ConfigureContextWindowAsync(session.Id, window))!;
@@ -100,7 +100,7 @@ internal static class ContextContracts
         var folder = Path.Combine(Path.GetTempPath(), "mingo-context-" + Guid.NewGuid().ToString("N"));
         try
         {
-            AgentRuntime Runtime() => new(new FileSessionStore(folder), [new("fake", new Probe([new("assistant", "ok")]))],
+            AgentRuntime Runtime() => AgentRuntime.CreateDirect(new FileSessionStore(folder), [new("fake", new Probe([new("assistant", "ok")]))],
                 [new("fake", "fake", "fake")], tools: [], harnesses: [new("general", "General", "", [], 0)]);
             var runtime = Runtime();
             var session = await runtime.CreateAsync("fake", null, "general");
@@ -115,7 +115,7 @@ internal static class ContextContracts
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
         var switchStore = new InMemorySessionStore();
-        var switching = new AgentRuntime(switchStore, [new("fake", new Probe([new("assistant", "ok")]))],
+        var switching = AgentRuntime.CreateDirect(switchStore, [new("fake", new Probe([new("assistant", "ok")]))],
             [new("a", "fake", "a") { ReasoningEfforts = ["high"] }, new("b", "fake", "b")],
             tools: [], harnesses: [new("general", "General", "", [], 0)]);
         var switchSession = await switching.CreateAsync("a", null, "general", reasoningEffort: "high");
@@ -138,7 +138,7 @@ internal static class ContextContracts
         foreach (var mode in new[] { "unbound", "disabled", "enabled", "restored" })
         {
             var workspaceProvider = new Probe([new("assistant", "") { Calls = [new("workspace", "workspace_read", "{}")] }, new("assistant", "ok")]);
-            var workspaceRuntime = new AgentRuntime(new InMemorySessionStore(), [new("fake", workspaceProvider)], [new("a", "fake", "a")],
+            var workspaceRuntime = AgentRuntime.CreateDirect(new InMemorySessionStore(), [new("fake", workspaceProvider)], [new("a", "fake", "a")],
                 tools: [], harnesses: [new("coding", "Coding", "", ["workspace_read"], 2)],
                 options: new() { WorkspaceTools = id => id == workspaceId && mode != "disabled" ? [workspaceTool] : [] });
             var ws = await workspaceRuntime.CreateAsync("a", null, "coding", mode == "unbound" ? null : workspaceId);
@@ -149,7 +149,7 @@ internal static class ContextContracts
         Require(workspaceCalls == 2, "Unavailable workspace tool executed.");
 
         var blocking = new BlockingModel();
-        var busyRuntime = new AgentRuntime(new InMemorySessionStore(), [new("fake", blocking)],
+        var busyRuntime = AgentRuntime.CreateDirect(new InMemorySessionStore(), [new("fake", blocking)],
             [new("a", "fake", "a"), new("b", "fake", "b")], tools: [], harnesses: [new("general", "General", "", [], 0)]);
         var busySession = await busyRuntime.CreateAsync("a", null, "general");
         var activeRun = Task.Run(() => Drain(busyRuntime.RunAsync(busySession.Id, "hold")));

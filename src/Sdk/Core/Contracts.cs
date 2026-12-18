@@ -4,7 +4,8 @@ public sealed record AgentMessage(string Role, string Text, ToolCall? Call = nul
 {
     public IReadOnlyList<AgentAttachment> Attachments { get; init; } = [];
     public IReadOnlyList<ToolCall>? Calls { get; init; }
-    internal IReadOnlyList<ToolCall> ToolCalls => Calls ?? (Call is { } call ? [call] : []);
+    /// <summary>Tool calls carried by this message, covering both the single-call and multi-call representations.</summary>
+    public IReadOnlyList<ToolCall> ToolCalls => Calls ?? (Call is { } call ? [call] : []);
     public bool ToolError { get; init; }
     public string? ResultReference { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]

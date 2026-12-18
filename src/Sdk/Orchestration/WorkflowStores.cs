@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace MinGo.Agents.Orchestration;
@@ -48,18 +47,17 @@ public sealed class InMemoryWorkflowStore : IWorkflowStore
     }
 }
 
-/// <summary>Atomic file snapshots with revision checks shared by store instances in this process.</summary>
+/// <summary>Atomic file snapshots with optimistic revision checks. A directory has one owning host process; store instances
+/// sharing a directory must share the injected gate to serialize commits, while other instances or processes are not coordinated.</summary>
 public sealed class FileWorkflowStore : IWorkflowStore
 {
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates =
-        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly string directory;
     private readonly SemaphoreSlim gate;
 
-    public FileWorkflowStore(string directory)
+    public FileWorkflowStore(string directory, SemaphoreSlim? gate = null)
     {
         this.directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        gate = Gates.GetOrAdd(this.directory, _ => new(1));
+        this.gate = gate ?? new(1);
     }
 
     public async Task<WorkflowSnapshot?> GetAsync(Guid id, CancellationToken ct)

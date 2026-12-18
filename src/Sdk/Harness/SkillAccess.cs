@@ -2,8 +2,8 @@ using MinGo.Agents.Core;
 
 namespace MinGo.Agents.Harness;
 
-internal sealed class SkillAccessException(string code) : AgentExecutionException(code);
-internal sealed class DuplicateTurnException() : AgentExecutionException("execution_already_accepted");
+public sealed class SkillAccessException(string code) : AgentExecutionException(code);
+public sealed class DuplicateTurnException() : AgentExecutionException("execution_already_accepted");
 
 internal static class SkillAccess
 {

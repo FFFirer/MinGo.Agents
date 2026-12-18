@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace MinGo.Agents.Harness;
@@ -20,18 +19,17 @@ public sealed class InMemoryModelCallStore : IModelCallStore
     }
 }
 
-/// <summary>One atomic, flushed snapshot per call. A directory has one owning host process.</summary>
+/// <summary>One atomic, flushed snapshot per call. A directory has one owning host process; store instances sharing a
+/// directory must share the injected gate to serialize access, while other instances or processes are not coordinated.</summary>
 public sealed class FileModelCallStore : IModelCallStore
 {
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(OperatingSystem.IsWindows()
-        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly string directory;
     private readonly SemaphoreSlim gate;
-    public FileModelCallStore(string directory)
+    public FileModelCallStore(string directory, SemaphoreSlim? gate = null)
     {
         this.directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         Directory.CreateDirectory(this.directory);
-        gate = Gates.GetOrAdd(this.directory, _ => new(1));
+        this.gate = gate ?? new(1);
     }
     public async Task<ModelCallEntry[]> ListAsync(Guid? sessionId = null, CancellationToken ct = default)
     {

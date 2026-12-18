@@ -1,21 +1,19 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace MinGo.Agents.Harness;
 
+/// <summary>Atomic file snapshots with optimistic revision checks. A directory has one owning host process; store instances
+/// sharing a directory must share the injected gate to serialize commits, while other instances or processes are not coordinated.</summary>
 public sealed class FileSessionStore : ISessionStore
 {
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates =
-        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-
     private readonly string directory;
     private readonly SemaphoreSlim gate;
 
-    public FileSessionStore(string directory)
+    public FileSessionStore(string directory, SemaphoreSlim? gate = null)
     {
         this.directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(this.directory);
-        gate = Gates.GetOrAdd(Path.TrimEndingDirectorySeparator(this.directory), _ => new(1));
+        this.gate = gate ?? new(1);
     }
 
     public async Task<AgentSession[]> ListAsync(CancellationToken ct)

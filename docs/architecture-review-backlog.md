@@ -22,7 +22,7 @@
 | AR-08 | 供应商注册表注入化 | P2 | 小 | ✅ 已完成 |
 | AR-06 | 工具语义元数据化 | P2 | 小 | 待办 |
 | AR-07 | 组合指纹配置化 | P2 | 小 | 待办 |
-| AR-09 | 静态状态收敛 | P2 | 小 | 待办 |
+| AR-09 | 静态状态收敛 | P2 | 小 | ✅ 已完成 |
 | AR-10 | 运行时注册表原子改写 | P2 | 小 | 待办 |
 | AR-11 | 读时投影语义显式化 | P2 | 小 | 待办 |
 | AR-16 | AIFunction / IChatClient 双向适配 | P3 | 大 | 待办 |
@@ -282,13 +282,24 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 
 验收：恢复时的组合哈希校验用例通过；重命名或调整构建顺序不再改变指纹值。
 
-### AR-09 静态状态收敛
+### AR-09 静态状态收敛 ✅
 
-现状：`FileSessionStore.Gates`、`FileWorkflowStore.Gates`、`FileModelCallStore.Gates` 三处进程级静态锁；`HarnessComposition.Empty` 静态默认（直构 `AgentRuntime` 时静默失去全部中间件与策略）；`MinGo.Agents.Core.csproj` 与 `MinGo.Agents.Harness.csproj` 的 `InternalsVisibleTo` 表明抽象有漏（`AgentMessage.ToolCalls` 被跨程序集消费）。
+完成内容：
 
-改动：静态锁改为实例级锁服务（跨进程限制写进类型文档）；组合默认值改为显式必填或显式空组合；收窄 `InternalsVisibleTo`。
+1. **文件存储锁实例化**：删除 `FileSessionStore`、`FileModelCallStore`、`FileWorkflowStore` 的静态 `Gates` 字典。三个存储改为实例级 `SemaphoreSlim`，并提供可选构造参数 `SemaphoreSlim? gate = null`，需要跨存储实例串行提交的调用方（以及并发契约测试）显式共享同一个 gate；类型文档写明单宿主进程内单目录独占、未共享 gate 的其它实例或跨进程不协调。`ModelCallLedgerContracts` 与 `Program.cs` 的 JSON 会话契约改为每目录共享一个门对象。
+2. **组合默认值显式化**：删除 `HarnessComposition.Empty` 静态默认与 `AgentRuntime` 可静默落空的 `Composition` 初始化器。`AgentRuntime` 构造改为 `internal` 并要求传入 `HarnessComposition`；新增公开工厂 `AgentRuntime.CreateDirect(...)` 传达“显式空组合、无中间件/策略流水线”的语义；`HarnessBuilder.Build` 通过构造函数传入组合。`examples/Embedded` 与契约测试中直接构造改用 `AgentRuntime.CreateDirect`。
+3. **收窄 InternalsVisibleTo**：
+   - `AgentMessage.ToolCalls` 由 `internal` 提升为公开既有属性（补充文档），删除 `MinGo.Agents.Core.csproj` 对 Providers 的 `InternalsVisibleTo`。
+   - 删除 `MinGo.Agents.Harness.csproj` 对 Hosting 的 `InternalsVisibleTo`；将 Hosting 实际消费的成员提升为公开契约：`AgentRuntime.ListSkills`、`AgentRuntime.RunTurnAsync`、`AgentRuntime.InvokeAsync`、`HarnessRunRequest.TurnExecutionId` 以及 `SkillAccessException`、`DuplicateTurnException`（Hosting 需要按错误码映射）。
+   - 仅保留测试项目 `CoreContracts` 对 Harness 的可见性（用于内部 `RunStatusTransitions` 与 `TurnAdmission` 契约测试），并在 csproj 注释说明用途。
 
-验收：并发契约用例通过；不再需要 `InternalsVisibleTo` 的内部成员改为公开契约或下沉。
+证据：
+
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0（含并发提交、修订冲突、并发用量账本、中断恢复等并发契约）。
+- `dotnet run --project tests/RegistryContracts -c Release` → 退出码 0。
+- `python tests/ServerSmoke/smoke.py`、`interaction_smoke.py`、`skills_smoke.py` → 退出码 0。
+- 生产项目 csproj 中已无跨生产程序集的 `InternalsVisibleTo`。
 
 ### AR-10 运行时注册表原子改写
 
@@ -342,4 +353,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-15 | 已完成（2026-12-18） | 新增 ModelProviderCapabilities/ModelResponseObservation；ChatClient 桥接改为显式降级与统一去重；SelectRoute 默认返回 null 显式不支持；InvocationCapabilities 分组视图保持扁平 JSON 与 Query=false 契约；新增 SemanticsContracts；构建 0 警告，CoreContracts、smoke 与 provider_expansion 冒烟通过（remote_agents 冒烟为改造前既有失败） |
 | AR-05 | 已完成（2026-12-18） | ISupplierAdapter/SupplierAdapter 增加能力声明与校验钩子，内置适配器各自声明；通用工厂、目录构建与模型解析不再按类型/ID/主机特判；新增 SupplierContracts（含自定义适配器注册/构建/发现/调用）；构建 0 警告，CoreContracts、smoke、provider_expansion 冒烟通过 |
 | AR-08 | 已完成（2026-12-18） | 删除 ProviderDirectory.Suppliers 静态注册表及依赖它的静态便捷入口，改用 DefaultAdapters 工厂 + 注入注册表；ModelCapacityCatalog.Apply 显式接收适配器，DashScope 信任规则下沉为 UsesCapacityCatalog 能力；构建 0 警告，CoreContracts、smoke、provider_expansion 冒烟通过 |
-| 其余（AR-06、AR-07、AR-09 ～ AR-11、AR-16、AR-17） | 未开始 | — |
+| AR-09 | 已完成（2026-12-19） | 三处文件存储静态 Gates 改为实例级可选共享 gate 并更新类型文档；HarnessComposition.Empty 删除，AgentRuntime 构造显式要求组合并新增 CreateDirect 工厂；ToolCalls/ListSkills/RunTurnAsync/InvokeAsync/TurnExecutionId 及技能异常公开化，移除 Core→Providers 与 Harness→Hosting 的 IVT；构建 0 警告，CoreContracts、RegistryContracts、smoke/interaction/skills 通过 |
+| 其余（AR-06、AR-07、AR-10、AR-11、AR-16、AR-17） | 未开始 | — |

@@ -5,8 +5,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Test-only visibility for internal run transition and admission contracts. -->
     <InternalsVisibleTo Include="CoreContracts" />
-    <InternalsVisibleTo Include="MinGo.Agents.Hosting" />
     <ProjectReference Include="../Core/MinGo.Agents.Core.csproj" />
     <ProjectReference Include="../Harness.Abstractions/MinGo.Agents.Harness.Abstractions.csproj" />
   </ItemGroup>

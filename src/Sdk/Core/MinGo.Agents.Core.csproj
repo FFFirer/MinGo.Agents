@@ -7,6 +7,5 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="MinGo.Agents.Providers" />
-  </ItemGroup>
+    </ItemGroup>
 </Project>

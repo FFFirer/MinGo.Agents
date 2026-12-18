@@ -90,7 +90,7 @@ internal static class RemoteAgentContracts
                 var recovered = await Service().SubmitAsync(failureSession.Id, failureId, "ok", failureSession.Revision);
                 Check(recovered.Runs[0].Status == "completed" && backend.Dispatches == before + 1, "Snapshot failure caused a second dispatch.");
 
-                var local = new AgentRuntime(Open(), [], [], options: new() { ModelCalls = Ledger() });
+                var local = AgentRuntime.CreateDirect(Open(), [], [], options: new() { ModelCalls = Ledger() });
                 await Reject<ArgumentException>(async () => { await foreach (var _ in local.RunAsync(session.Id, "forbidden")) { } });
                 await Reject<ArgumentException>(() => local.ConfigureWorkspaceAsync(session.Id, null, repeated.Revision));
                 await Reject<ArgumentException>(() => local.ConfigureAutoContextAsync(session.Id, true));
