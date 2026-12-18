@@ -139,17 +139,7 @@ internal sealed class McpSettings(IWebHostEnvironment environment, IDataProtecti
         var group = app.MapGroup("/api/settings/tools/mcp");
         group.AddEndpointFilter(async (context, next) =>
         {
-            var request = context.HttpContext.Request;
-            var peer = context.HttpContext.Connection.RemoteIpAddress;
-            var host = request.Host.Host.Trim('[', ']');
-            if (peer is null || !IPAddress.IsLoopback(peer.IsIPv4MappedToIPv6 ? peer.MapToIPv4() : peer) ||
-                !(host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-                  IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address)))
-                return Results.StatusCode(403);
-            var origin = request.Headers.Origin.ToString();
-            if (origin.Length != 0 && !string.Equals(origin, $"{request.Scheme}://{request.Host}",
-                    StringComparison.OrdinalIgnoreCase))
-                return Results.StatusCode(403);
+            if (!SettingsAccess.Allowed(context.HttpContext)) return Results.StatusCode(403);
             try { return await next(context); }
             catch (ArgumentException error) { return Results.BadRequest(new { message = error.Message }); }
             catch (Exception error) when (!context.HttpContext.RequestAborted.IsCancellationRequested)

@@ -13,7 +13,7 @@
 | AR-12 | 补全依赖守护断言 | P0 | 极小 | ✅ 已完成 |
 | AR-13 | 修正 README 漂移 | P0 | 极小 | ✅ 已完成 |
 | AR-14 | 修复测试工程边界 | P0 | 小 | ✅ 已完成 |
-| AR-03 | `AgentApi` 按端点域拆分 | P1 | 小-中 | 待办 |
+| AR-03 | `AgentApi` 按端点域拆分 | P1 | 小-中 | ✅ 已完成 |
 | AR-04 | `ProviderSettings` 按域拆分 | P1 | 小-中 | 待办 |
 | AR-01 | `RunExecution.ExecuteAsync` 拆分 | P1 | 中 | ✅ 已完成 |
 | AR-02 | `AgentRuntime` 按领域分型 | P1 | 中 | ✅ 已完成 |
@@ -168,15 +168,27 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 - `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，新增 `Session mutations: rename trim/revision, no-op configuration, remote and blocking guards passed.`。
 - `python tests/ServerSmoke/smoke.py`、`interaction_smoke.py`、`skills_smoke.py` → 退出码 0（`workspace_smoke.py`、`profiles_smoke.py` 需 `--server` 参数，对应行为由 CoreContracts 的工作区与 Profile 用例覆盖）。
 
-### AR-03 `AgentApi` 按端点域拆分
+### AR-03 `AgentApi` 按端点域拆分 ✅
 
-现状：`src/Application/Server/AgentApi.cs` 549 行，混合会话、运行、事件流、上下文、交互、核对与用量查询；`master` 新增 `SkillApi.Map(api)`（41 行）与 `SkillManagementApi`（120 行）端点。
+完成内容：`src/Application/Server/AgentApi.cs` 从 549 行收敛为 28 行入口，按端点域拆分：
 
-改动：按端点域拆为会话域、运行域、事件流域、上下文域、交互与核对域、Skills 域；公共过滤器与路由辅助单独成类。`master` 已把设置域的 loopback/Origin 校验抽到 `src/Application/Server/SettingsAccess.cs`，但 `src/Application/Server/McpSettings.cs:145-152` 仍有一份内联实现，拆分时统一到同一处。
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `AgentApi.cs` | 28 | `/api` 分组、远端会话异常过滤器、`/settings` 回环过滤器、按序调用各域映射 |
+| `SettingsApi.cs` | 198 | 工具清单、工作区设置、工具配置、提供商 CRUD / 测试 / 发现 / 凭据 |
+| `SessionApi.cs` | 135 | 模型与 Harness 目录、会话列表/读取/创建/重命名/删除、模型与工作区配置 |
+| `ContextApi.cs` | 51 | 上下文快照、自动压缩策略、手动压缩、预算配置 |
+| `RunApi.cs` | 198 | 工具结果读取、轮次提交、审批决定、继续、恢复、核对、执行查询、SSE 事件流、纠偏与停止 |
+| `ApiSupport.cs` | 15 | `PublicSession`、`Busy`、`RevisionConflict`、`WorkspaceChoices` 公共辅助 |
 
-约束：路由路径、请求与响应结构、状态码、错误码保持不变；不改文案。
+同时统一回环校验：`McpSettings.cs` 的内联 loopback/Origin 过滤器改为调用 `SettingsAccess.Allowed`；`SettingsAccess.Allowed` 吸收原 MCP 实现的 IPv4 映射地址归一、带括号 IPv6 主机与大小写不敏感 `localhost` 判断。副作用：MCP 设置端点现在也拒绝 `Sec-Fetch-Site: cross-site`（更严格，与其它设置端点一致）。
 
-验收：ServerSmoke 端点矩阵通过；拆分前后 HTTP 端点矩阵对照表无差异。
+证据：
+
+- 路由矩阵对照：拆分前后从 Server 源码提取的 `Map*` 路由字面量集合均为 97 条，`Compare-Object` 无差异。
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0。
+- ServerSmoke 全部通过：`smoke.py`、`interaction_smoke.py`、`skills_smoke.py`、`skills_management_smoke.py`、`registry_smoke.py`、`multimodal_smoke.py`（以 `MINGO_MEDIA_SERVER` 指向当前构建，默认路径 `.artifacts-agent/stage710` 为旧产物）、`workspace_smoke.py --server`、`policy_smoke.py --server`、`profiles_smoke.py --server`、`reconciliation_smoke.py --server`、`workflow_tasks_smoke.py --server` → 退出码 0。
 
 ### AR-04 `ProviderSettings` 按域拆分
 
@@ -285,4 +297,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-14 | 已完成（2026-12-17） | 删除 Server 源码 `<Compile Include>`，改为 ProjectReference + InternalsVisibleTo；Server 补 4 条显式引用并更新守护矩阵与依赖图；容量断言改用新增的 `AgentEvent.Code`；构建 0 警告，CoreContracts 与 RegistryContracts 退出码 0 |
 | AR-01 | 已完成（2026-12-17） | 拆为 RunState/RunJournal/RunStatusTransitions/RunResumeValidator/CompressionTrigger/StageExecutor 六个类型；ExecuteAsync 455 → 60 行；新增 RunTransitionContracts 纯单测；构建 0 警告，CoreContracts、smoke、interaction、skills 冒烟通过 |
 | AR-02 | 已完成（2026-12-18） | 取消 partial，拆为 AgentSessionDirectory/AgentSessionConfiguration/AgentContextService/AgentInteractionService/AgentReconciliationService + AgentRuntime facade；新增 MutateSessionAsync 共享模板（Rename 补齐守卫）与 ResolveSessionExecution；RunHost 合并加锁转发；新增 SessionMutationContracts；构建 0 警告，CoreContracts 与 smoke/interaction/skills 冒烟通过 |
-| 其余（AR-03 ～ AR-11、AR-15 ～ AR-17） | 未开始 | — |
+| AR-03 | 已完成（2026-12-18） | AgentApi 549 → 28 行，拆出 SettingsApi/SessionApi/ContextApi/RunApi/ApiSupport；MCP 回环校验统一到 SettingsAccess；路由字面量 97 → 97 无差异；构建 0 警告，CoreContracts 与 11 个 ServerSmoke 套件全部通过 |
+| 其余（AR-04 ～ AR-11、AR-15 ～ AR-17） | 未开始 | — |
