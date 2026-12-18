@@ -91,42 +91,7 @@ if (!string.IsNullOrWhiteSpace(mcpEndpoint))
     builder.Services.AddSingleton(await McpReadOnlyTool.DiscoverAsync(mcpHttp, endpoint, toolName,
         TimeSpan.FromSeconds(timeoutSeconds), CancellationToken.None));
 }
-builder.Services.AddSingleton(sp =>
-{
-    var settings = sp.GetRequiredService<ProviderSettings>();
-    var (providers, models) = settings.Build(settings.Current);
-    var options = sp.GetRequiredService<IOptionsMonitor<AgentOptions>>();
-    var startupOptions = options.CurrentValue;
-    var limits = startupOptions.Concurrency;
-    var admission = new TurnAdmission(limits.MaxActiveTurns, limits.DefaultMaxActiveTurnsPerProvider,
-        limits.Providers.ToDictionary(provider => provider.Key, provider => provider.Value.MaxActiveTurns));
-    var rates = startupOptions.UsageRates;
-    if (rates.Any(rate => rate.Input < 0 || rate.Output < 0 || rate.CacheRead < 0 || rate.CacheWrite < 0 ||
-        string.IsNullOrWhiteSpace(rate.Currency) || string.IsNullOrWhiteSpace(rate.Version)) ||
-        rates.GroupBy(rate => (rate.Provider, rate.Model, rate.EffectiveFrom)).Any(group => group.Count() > 1))
-        throw new InvalidOperationException("Invalid or conflicting Agent:UsageRates.");
-    var harnessBuilder = new HarnessBuilder()
-        .AddModels(providers, models)
-        .AddTools(sp.GetRequiredService<ToolSettings>().Build())
-        .AddGeneralTools(sp.GetRequiredService<McpSettings>().Tools)
-        .AddModule(new ApplicationHarnesses(!string.IsNullOrWhiteSpace(mcpEndpoint)))
-        .RequireApproval(call => McpConnection.IsManagedTool(call.Name) || call.Name == WorkspaceTools.CommandToolName ||
-            call.Name == WorkspaceTools.EditToolName && options.CurrentValue.Approval.RequireWorkspaceEdit);
-    sp.GetRequiredService<ApplicationProfileCatalog>().Configure(harnessBuilder, startupOptions.HarnessProfilesPath,
-        builder.Environment.ContentRootPath, models, sp.GetRequiredService<ToolSettings>().Build());
-    return harnessBuilder.Build(sp.GetRequiredService<ISessionStore>(), new HarnessOptions
-        {
-            ModelCalls = sp.GetRequiredService<IModelCallStore>(),
-            CallbackIdentityAliases = ApplicationCompositionIdentity.Create(),
-            Admission = admission,
-            Skills = sp.GetRequiredService<SkillSettings>(),
-            WorkspaceTools = sp.GetRequiredService<ToolSettings>().ResolveWorkspace,
-            WorkspaceRules = sp.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
-            WorkspaceAvailable = sp.GetRequiredService<ToolSettings>().IsWorkspaceAvailable,
-            WorkspaceIdentity = sp.GetRequiredService<ToolSettings>().WorkspaceIdentity,
-            Price = call => UsageRate.Estimate(rates, call)
-        });
-});
+builder.Services.AddSingleton(sp => RuntimeComposition.Build(sp, builder.Environment.ContentRootPath, mcpEndpoint));
 
 await using var app = builder.Build();
 try { await app.Services.GetRequiredService<AgentRuntime>().InitializeModelCallsAsync(); }

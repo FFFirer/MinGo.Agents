@@ -14,7 +14,7 @@
 | AR-13 | 修正 README 漂移 | P0 | 极小 | ✅ 已完成 |
 | AR-14 | 修复测试工程边界 | P0 | 小 | ✅ 已完成 |
 | AR-03 | `AgentApi` 按端点域拆分 | P1 | 小-中 | ✅ 已完成 |
-| AR-04 | `ProviderSettings` 按域拆分 | P1 | 小-中 | 待办 |
+| AR-04 | `ProviderSettings` 按域拆分 | P1 | 小-中 | ✅ 已完成 |
 | AR-01 | `RunExecution.ExecuteAsync` 拆分 | P1 | 中 | ✅ 已完成 |
 | AR-02 | `AgentRuntime` 按领域分型 | P1 | 中 | ✅ 已完成 |
 | AR-15 | 统一契约语义（LSP/ISP） | P1 | 小-中 | 待办 |
@@ -190,13 +190,27 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 - `dotnet run --project tests/CoreContracts -c Release` → 退出码 0。
 - ServerSmoke 全部通过：`smoke.py`、`interaction_smoke.py`、`skills_smoke.py`、`skills_management_smoke.py`、`registry_smoke.py`、`multimodal_smoke.py`（以 `MINGO_MEDIA_SERVER` 指向当前构建，默认路径 `.artifacts-agent/stage710` 为旧产物）、`workspace_smoke.py --server`、`policy_smoke.py --server`、`profiles_smoke.py --server`、`reconciliation_smoke.py --server`、`workflow_tasks_smoke.py --server` → 退出码 0。
 
-### AR-04 `ProviderSettings` 按域拆分
+### AR-04 `ProviderSettings` 按域拆分 ✅
 
-现状：`ProviderSettings` 同时承担供应商实例解析、模型目录构建、协议默认、计价与校验；调用点集中在 `src/Application/Server/Program.cs:92-126` 的装配闭包。
+完成内容：
 
-改动：拆为供应商实例解析、模型目录构建、协议默认值、计价与校验；保留公开方法签名；清理 Program.cs 装配闭包中混杂的策略选择与校验逻辑。
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `ProviderSettings.cs` | 191 | 门面：供应商实例加载、协议默认值（`ResolveProtocols`）、持久化与发布协调、凭据集合操作 |
+| `ProviderCatalogBuilder.cs` | 99 | 校验提供商/模型配置并构建 `ModelProviderRegistration` 与 `AgentModel` 目录 |
+| `ProviderModelDirectory.cs` | 117 | 已发现模型快照、刷新状态、`ViewModels` 与模型发现请求 |
+| `ProviderProbe.cs` | 67 | 连接探测、推理探测与凭据校验（含 `RequestCredential`） |
+| `RuntimeComposition.cs` | 52 | 从 Program.cs 装配闭包抽出的运行时装配：准入策略、用量价目校验与计价委托、审批策略、Profile 装配 |
 
-验收：构建 0 警告；CoreContracts 供应商与计价用例通过；拆分前后供应商目录、模型目录、计价结果一致。
+`Program.cs` 从 175 行降到 140 行，DI 闭包收缩为 `RuntimeComposition.Build(sp, contentRoot, mcpEndpoint)` 一行；`ProviderSettings` 全部公开签名保持兼容（`Build`、`ViewModels`、`RefreshStatus`、`DiscoverAsync`、`ProbeAsync`、`ProbeInferenceAsync`、`SaveOneAsync`、`RemoveAsync`、`SaveAsync`、`SetCredentialAsync`、`Current`、`Address`、`HasCredential`、`ModelRefresh`）。
+
+新增 `tests/CoreContracts/ServerCompositionContracts.cs`：覆盖价目校验（负值、缺失币种、同一生效时间冲突）与准入策略（全局上限与提供商上限）。
+
+证据：
+
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Server composition: usage-rate validation and admission policy passed.`。
+- `python tests/ServerSmoke/smoke.py`、`provider_expansion_smoke.py`、`ledger_smoke.py`、`profiles_smoke.py`、`skills_smoke.py` → 退出码 0。
 
 ## 五 · P1 契约语义
 
@@ -298,4 +312,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-01 | 已完成（2026-12-17） | 拆为 RunState/RunJournal/RunStatusTransitions/RunResumeValidator/CompressionTrigger/StageExecutor 六个类型；ExecuteAsync 455 → 60 行；新增 RunTransitionContracts 纯单测；构建 0 警告，CoreContracts、smoke、interaction、skills 冒烟通过 |
 | AR-02 | 已完成（2026-12-18） | 取消 partial，拆为 AgentSessionDirectory/AgentSessionConfiguration/AgentContextService/AgentInteractionService/AgentReconciliationService + AgentRuntime facade；新增 MutateSessionAsync 共享模板（Rename 补齐守卫）与 ResolveSessionExecution；RunHost 合并加锁转发；新增 SessionMutationContracts；构建 0 警告，CoreContracts 与 smoke/interaction/skills 冒烟通过 |
 | AR-03 | 已完成（2026-12-18） | AgentApi 549 → 28 行，拆出 SettingsApi/SessionApi/ContextApi/RunApi/ApiSupport；MCP 回环校验统一到 SettingsAccess；路由字面量 97 → 97 无差异；构建 0 警告，CoreContracts 与 11 个 ServerSmoke 套件全部通过 |
-| 其余（AR-04 ～ AR-11、AR-15 ～ AR-17） | 未开始 | — |
+| AR-04 | 已完成（2026-12-18） | ProviderSettings 拆出 ProviderCatalogBuilder/ProviderModelDirectory/ProviderProbe；Program.cs 装配闭包抽为 RuntimeComposition；新增 ServerCompositionContracts；构建 0 警告，CoreContracts 与 5 个相关 ServerSmoke 套件通过 |
+| 其余（AR-05 ～ AR-11、AR-15 ～ AR-17） | 未开始 | — |

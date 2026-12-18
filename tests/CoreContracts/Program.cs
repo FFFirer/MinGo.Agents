@@ -120,6 +120,7 @@ await SessionContextContracts.VerifyAsync();
 await MultimodalContracts.VerifyAsync();
 await RefactoringContracts.VerifyAsync();
 await SessionMutationContracts.VerifyAsync();
+ServerCompositionContracts.Verify();
 await CompositionContracts.VerifyAsync();
 RunTransitionContracts.Verify();
 await PolicyContracts.VerifyAsync();
