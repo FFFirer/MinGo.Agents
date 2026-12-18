@@ -21,7 +21,7 @@
 | AR-05 | 供应商能力声明化 | P2 | 小-中 | ✅ 已完成 |
 | AR-08 | 供应商注册表注入化 | P2 | 小 | ✅ 已完成 |
 | AR-06 | 工具语义元数据化 | P2 | 小 | ✅ 已完成 |
-| AR-07 | 组合指纹配置化 | P2 | 小 | 待办 |
+| AR-07 | 组合指纹配置化 | P2 | 小 | ✅ 已完成 |
 | AR-09 | 静态状态收敛 | P2 | 小 | ✅ 已完成 |
 | AR-10 | 运行时注册表原子改写 | P2 | 小 | 待办 |
 | AR-11 | 读时投影语义显式化 | P2 | 小 | 待办 |
@@ -285,13 +285,21 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 - `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Tool semantics: declared kinds, custom AskUser pause/answer/validation and reserved ResultReference passed.`。
 - `python tests/ServerSmoke/smoke.py`、`interaction_smoke.py`、`skills_smoke.py` → 退出码 0。
 
-### AR-07 组合指纹配置化
+### AR-07 组合指纹配置化 ✅
 
-现状：`src/Sdk/Harness/RunExecution.cs:150-152` 硬编码 legacy 审批指纹字符串；`src/Application/Server/ApplicationCompositionIdentity.cs:8-14` 用 IL 指纹白名单串接宿主与 SDK，指纹随构建顺序变化。
+完成内容：
 
-改动：组合身份改为组件 ID + 版本 + 语义哈希的声明式来源；legacy 值仅作兼容回退并标注失效期限；与 AR-14 协同解除测试耦合。
+1. **声明式身份**：`HarnessCallbackIdentity` 改为声明式组件身份——`Describe(HarnessComponent?)` 返回 `ID@版本:语义哈希`（语义哈希覆盖组件 `Id`、`Version`、`Before`/`After` 排序语义），删除基于 IL 字节的 `Fingerprint`/`Describe(MethodInfo)`/别名 `Apply`；`HarnessComposition.Describe(Delegate?)`（IL 哈希）删除。未声明组件的宿主回调使用稳定占位身份 `undeclared:<委托类型>`（区分“有回调/无回调”，不依赖方法名或 IL）。
+2. **宿主回调组件声明**：`HarnessOptions` 用 `RequiresApprovalComponent`、`GeneralToolsComponent`、`WorkspaceToolsComponent`、`AllowSkillComponent` 取代 `CallbackIdentityAliases`；`HarnessBuilder` 新增 `AddGeneralTools(HarnessComponent, …)` 与 `RequireApproval(HarnessComponent, …)` 重载，默认重载按序号生成稳定组件 ID（`general-tools:{n}` / `approval:{n}`，版本 `"1"`）；遗留 `UseRun/UseModel/UseTool` 的组件版本改为声明式 `"1"`（不再由 IL 推导）。`Build` 中宿主回调用组件声明并计算组合（多个来源按 ID/版本语义哈希合并），`GeneralTools`/`RequiresApproval` 的 SDK 组合回调不再参与指纹。
+3. **恢复校验**：`RunResumeValidator.CompositionHash` 的 `Workspace`/`General`/`Approval`/`Policy` 全部改用 `HarnessCallbackIdentity.Describe(callback, component)`；硬编码的 stage-4 审批标识保留为兼容回退并标注失效期限（目标 2027-06-30，随下一组合 schema 版本移除）。
+4. **解除 IL 耦合**：删除 `src/Application/Server/ApplicationCompositionIdentity.cs`；`RuntimeComposition` 改为显式声明组件（`server.mcp.general-tools`、`server.approval-policy`、`server.workspace-tools`，版本 `"1"`）；删除 `tests/CoreContracts/Program.cs` 的 `--callback-identities` 诊断分支，`docs/skills-c-verification.md` 中对应条目标注为已移除的历史记录。
 
-验收：恢复时的组合哈希校验用例通过；重命名或调整构建顺序不再改变指纹值。
+证据：
+
+- 新增 `tests/CoreContracts/CompositionIdentityContracts.cs`：断言声明式身份确定性及对 ID/版本/排序语义的敏感性；未声明回调在不同方法/委托下身份一致且区分有无；恢复暂停运行时，更换回调方法（模拟重命名）但保持同一组件身份可继续完成，仅提升组件版本则拒绝恢复（`InvalidOperationException`）。
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Composition identity: declarative ID/version/semantic hash, rename stability and versioned resume passed.`（含 CompositionContracts 恢复用例）。
+- `python tests/ServerSmoke/smoke.py`、`interaction_smoke.py`、`skills_smoke.py`、`profiles_smoke.py --server <dll>` → 退出码 0。
 
 ### AR-09 静态状态收敛 ✅
 
@@ -366,4 +374,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-08 | 已完成（2026-12-18） | 删除 ProviderDirectory.Suppliers 静态注册表及依赖它的静态便捷入口，改用 DefaultAdapters 工厂 + 注入注册表；ModelCapacityCatalog.Apply 显式接收适配器，DashScope 信任规则下沉为 UsesCapacityCatalog 能力；构建 0 警告，CoreContracts、smoke、provider_expansion 冒烟通过 |
 | AR-09 | 已完成（2026-12-19） | 三处文件存储静态 Gates 改为实例级可选共享 gate 并更新类型文档；HarnessComposition.Empty 删除，AgentRuntime 构造显式要求组合并新增 CreateDirect 工厂；ToolCalls/ListSkills/RunTurnAsync/InvokeAsync/TurnExecutionId 及技能异常公开化，移除 Core→Providers 与 Harness→Hosting 的 IVT；构建 0 警告，CoreContracts、RegistryContracts、smoke/interaction/skills 通过 |
 | AR-06 | 已完成（2026-12-19） | 新增 ToolKind/ToolSemantics（AskUser 携带解析/回答/失败文案回调，ResultReference 标记读取器）；AgentLoop 与恢复校验改为按语义判定，移除委托等值与内嵌 UserInput 解析；新增 ToolSemanticsContracts；构建 0 警告，CoreContracts 与 smoke/interaction/skills 通过 |
-| 其余（AR-07、AR-10、AR-11、AR-16、AR-17） | 未开始 | — |
+| AR-07 | 已完成（2026-12-19） | HarnessCallbackIdentity 改为组件 ID@版本:语义哈希声明式身份，删除 IL 指纹与别名；HarnessOptions/Builder 声明宿主回调组件；删除 ApplicationCompositionIdentity 与 --callback-identities 入口；legacy stage-4 常量标注失效期限；新增 CompositionIdentityContracts；构建 0 警告，CoreContracts、smoke/interaction/skills/profiles 通过 |
+| 其余（AR-10、AR-11、AR-16、AR-17） | 未开始 | — |

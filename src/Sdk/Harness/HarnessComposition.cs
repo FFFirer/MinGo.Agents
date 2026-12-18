@@ -117,9 +117,4 @@ internal sealed class HarnessComposition(
     }
 
     internal static string Hash(object value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
-
-    // Compatibility registrations have a stable method identity. Hosts version captured configuration explicitly.
-    internal static string Describe(Delegate? callback) => callback is null ? "" :
-        string.Join("|", callback.GetInvocationList().Select(item =>
-            $"{item.Method.DeclaringType?.FullName}:{item.Method}:{Convert.ToHexString(SHA256.HashData(item.Method.GetMethodBody()?.GetILAsByteArray() ?? Encoding.UTF8.GetBytes(item.Method.Name)))}"));
 }

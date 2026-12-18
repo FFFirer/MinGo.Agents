@@ -34,8 +34,10 @@ public sealed partial class HarnessBuilder
     private readonly List<AgentModel> models = [];
     private readonly List<AgentTool> tools = [];
     private readonly List<Func<IReadOnlyList<AgentTool>>> generalToolSources = [];
+    private readonly List<HarnessComponent> generalToolComponents = [];
     private readonly List<HarnessDefinition> presets = [];
     private readonly List<Func<ToolCall, bool>> approval = [];
+    private readonly List<HarnessComponent> approvalComponents = [];
     private readonly List<MiddlewareRegistration<RunMiddleware>> runs = [];
     private readonly List<MiddlewareRegistration<ModelMiddleware>> modelCalls = [];
     private readonly List<MiddlewareRegistration<ToolMiddleware>> toolCalls = [];
@@ -77,20 +79,33 @@ public sealed partial class HarnessBuilder
     }
 
     public HarnessBuilder AddTools(IEnumerable<AgentTool> entries) { tools.AddRange(entries); return this; }
-    public HarnessBuilder AddGeneralTools(Func<IReadOnlyList<AgentTool>> source)
+    public HarnessBuilder AddGeneralTools(Func<IReadOnlyList<AgentTool>> source) =>
+        AddGeneralTools(new HarnessComponent($"general-tools:{generalToolSources.Count}", "1"), source);
+    public HarnessBuilder AddGeneralTools(HarnessComponent component, Func<IReadOnlyList<AgentTool>> source)
     {
         ArgumentNullException.ThrowIfNull(source);
+        var frozen = Register(component, ordered: false);
         generalToolSources.Add(source);
-        compatibility.Add(HarnessComposition.Describe(source));
+        generalToolComponents.Add(frozen);
+        compatibility.Add(HarnessCallbackIdentity.Describe(frozen));
         return this;
     }
 
     public HarnessBuilder AddPreset(HarnessDefinition definition) { presets.Add(HarnessPlan.Compile(definition)); return this; }
-    public HarnessBuilder RequireApproval(Func<ToolCall, bool> policy)
-    { ArgumentNullException.ThrowIfNull(policy); approval.Add(policy); compatibility.Add(HarnessComposition.Describe(policy)); return this; }
-    public HarnessBuilder UseRun(RunMiddleware middleware) => UseRun(Legacy("run", runs.Count, middleware), middleware);
-    public HarnessBuilder UseModel(ModelMiddleware middleware) => UseModel(Legacy("model", modelCalls.Count, middleware), middleware);
-    public HarnessBuilder UseTool(ToolMiddleware middleware) => UseTool(Legacy("tool", toolCalls.Count, middleware), middleware);
+    public HarnessBuilder RequireApproval(Func<ToolCall, bool> policy) =>
+        RequireApproval(new HarnessComponent($"approval:{approval.Count}", "1"), policy);
+    public HarnessBuilder RequireApproval(HarnessComponent component, Func<ToolCall, bool> policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        var frozen = Register(component, ordered: false);
+        approval.Add(policy);
+        approvalComponents.Add(frozen);
+        compatibility.Add(HarnessCallbackIdentity.Describe(frozen));
+        return this;
+    }
+    public HarnessBuilder UseRun(RunMiddleware middleware) => UseRun(Legacy("run", runs.Count), middleware);
+    public HarnessBuilder UseModel(ModelMiddleware middleware) => UseModel(Legacy("model", modelCalls.Count), middleware);
+    public HarnessBuilder UseTool(ToolMiddleware middleware) => UseTool(Legacy("tool", toolCalls.Count), middleware);
     public HarnessBuilder UseRun(HarnessComponent component, RunMiddleware middleware) => UseRunFactory(component, () => new(middleware));
     public HarnessBuilder UseModel(HarnessComponent component, ModelMiddleware middleware) => UseModelFactory(component, () => new(middleware));
     public HarnessBuilder UseTool(HarnessComponent component, ToolMiddleware middleware) => UseToolFactory(component, () => new(middleware));
@@ -101,8 +116,7 @@ public sealed partial class HarnessBuilder
     public HarnessBuilder UseToolFactory(HarnessComponent component, Func<HarnessMiddlewareInstance<ToolMiddleware>> factory)
     { ArgumentNullException.ThrowIfNull(factory); toolCalls.Add(new(Register(component), factory)); return this; }
 
-    private static HarnessComponent Legacy(string stage, int index, Delegate middleware) =>
-        new($"legacy:{stage}:{index}", HarnessComposition.Hash(HarnessComposition.Describe(middleware)));
+    private static HarnessComponent Legacy(string stage, int index) => new($"legacy:{stage}:{index}", "1");
 
     private HarnessComponent Register(HarnessComponent component, bool ordered = true)
     {
@@ -116,7 +130,6 @@ public sealed partial class HarnessBuilder
     public AgentRuntime Build(ISessionStore store, HarnessOptions? options = null)
     {
         options ??= new();
-        options = options with { CallbackIdentityAliases = HarnessCallbackIdentity.Freeze(options.CallbackIdentityAliases) };
         var orderedRuns = HarnessComposition.Order(runs);
         var orderedModels = HarnessComposition.Order(modelCalls);
         var orderedTools = HarnessComposition.Order(toolCalls);
@@ -128,20 +141,32 @@ public sealed partial class HarnessBuilder
             Tools = orderedTools.Select(entry => entry.Component.Id).ToArray(),
             Authorizers = authorizerIds.ToArray(), Projectors = projectorIds.ToArray(),
             Filters = filterIds.ToArray(), Observers = observerIds.ToArray(),
-            Compatibility = HarnessCallbackIdentity.Apply(compatibility, options.CallbackIdentityAliases),
-            HostApproval = HarnessCallbackIdentity.Apply(HarnessComposition.Describe(options.RequiresApproval), options.CallbackIdentityAliases),
-            HostGeneralTools = HarnessCallbackIdentity.Apply(HarnessComposition.Describe(options.GeneralTools), options.CallbackIdentityAliases)
+            Compatibility = compatibility,
+            HostApproval = HarnessCallbackIdentity.Describe(options.RequiresApproval, options.RequiresApprovalComponent),
+            HostGeneralTools = HarnessCallbackIdentity.Describe(options.GeneralTools, options.GeneralToolsComponent)
         }), authorizers.ToArray(), projectors.ToArray(), filters.ToArray(), observers.ToArray(), options.PolicyDiagnostic);
         var policies = approval.ToArray();
         var hostPolicy = options.RequiresApproval;
         var sources = options.GeneralTools is null ? generalToolSources.ToArray() : [.. generalToolSources, options.GeneralTools];
+        var generalComponents = options.GeneralTools is null ? generalToolComponents.ToArray() :
+            [.. generalToolComponents, options.GeneralToolsComponent ?? new HarnessComponent("host:general-tools", "1")];
+        var generalComponent = sources.Length == 0 ? null : Combine("builder:general-tools", generalComponents);
+        var approvals = hostPolicy is null ? approvalComponents.ToArray() :
+            [.. approvalComponents, options.RequiresApprovalComponent ?? new HarnessComponent("host:requires-approval", "1")];
+        var approvalComponent = approvals.Length == 0 ? null : Combine("builder:requires-approval", approvals);
         var runtime = new AgentRuntime(store, providers, models, tools, presets, options with
         {
             BuilderApproval = true,
             RequiresApproval = call => hostPolicy?.Invoke(call) == true || policies.Any(policy => policy(call)),
-            GeneralTools = sources.Length == 0 ? null : () => sources.SelectMany(source => source()).ToArray()
+            RequiresApprovalComponent = approvalComponent,
+            GeneralTools = sources.Length == 0 ? null : () => sources.SelectMany(source => source()).ToArray(),
+            GeneralToolsComponent = generalComponent
         }, composition);
         CompileProfiles(runtime, store, options);
         return runtime;
     }
+
+    private static HarnessComponent Combine(string id, IReadOnlyList<HarnessComponent> parts) =>
+        parts.Count == 1 ? parts[0] : new HarnessComponent(id,
+            HarnessComposition.Hash(parts.Select(part => new { part.Id, part.Version }).ToArray()));
 }

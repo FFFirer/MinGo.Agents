@@ -81,35 +81,33 @@ internal sealed class RunResumeValidator(HarnessOptions options)
         HarnessDefinition preset, ModelProviderRegistration registration,
         IReadOnlyDictionary<string, AgentTool> allowedTools, SkillSnapshot? skill)
     {
-        static string Describe(HarnessOptions options, Delegate? callback) =>
-            HarnessCallbackIdentity.Apply(HarnessComposition.Describe(callback), options.CallbackIdentityAliases);
-
         string Hash(string approvalIdentity) => HarnessComposition.Hash(new
         {
             Pipeline = compositionIdentity, options.CompositionVersion,
             ToolPolicyVersion = 2,
             Approval = approvalIdentity,
-            Workspace = Describe(options, options.WorkspaceTools),
-            General = Describe(options, options.GeneralTools),
+            Workspace = HarnessCallbackIdentity.Describe(options.WorkspaceTools, options.WorkspaceToolsComponent),
+            General = HarnessCallbackIdentity.Describe(options.GeneralTools, options.GeneralToolsComponent),
             Provider = new { registration.Id, registration.Revision },
             Plan = preset,
             Tools = allowedTools.OrderBy(entry => entry.Key, StringComparer.Ordinal)
                 .Select(entry => new { entry.Key, entry.Value.Revision, entry.Value.Definition }).ToArray()
         });
 
-        // Builder already binds every actual policy in Pipeline. Its SDK-owned combining
-        // delegate needs a stable identity: raw IL tokens change when unrelated types are added.
-        var compositionHash = Hash(options.BuilderApproval ? "harness-builder-policy-v1" : HarnessComposition.Describe(options.RequiresApproval));
+        // Builder already binds every actual policy in Pipeline. Host callbacks use declarative
+        // component identities (ID + version + semantic hash), never build-order-sensitive IL.
+        var compositionHash = Hash(options.BuilderApproval ? "harness-builder-policy-v1" :
+            HarnessCallbackIdentity.Describe(options.RequiresApproval, options.RequiresApprovalComponent));
         // Only a skill-bearing run binds the frozen content and host authorization.
         // The current catalog, file revisions and enablement apply to new loads only.
         if (skill is not null)
             compositionHash = HarnessComposition.Hash(new
             {
                 Base = compositionHash, Skill = skill,
-                Policy = Describe(options, options.AllowSkill)
+                Policy = HarnessCallbackIdentity.Describe(options.AllowSkill, options.AllowSkillComponent)
             });
-        // Exact compatibility with the verified stage-4 Release delegate. All remaining
-        // fields (including underlying host policies, components, tools and routes) must match.
+        // Legacy stage-4 IL-fingerprint approval identifier kept only as a compatibility fallback.
+        // Expiry: retire with the next composition schema version (target 2027-06-30).
         const string stage4Approval = "MinGo.Agents.Harness.HarnessBuilder+<>c__DisplayClass41_0:Boolean <Build>b__3(MinGo.Agents.Core.ToolCall):5214C5A88EB90649716EAA49A729906203AAB3B46220A6E847B3AB491CD1068F";
         var compatibleLegacy = skill is null && previous is not null && preset.Profile is null && options.BuilderApproval &&
             previous.CompositionHash == Hash(stage4Approval);

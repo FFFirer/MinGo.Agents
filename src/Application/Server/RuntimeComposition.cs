@@ -17,19 +17,20 @@ internal static class RuntimeComposition
         var harnessBuilder = new HarnessBuilder()
             .AddModels(providers, models)
             .AddTools(services.GetRequiredService<ToolSettings>().Build())
-            .AddGeneralTools(services.GetRequiredService<McpSettings>().Tools)
+            .AddGeneralTools(new HarnessComponent("server.mcp.general-tools", "1"), services.GetRequiredService<McpSettings>().Tools)
             .AddModule(new ApplicationHarnesses(!string.IsNullOrWhiteSpace(mcpEndpoint)))
-            .RequireApproval(call => McpConnection.IsManagedTool(call.Name) || call.Name == WorkspaceTools.CommandToolName ||
-                call.Name == WorkspaceTools.EditToolName && options.CurrentValue.Approval.RequireWorkspaceEdit);
+            .RequireApproval(new HarnessComponent("server.approval-policy", "1"),
+                call => McpConnection.IsManagedTool(call.Name) || call.Name == WorkspaceTools.CommandToolName ||
+                    call.Name == WorkspaceTools.EditToolName && options.CurrentValue.Approval.RequireWorkspaceEdit);
         services.GetRequiredService<ApplicationProfileCatalog>().Configure(harnessBuilder, startupOptions.HarnessProfilesPath,
             contentRoot, models, services.GetRequiredService<ToolSettings>().Build());
         return harnessBuilder.Build(services.GetRequiredService<ISessionStore>(), new HarnessOptions
         {
             ModelCalls = services.GetRequiredService<IModelCallStore>(),
-            CallbackIdentityAliases = ApplicationCompositionIdentity.Create(),
             Admission = admission,
             Skills = services.GetRequiredService<SkillSettings>(),
             WorkspaceTools = services.GetRequiredService<ToolSettings>().ResolveWorkspace,
+            WorkspaceToolsComponent = new HarnessComponent("server.workspace-tools", "1"),
             WorkspaceRules = services.GetRequiredService<ToolSettings>().ResolveWorkspaceRules,
             WorkspaceAvailable = services.GetRequiredService<ToolSettings>().IsWorkspaceAvailable,
             WorkspaceIdentity = services.GetRequiredService<ToolSettings>().WorkspaceIdentity,

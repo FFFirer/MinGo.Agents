@@ -55,8 +55,7 @@ public sealed class AgentRuntime
     {
         this.store = store;
         this.composition = composition;
-        this.options = (options ?? new()) with { ModelCalls = options?.ModelCalls ?? new InMemoryModelCallStore(),
-            CallbackIdentityAliases = HarnessCallbackIdentity.Freeze(options?.CallbackIdentityAliases) };
+        this.options = (options ?? new()) with { ModelCalls = options?.ModelCalls ?? new InMemoryModelCallStore() };
         registrations = new(providers, models, tools ?? [AgentTool.UtcTime], harnesses ?? []);
         sessions = new(this);
         configuration = new(this);

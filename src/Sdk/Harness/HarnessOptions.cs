@@ -9,8 +9,14 @@ public sealed record HarnessOptions
     public IModelCallStore? ModelCalls { get; init; }
     /// <summary>Increment when host callbacks or their captured configuration change execution semantics.</summary>
     public string CompositionVersion { get; init; } = "1";
-    /// <summary>Trusted host mappings for known equivalent callback builds. Never populate from untrusted configuration.</summary>
-    public IReadOnlyDictionary<string, string>? CallbackIdentityAliases { get; init; }
+    /// <summary>Declarative identity of the host approval predicate; bump its version when captured semantics change.</summary>
+    public HarnessComponent? RequiresApprovalComponent { get; init; }
+    /// <summary>Declarative identity of the host general-tools callback; bump its version when captured semantics change.</summary>
+    public HarnessComponent? GeneralToolsComponent { get; init; }
+    /// <summary>Declarative identity of the host workspace-tools callback; bump its version when captured semantics change.</summary>
+    public HarnessComponent? WorkspaceToolsComponent { get; init; }
+    /// <summary>Declarative identity of the host skill authorization callback; bump its version when captured semantics change.</summary>
+    public HarnessComponent? AllowSkillComponent { get; init; }
     /// <summary>Receives policy diagnostic codes only; callback failures are isolated.</summary>
     public Action<string>? PolicyDiagnostic { get; init; }
     public TurnAdmission? Admission { get; init; }

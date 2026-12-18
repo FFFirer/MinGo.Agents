@@ -24,7 +24,7 @@
 | `dotnet run --project tests/CoreContracts -c Release --no-build -- --skills-only` | 通过。含无工作区零工具 Profile、附件、项目规则、多阶段、授权撤销、能力缺失、预算、压缩及其失败重投、遥测和公开投影 |
 | `dotnet run --project tests/CoreContracts -c Release --no-build` | 全套通过，含 JSON 和 SQLite 重新打开存储后审批恢复、来源换版或下架、策略和工作区身份变化、预算暂停、重复提交、取消与未知工具核对。批准的工具副作用仅一次 |
 | `python tests/ServerSmoke/skills_smoke.py` | JSON、SQLite 均通过。覆盖服务进程重启重投、取消边界、日志、事件、运行详情和模型账本 |
-| `dotnet run --project tests/CoreContracts -c Release --no-build -- --callback-identities src/Application/Server/bin/Release/net10.0/MinGo.Agents.Server.dll` | 四项签名及解析后的 IL 指纹与 `ApplicationCompositionIdentity` 既有清单一致 |
+| ~~`dotnet run --project tests/CoreContracts -c Release --no-build -- --callback-identities src/Application/Server/bin/Release/net10.0/MinGo.Agents.Server.dll`~~ | 历史记录：AR-07 起组合身份改用声明式组件 ID/版本/语义哈希，IL 指纹入口与 `ApplicationCompositionIdentity` 已移除 |
 | `git diff --check` | 通过 |
 
 测试使用离线模型。公开视图、遥测和日志检查覆盖内部快照直接泄露，模型主动复述输入的内容仍属于模型输出。独立发布基线升级测试和真实模型抽查交 F。实际 Credits 不可见，记为未知。
