@@ -67,8 +67,7 @@ public static class ProviderDirectory
     {
         provider = provider with { Models = provider.Models.Select(model => ModelCapacityCatalog.Default.Apply(provider,
             ResolveProtocols(supplier, model))).ToArray() };
-        if (supplier is DashScopeSupplier && provider.Models.Any(model => model.Protocol != "chat" || model.Protocols?.Any(route => route.Id != "chat") == true))
-            throw new ArgumentException("DashScope currently supports the chat protocol only.");
+        supplier.ValidateProvider(provider);
         return new ProtocolModelProvider(provider.Id, http, provider.Models.ToDictionary(model => model.Id,
             model => new ModelRoute(model.Protocol!, model.ContextWindowOverride is { } window
                 ? (model.Protocols is { Length: > 0 } ? model.Protocols : [new ModelProtocol(model.Protocol!)])
@@ -78,8 +77,8 @@ public static class ProviderDirectory
             supplier.SendSession, provider.EnableTools, maxOutputTokens, supplier.ChatTokenParameter)
         {
             AuthenticateAsync = authenticate, IncludeUsage = supplier.IncludeChatUsage,
-            DeepSeekThinking = supplier.Id == "deepseek",
-            PreserveChatReasoning = supplier is DashScopeSupplier,
+            DeepSeekThinking = supplier.DeepSeekThinking,
+            PreserveChatReasoning = supplier.PreserveChatReasoning,
             ConfigureChatReasoning = supplier.ConfigureChatReasoning,
             ConnectionScope = supplier.Id + "\n" + supplier.Revision + "\n" + provider.CredentialScope,
             Protocols = protocols ?? ProtocolModelProvider.DefaultProtocols
@@ -156,13 +155,9 @@ public static class ProviderDirectory
                 .Select(protocol => new ModelProtocol(protocol)).ToArray();
         if (routes.Length == 0 || routes.Any(route => route is null)) return model;
 
-        if (supplier is OpenAiSupplier)
-            routes = routes.Select(route => route.ReasoningEfforts is null
-                ? route with { ReasoningEfforts = OpenAiSupplier.DocumentedEfforts(model.Id, route.Id) }
-                : route).ToArray();
-        if (supplier is DashScopeSupplier)
-            routes = routes.Select(route => route.ReasoningEfforts is null
-                ? route with { ReasoningEfforts = DashScopeSupplier.Efforts(model.Id) } : route).ToArray();
+        if (supplier is not null)
+            routes = routes.Select(route => route.ReasoningEfforts is null && supplier.DocumentedEfforts(model.Id, route.Id) is { } documented
+                ? route with { ReasoningEfforts = documented } : route).ToArray();
         var preferred = routes.Any(route => route.Id == model.Protocol) ? model.Protocol : routes[0].Id;
         return model with { Protocol = preferred, Protocols = routes, ProtocolSource =
             model.Protocols is { Length: > 0 } ? model.ProtocolSource : "adapter" };
@@ -224,14 +219,14 @@ public static class ProviderDirectory
             levels = Property(Property(model, "effort"), "supported_levels");
         if (levels.ValueKind != JsonValueKind.Array) levels = Property(model, "supported_reasoning_efforts");
         if (levels.ValueKind != JsonValueKind.Array)
-            return supplier is OpenAiSupplier ? OpenAiSupplier.DocumentedEfforts(id, protocol) : null;
+            return supplier.DocumentedEfforts(id, protocol);
 
         var efforts = levels.EnumerateArray().Where(value => value.ValueKind == JsonValueKind.String)
             .Select(value => value.GetString()!)
             .Where(value => value.Length is > 0 and <= 32 && value != "default" && value.All(char.IsAsciiLetterOrDigit));
         if (protocol == "generate-content")
             efforts = efforts.Where(value => value is "minimal" or "low" or "medium" or "high");
-        else if (supplier is DeepSeekSupplier || (protocol == "messages" && ReadBool(reasoning, "toggle") == true))
+        else if (supplier.AcceptsNoneReasoningEffort || (protocol == "messages" && ReadBool(reasoning, "toggle") == true))
             efforts = efforts.Prepend("none");
         return efforts.Distinct(StringComparer.Ordinal).ToArray();
     }

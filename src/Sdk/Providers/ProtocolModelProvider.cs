@@ -123,7 +123,7 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
             var call = new ProtocolCall(id, http, uri, request.SessionId, model, ModelCompletion.WithSystemPrompt(request),
                 enableTools && selected.Tools != false ? request.Tools : [], request.MaxOutputTokens ?? maxOutputTokens, chatTokenParameter,
                 sendSession ? $"ses_{request.SessionId:N}" : null, AuthenticateRequestAsync,
-                IncludeUsage ?? (uri.Host is "api.openai.com" or "api.deepseek.com"))
+                IncludeUsage ?? false)
             { ReasoningEffort = request.ReasoningEffort, DeepSeekThinking = DeepSeekThinking,
                 PreserveChatReasoning = PreserveChatReasoning,
                 ConfigureChatReasoning = body => ConfigureChatReasoning?.Invoke(model, request.ReasoningEffort, body) };

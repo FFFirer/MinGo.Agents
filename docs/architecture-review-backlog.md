@@ -18,7 +18,7 @@
 | AR-01 | `RunExecution.ExecuteAsync` 拆分 | P1 | 中 | ✅ 已完成 |
 | AR-02 | `AgentRuntime` 按领域分型 | P1 | 中 | ✅ 已完成 |
 | AR-15 | 统一契约语义（LSP/ISP） | P1 | 小-中 | ✅ 已完成 |
-| AR-05 | 供应商能力声明化 | P2 | 小-中 | 待办 |
+| AR-05 | 供应商能力声明化 | P2 | 小-中 | ✅ 已完成 |
 | AR-08 | 供应商注册表注入化 | P2 | 小 | 待办 |
 | AR-06 | 工具语义元数据化 | P2 | 小 | 待办 |
 | AR-07 | 组合指纹配置化 | P2 | 小 | 待办 |
@@ -234,13 +234,21 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 
 ## 六 · P2 开闭原则与静态状态
 
-### AR-05 供应商能力声明化
+### AR-05 供应商能力声明化 ✅
 
-现状：`src/Sdk/Providers/ProviderDirectory.cs:70-82` 用类型判断（`supplier is DashScopeSupplier`）、`:81` 用标识判断（`supplier.Id == "deepseek"`）、`:227-235` 另一处特判。
+完成内容：
 
-改动：DeepSeekThinking、PreserveChatReasoning、协议限制、特殊参数下沉为 `ISupplierAdapter` 的能力声明；通用工厂不再做类型测试与标识比较。
+1. `ISupplierAdapter` / `SupplierAdapter` 增加能力声明（接口带默认实现，既有实现免改）：`DeepSeekThinking`、`PreserveChatReasoning`、`AcceptsNoneReasoningEffort`、`RequiresEndpoint`、`ValidatesExplicitEndpoint`、`RestrictsEndpointQuery`、`AllowsCustomEndpoints`、`DocumentedEfforts(model, protocol)`、`IsValidModelId(id)`、`ValidateSettings(setting)`、`ValidateProvider(provider)`。
+2. 各内置适配器声明自身规则：DeepSeekSupplier（`DeepSeekThinking`、`AcceptsNoneReasoningEffort`）、DashScopeSupplier（`PreserveChatReasoning`、端点校验与查询/片段限制、自定义端点允许、`DocumentedEfforts`、`ValidateSettings` 保留“DashScope 使用基础地址与同源模型清单地址。”、`ValidateProvider` 保留“DashScope currently supports the chat protocol only.”）、OpenAiSupplier（`DocumentedEfforts`，静态方法改名为 `KnownEfforts`）、OpenCodeSupplier（`IsValidModelId` 正则）、CompatibleSupplier（`RequiresEndpoint`、`AllowsCustomEndpoints`）。
+3. 通用代码不再按类型或 ID 特判：`ProviderDirectory.CreateClient` 改调 `supplier.ValidateProvider` 并读取 `supplier.DeepSeekThinking` / `supplier.PreserveChatReasoning`；`ResolveProtocols` / `ReadEfforts` 改用 `DocumentedEfforts` / `AcceptsNoneReasoningEffort`；`ProviderCatalogBuilder` 的认证方式、端点、自定义端点、模型 ID 校验全部改读适配器声明（认证方式复用 `Definition.AuthenticationModes`），DashScope 专属规则由 `ValidateSettings` 承担。`ProtocolModelProvider` 去掉按 hostname（`api.openai.com` / `api.deepseek.com`）推断 `IncludeUsage` 的回退，未声明时默认不包含（经 `ProviderSettings` 构建的路径由 `IncludeChatUsage` 显式设置，行为不变）。
+4. `ProviderCatalogBuilder.Build` 的凭据参数类型改为 `ICredentialResolver`，降低对 Server 具体类的依赖并便于适配器契约测试。
 
-验收：新增测试用适配器不改通用工厂即可注册并发现。
+证据：
+
+- 新增 `tests/CoreContracts/SupplierContracts.cs`：断言内置适配器能力声明与文档化 effort 列表、DashScope 校验消息、以及一个测试用适配器（`LoopbackSupplier`）无需修改通用工厂即可经 `SupplierRegistry` 注册、经 `ProviderCatalogBuilder` 构建目录、经 `ProviderDirectory.CreateAuthenticated` 绑定路由并完成推理调用与发现。
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Suppliers: capability declarations, adapter-owned validation and custom adapter registration/build/discovery passed.`。
+- `python tests/ServerSmoke/smoke.py`、`provider_expansion_smoke.py --server <dll>` → 退出码 0（含 DashScope 区域、分页、推理强度编码与私有 reasoning 重放用例）。
 
 ### AR-08 供应商注册表注入化
 
@@ -324,4 +332,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-03 | 已完成（2026-12-18） | AgentApi 549 → 28 行，拆出 SettingsApi/SessionApi/ContextApi/RunApi/ApiSupport；MCP 回环校验统一到 SettingsAccess；路由字面量 97 → 97 无差异；构建 0 警告，CoreContracts 与 11 个 ServerSmoke 套件全部通过 |
 | AR-04 | 已完成（2026-12-18） | ProviderSettings 拆出 ProviderCatalogBuilder/ProviderModelDirectory/ProviderProbe；Program.cs 装配闭包抽为 RuntimeComposition；新增 ServerCompositionContracts；构建 0 警告，CoreContracts 与 5 个相关 ServerSmoke 套件通过 |
 | AR-15 | 已完成（2026-12-18） | 新增 ModelProviderCapabilities/ModelResponseObservation；ChatClient 桥接改为显式降级与统一去重；SelectRoute 默认返回 null 显式不支持；InvocationCapabilities 分组视图保持扁平 JSON 与 Query=false 契约；新增 SemanticsContracts；构建 0 警告，CoreContracts、smoke 与 provider_expansion 冒烟通过（remote_agents 冒烟为改造前既有失败） |
-| 其余（AR-05 ～ AR-11、AR-16、AR-17） | 未开始 | — |
+| AR-05 | 已完成（2026-12-18） | ISupplierAdapter/SupplierAdapter 增加能力声明与校验钩子，内置适配器各自声明；通用工厂、目录构建与模型解析不再按类型/ID/主机特判；新增 SupplierContracts（含自定义适配器注册/构建/发现/调用）；构建 0 警告，CoreContracts、smoke、provider_expansion 冒烟通过 |
+| 其余（AR-06 ～ AR-11、AR-16、AR-17） | 未开始 | — |

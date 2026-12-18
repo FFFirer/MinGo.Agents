@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace MinGo.Agents.Providers;
 
@@ -12,6 +13,28 @@ public interface ISupplierAdapter
     string ChatTokenParameter { get; }
     void ConfigureChatReasoning(string model, string? effort, IDictionary<string, object> body)
     { if (effort is not null) body["reasoning_effort"] = effort; }
+    /// <summary>Inject the provider-native thinking toggle when a reasoning effort is set.</summary>
+    bool DeepSeekThinking => false;
+    /// <summary>Preserve private chat reasoning content for tool continuation replay.</summary>
+    bool PreserveChatReasoning => false;
+    /// <summary>Whether the disabled reasoning option ("none") is accepted even when inventory levels omit it.</summary>
+    bool AcceptsNoneReasoningEffort => false;
+    /// <summary>Provider configuration requires an explicit endpoint address.</summary>
+    bool RequiresEndpoint => false;
+    /// <summary>An explicitly configured endpoint must be a valid HTTP(S) base address.</summary>
+    bool ValidatesExplicitEndpoint => false;
+    /// <summary>Endpoint addresses must not carry query or fragment parts.</summary>
+    bool RestrictsEndpointQuery => false;
+    /// <summary>Provider configuration accepts custom chat/responses/models endpoint fields.</summary>
+    bool AllowsCustomEndpoints => false;
+    /// <summary>Default reasoning effort levels documented by the adapter when inventory metadata omits them.</summary>
+    string[]? DocumentedEfforts(string model, string protocol) => null;
+    /// <summary>Whether a model ID is valid for this provider kind.</summary>
+    bool IsValidModelId(string id) => true;
+    /// <summary>Provider-specific configuration rules validated while building the catalog.</summary>
+    void ValidateSettings(ProviderSetting setting) { }
+    /// <summary>Provider-specific rules over resolved model protocols and routes.</summary>
+    void ValidateProvider(ProviderSetting provider) { }
     string? Address(ProviderSetting provider);
     string[] Protocols(ProviderSetting provider);
     string[] ConventionalProtocols(string model, string? preferred);
@@ -51,6 +74,17 @@ public abstract class SupplierAdapter(string id, string name, string? address, p
     public virtual string ChatTokenParameter => "max_tokens";
     public virtual void ConfigureChatReasoning(string model, string? effort, IDictionary<string, object> body)
     { if (effort is not null) body["reasoning_effort"] = effort; }
+    public virtual bool DeepSeekThinking => false;
+    public virtual bool PreserveChatReasoning => false;
+    public virtual bool AcceptsNoneReasoningEffort => false;
+    public virtual bool RequiresEndpoint => false;
+    public virtual bool ValidatesExplicitEndpoint => false;
+    public virtual bool RestrictsEndpointQuery => false;
+    public virtual bool AllowsCustomEndpoints => false;
+    public virtual string[]? DocumentedEfforts(string model, string protocol) => null;
+    public virtual bool IsValidModelId(string id) => true;
+    public virtual void ValidateSettings(ProviderSetting setting) { }
+    public virtual void ValidateProvider(ProviderSetting provider) { }
     public virtual string? Address(ProviderSetting provider) => address;
     public virtual string[] Protocols(ProviderSetting provider) => [.. protocols];
     public virtual string[] ConventionalProtocols(string model, string? preferred) => [.. protocols];
@@ -88,9 +122,10 @@ public abstract class SupplierAdapter(string id, string name, string? address, p
 public sealed class OpenAiSupplier() : SupplierAdapter("openai", "OpenAI", "https://api.openai.com/v1", "responses", "chat")
 {
     // OpenAI's model inventory does not currently include reasoning effort metadata.
-    internal static string[] DocumentedEfforts(string model, string protocol)
+    public override string[]? DocumentedEfforts(string model, string protocol) => KnownEfforts(model, protocol);
+    internal static string[] KnownEfforts(string model, string protocol)
     {
-        var id = System.Text.RegularExpressions.Regex.Replace(model, @"-\d{4}-\d{2}-\d{2}$", "");
+        var id = Regex.Replace(model, @"-\d{4}-\d{2}-\d{2}$", "");
         return id switch
         {
             "gpt-6-astra" or "gpt-6.1-sol" or "gpt-6.2-astra" or "gpt-6.2-sol" =>
@@ -132,6 +167,8 @@ public sealed class OpenAiSupplier() : SupplierAdapter("openai", "OpenAI", "http
 public sealed class DeepSeekSupplier() : SupplierAdapter("deepseek", "DeepSeek", "https://api.deepseek.com", "chat", "responses", "messages")
 {
     public override bool IncludeChatUsage => true;
+    public override bool DeepSeekThinking => true;
+    public override bool AcceptsNoneReasoningEffort => true;
 
     public override Uri Inference(ProviderSetting provider, string protocol, string model) =>
         protocol == "messages" ? new(BaseUri(provider), "anthropic/v1/messages") : base.Inference(provider, protocol, model);
@@ -146,6 +183,7 @@ public abstract class OpenCodeSupplier(string id, string name, string address)
     : SupplierAdapter(id, name, address, "chat", "responses", "messages", "generate-content")
 {
     public override bool SendSession => true;
+    public override bool IsValidModelId(string id) => Regex.IsMatch(id, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z");
     public override Uri ModelsAddress(ProviderSetting provider) => new(BaseUri(provider), "v1/models");
 
     public override async Task<ModelSetting[]> DiscoverAsync(ProviderSetting provider, HttpClient http,
@@ -210,6 +248,8 @@ public sealed class OpenCodeGoSupplier()
 
 public sealed class CompatibleSupplier() : SupplierAdapter("compatible", "OpenAI 兼容", null, "chat", "responses")
 {
+    public override bool RequiresEndpoint => true;
+    public override bool AllowsCustomEndpoints => true;
     public override ProviderDirectory.ProviderType Definition => base.Definition with
     {
         EditableEndpoints = true, AuthenticationModes = ["auto", "none", "bearer", "api-key"],

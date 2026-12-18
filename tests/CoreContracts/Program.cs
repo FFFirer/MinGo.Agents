@@ -121,6 +121,7 @@ await MultimodalContracts.VerifyAsync();
 await RefactoringContracts.VerifyAsync();
 await SessionMutationContracts.VerifyAsync();
 await SemanticsContracts.VerifyAsync();
+await SupplierContracts.VerifyAsync();
 ServerCompositionContracts.Verify();
 await CompositionContracts.VerifyAsync();
 RunTransitionContracts.Verify();

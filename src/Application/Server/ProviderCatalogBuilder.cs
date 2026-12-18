@@ -8,7 +8,7 @@ internal static class ProviderCatalogBuilder
 {
     public static (ModelProviderRegistration[] Providers, AgentModel[] Models) Build(ProviderSetting[] settings,
         SupplierRegistry suppliers, IReadOnlyDictionary<string, IModelProtocol> protocols, HttpClient http,
-        ProviderCredentials credentials, Func<ProviderSetting, ModelSetting[]> viewModels)
+        ICredentialResolver credentials, Func<ProviderSetting, ModelSetting[]> viewModels)
     {
         var providers = new List<ModelProviderRegistration>();
         var models = new List<AgentModel>();
@@ -28,23 +28,22 @@ internal static class ProviderCatalogBuilder
 
             var supplier = suppliers.Find(setting.Kind);
             var supported = supplier?.Protocols(setting).Where(protocols.ContainsKey).ToArray() ?? [];
-            if (supported.Length == 0)
+            if (supplier is null || supported.Length == 0)
                 throw new ArgumentException("提供商类型无效。");
             if (setting.Authentication is { } authentication &&
-                (setting.Kind != ServerConstants.CompatibleProvider || authentication is not ("auto" or "none" or "bearer" or "api-key")))
+                (supplier.Definition.AuthenticationModes is not { } modes || !modes.Contains(authentication)))
                 throw new ArgumentException("提供商认证方式无效。");
-            if ((setting.Kind == ServerConstants.CompatibleProvider || supplier is DashScopeSupplier && setting.Endpoint is not null) &&
+            if ((supplier.RequiresEndpoint || setting.Endpoint is not null && supplier.ValidatesExplicitEndpoint) &&
                 (!Uri.TryCreate(setting.Endpoint, UriKind.Absolute, out var endpoint) ||
                 endpoint.Scheme is not ("https" or "http") || endpoint.UserInfo.Length != 0 ||
-                ((setting.UseBaseAddress || supplier is DashScopeSupplier) && (endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0))))
+                ((setting.UseBaseAddress || supplier.RestrictsEndpointQuery) && (endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0))))
                 throw new ArgumentException("兼容提供商需要有效的 HTTP(S) 地址。基础地址不能包含查询或片段。");
             if (new[] { setting.ModelsEndpoint, setting.ChatEndpoint, setting.ResponsesEndpoint }.OfType<string>().Any(address =>
-                (setting.Kind != ServerConstants.CompatibleProvider && supplier is not DashScopeSupplier) || !Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+                !supplier.AllowsCustomEndpoints || !Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
                 uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 ||
                 uri.GetLeftPart(UriPartial.Authority) != new Uri(setting.Endpoint!).GetLeftPart(UriPartial.Authority)))
                 throw new ArgumentException("自定义接口地址必须与 API 地址使用相同的协议、主机和端口。");
-            if (supplier is DashScopeSupplier && (setting.ChatEndpoint is not null || setting.ResponsesEndpoint is not null ||
-                setting.ModelsEndpoint is not null && setting.Endpoint is null)) throw new ArgumentException("DashScope 使用基础地址与同源模型清单地址。");
+            supplier.ValidateSettings(setting);
             if (!setting.UseBaseAddress && (setting.ChatEndpoint is not null || setting.ResponsesEndpoint is not null))
                 throw new ArgumentException("单独配置推理接口前，请启用基础地址。");
 
@@ -53,7 +52,7 @@ internal static class ProviderCatalogBuilder
                     (routes.Any(p => p is null || !supported.Contains(p.Id)) ||
                     routes.Select(p => p.Id).Distinct().Count() != routes.Length ||
                     !routes.Any(p => p.Id == m.Protocol) || (m.Enabled && !routes.Any(p => p.Streaming && (p.InputModalities is not { Length: > 0 } || p.InputModalities.Contains("text")))))) ||
-                ((setting.Kind is "zen" or "opencode-go") && !Regex.IsMatch(m.Id, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"))))
+                !supplier.IsValidModelId(m.Id)))
                 throw new ArgumentException("模型默认协议或协议能力配置无效。");
 
             if (setting.Models.Any(m => m.ContextWindowOverride is < 1024))

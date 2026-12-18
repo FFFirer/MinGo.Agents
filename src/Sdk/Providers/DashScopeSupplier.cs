@@ -11,6 +11,22 @@ public sealed class DashScopeSupplier : SupplierAdapter
     private static string Endpoint(string region) => "https://" + (region switch
     { "dashscope" => "dashscope.aliyuncs.com", "dashscope-intl" => "dashscope-intl.aliyuncs.com", "dashscope-us" => "dashscope-us.aliyuncs.com", "dashscope-hk" => "cn-hongkong.dashscope.aliyuncs.com", _ => throw new ArgumentException("Unknown DashScope region.") }) + "/compatible-mode/v1";
     public override bool IncludeChatUsage => true;
+    public override bool PreserveChatReasoning => true;
+    public override bool ValidatesExplicitEndpoint => true;
+    public override bool RestrictsEndpointQuery => true;
+    public override bool AllowsCustomEndpoints => true;
+    public override string[]? DocumentedEfforts(string model, string protocol) => Efforts(model);
+    public override void ValidateSettings(ProviderSetting setting)
+    {
+        if (setting.ChatEndpoint is not null || setting.ResponsesEndpoint is not null ||
+            setting.ModelsEndpoint is not null && setting.Endpoint is null)
+            throw new ArgumentException("DashScope 使用基础地址与同源模型清单地址。");
+    }
+    public override void ValidateProvider(ProviderSetting provider)
+    {
+        if (provider.Models.Any(model => model.Protocol != "chat" || model.Protocols?.Any(route => route.Id != "chat") == true))
+            throw new ArgumentException("DashScope currently supports the chat protocol only.");
+    }
     public override string[] ConventionalProtocols(string model, string? preferred) => preferred is null or "chat"
         ? ["chat"] : throw new ArgumentException("DashScope currently supports the chat protocol only.");
     public override string? Address(ProviderSetting provider) => provider.Endpoint ?? base.Address(provider);
