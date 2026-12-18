@@ -11,6 +11,7 @@ public sealed class PreparedModelProvider(IModelProvider provider, Func<ModelReq
 {
     public ModelContextLimits? ContextLimits => provider.ContextLimits;
     public IReadOnlyList<string> InputModalities => provider.InputModalities;
+    public ModelProviderCapabilities Capabilities => provider.Capabilities;
     public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta, CancellationToken ct) =>
         provider is IPreparedModelProvider pipeline
             ? pipeline.CompletePreparedAsync(request, onDelta, prepare, ct)

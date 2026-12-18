@@ -15,6 +15,11 @@ public sealed class ChatClientModelProvider : IModelProvider, IDisposable
     private int disposed;
     public ModelContextLimits? ContextLimits { get; }
     public IReadOnlyList<string> InputModalities { get; }
+    /// <summary>The borrowed client's reasoning modes own effort and private signatures are not replayed; unsupported fields degrade.</summary>
+    public ModelProviderCapabilities Capabilities { get; } = new()
+    {
+        SupportsReasoningEffort = false, SupportsThoughtSignatureReplay = false
+    };
     public ChatClientModelProvider(IChatClient client, string model, ModelContextLimits? contextLimits = null,
         IReadOnlyList<string>? inputModalities = null, bool ownsClient = false)
     {
@@ -26,14 +31,13 @@ public sealed class ChatClientModelProvider : IModelProvider, IDisposable
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         cancellationToken.ThrowIfCancellationRequested();
-        if (request.ReasoningEffort is not null) throw new NotSupportedException("Configure reasoning on the borrowed client; this bridge does not infer vendor reasoning modes.");
+        request = Capabilities.Adapt(request);
         var messages = new List<ChatMessage>();
         if (request.SystemPrompt is { } system) messages.Add(new(ChatRole.System, system));
         foreach (var message in request.Messages)
         {
             AgentAttachment.Validate(message.Attachments, InputModalities);
             var calls = message.Calls ?? (message.Call is { } singleCall ? [singleCall] : []);
-            if (calls.Any(call => call.ThoughtSignature is not null)) throw new NotSupportedException("Private tool thought signatures cannot be replayed through this bridge.");
             var contents = new List<AIContent>();
             if (message.Role == "tool")
             {
@@ -59,9 +63,12 @@ public sealed class ChatClientModelProvider : IModelProvider, IDisposable
         var text = new StringBuilder(); var resultCalls = new Dictionary<string, ToolCall>(StringComparer.Ordinal);
         ModelUsage? usage = null; string? responseModel = null, responseId = null, finish = null; double? firstOutput = null;
         var started = Stopwatch.GetTimestamp();
+        var observation = new ModelResponseObservation(request.ObserveResponse);
         await foreach (var update in client.GetStreamingResponseAsync(messages, options, cancellationToken).WithCancellation(cancellationToken))
         {
             // Conversation/continuation IDs and raw representations deliberately remain private.
+            var metadataBearing = update.ModelId is not null || update.ResponseId is not null || update.FinishReason is not null ||
+                update.Contents.Any(content => content is UsageContent);
             responseModel = update.ModelId ?? responseModel; responseId = update.ResponseId ?? responseId;
             finish = update.FinishReason?.ToString() ?? finish;
             foreach (var content in update.Contents)
@@ -89,8 +96,7 @@ public sealed class ChatClientModelProvider : IModelProvider, IDisposable
                     default: throw new NotSupportedException("Unsupported response content from IChatClient.");
                 }
             }
-            if (request.ObserveResponse is { } observe)
-                await observe(new(usage, responseModel, responseId, finish, firstOutput), cancellationToken);
+            await observation.DeliverAsync(new(usage, responseModel, responseId, finish, firstOutput), metadataBearing, cancellationToken);
         }
         cancellationToken.ThrowIfCancellationRequested();
         return new("assistant", text.ToString(), resultCalls.Values.FirstOrDefault()) { Calls = resultCalls.Count > 0 ? resultCalls.Values.ToArray() : null,

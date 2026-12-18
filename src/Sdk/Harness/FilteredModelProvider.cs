@@ -8,6 +8,7 @@ internal sealed class FilteredModelProvider(IModelProvider provider, ITextFilter
 {
     public ModelContextLimits? ContextLimits => provider.ContextLimits;
     public IReadOnlyList<string> InputModalities => provider.InputModalities;
+    public ModelProviderCapabilities Capabilities => provider.Capabilities;
     public Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta, CancellationToken ct) =>
         CompletePreparedAsync(request, onDelta, input => input, ct);
 

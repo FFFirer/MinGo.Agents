@@ -63,14 +63,24 @@ internal sealed class AgentSessionConfiguration(AgentRuntime runtime)
             var currentRoute = session.Route;
             if (currentRoute is null && catalog.Models.TryGetValue(session.ModelId, out var currentModel))
                 currentRoute = catalog.Providers[currentModel.Provider].Resolver?
-                    .SelectRoute(currentModel.Name, null, session.Plan.ToolNames.Count > 0).Binding;
+                    .SelectRoute(currentModel.Name, null, session.Plan.ToolNames.Count > 0)?.Binding;
             preferences[session.ModelId] = new(session.ReasoningEffort, session.ContextLimits, currentRoute);
             static string Key(string model, string? route) => System.Text.Json.JsonSerializer.Serialize(new[] { model, route ?? "" });
             preferences[Key(session.ModelId, currentRoute?.Protocol)] = preferences[session.ModelId];
             preferences.TryGetValue(modelId, out var saved);
             var registration = catalog.Providers[model.Provider];
-            if (registration.Resolver is null && protocol is not null) throw new ArgumentException("Protocol selection is unsupported.");
-            var bound = registration.Resolver?.SelectRoute(model.Name, protocol ?? saved?.Route?.Protocol, session.Plan.ToolNames.Count > 0);
+            (ModelRouteBinding Binding, IModelProvider Provider)? bound = null;
+            if (registration.Resolver is null)
+            {
+                if (protocol is not null) throw new ArgumentException("Protocol selection is unsupported.");
+            }
+            else
+            {
+                var requested = protocol ?? saved?.Route?.Protocol;
+                bound = registration.Resolver.SelectRoute(model.Name, requested, session.Plan.ToolNames.Count > 0);
+                if (bound is null && requested is not null)
+                    throw new ArgumentException("Protocol selection is unsupported.");
+            }
             if (!preferences.TryGetValue(Key(modelId, bound?.Binding.Protocol), out var matching))
                 matching = saved?.Route?.Protocol == bound?.Binding.Protocol ? saved : null;
             saved = matching;

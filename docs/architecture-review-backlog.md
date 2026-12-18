@@ -17,7 +17,7 @@
 | AR-04 | `ProviderSettings` 按域拆分 | P1 | 小-中 | ✅ 已完成 |
 | AR-01 | `RunExecution.ExecuteAsync` 拆分 | P1 | 中 | ✅ 已完成 |
 | AR-02 | `AgentRuntime` 按领域分型 | P1 | 中 | ✅ 已完成 |
-| AR-15 | 统一契约语义（LSP/ISP） | P1 | 小-中 | 待办 |
+| AR-15 | 统一契约语义（LSP/ISP） | P1 | 小-中 | ✅ 已完成 |
 | AR-05 | 供应商能力声明化 | P2 | 小-中 | 待办 |
 | AR-08 | 供应商注册表注入化 | P2 | 小 | 待办 |
 | AR-06 | 工具语义元数据化 | P2 | 小 | 待办 |
@@ -214,13 +214,23 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 
 ## 五 · P1 契约语义
 
-### AR-15 统一契约语义（LSP / ISP）
+### AR-15 统一契约语义（LSP / ISP） ✅
 
-1. **模型提供方能力面差异**：`src/Sdk/Providers.ExtensionsAI/ChatClientModelProvider.cs:29`（ReasoningEffort 抛 `NotSupportedException`）、`:36`（ThoughtSignature 拒绝重放）、`:89`（未知 content 抛异常）与 `ProtocolModelProvider` 支持面不同；`ObserveResponse` 去重语义不一致。方案：引入 `ModelProviderCapabilities` 声明，不支持项显式降级；去重语义统一以 Core 模型完成为准。
-2. **路由解析默认实现**：`src/Sdk/Core/ModelRouting.cs:7-8` 的默认 `SelectRoute` 对显式协议抛异常，唯一实现覆盖为接受 → 改为返回显式结果。
-3. **调用能力标志**：`src/Sdk/Invocation/Invocation.cs:7-17` 用 11 个布尔协商语义 → 分组为查询/控制/检视三组 record，并写明 `Query=false` 时 `QueryAsync` 的契约。
+完成内容：
 
-验收：新增能力声明与降级路径的契约测试；现有支持路径行为不变。
+1. **模型提供方能力声明与降级**：新增 `ModelProviderCapabilities`（`src/Sdk/Core/ModelProviderCapabilities.cs`），声明 `SupportsReasoningEffort`、`SupportsThoughtSignatureReplay`，`Adapt(ModelRequest)` 显式裁剪不支持的请求字段（只改可选字段，不改调用方对象、消息顺序、调用 ID 与其它字段）。`IModelProvider` 增加默认接口成员 `Capabilities`（默认全支持）；`PreparedModelProvider`、`HarnessPipeline.ModelPipeline`、`FilteredModelProvider` 透传 `Capabilities`。`ChatClientModelProvider` 声明两项均不支持并在入口调用 `Capabilities.Adapt(request)`：ReasoningEffort 与 ThoughtSignature 不再抛 `NotSupportedException`，改为降级；未知响应 content 仍抛 `NotSupportedException`。`ProtocolModelProvider` 保留默认全支持。
+2. **响应观察去重统一**：新增 `ModelResponseObservation`，按“元数据相关更新且合并快照变化才回调”的规则统一去重；`Providers` 的 `ModelCompletion` 与 `ChatClientModelProvider` 共用同一实现（结果与原先 Protocol 路径一致，ChatClient 路径不再在每个流更新上重复回调）。
+3. **路由解析默认实现**：`IModelRouteResolver.SelectRoute` 默认实现对显式协议返回 `null`（显式不支持结果）而不是抛异常；`ProtocolModelProvider` 类上保留非空 `SelectRoute` 重载，显式实现接口返回可空结果。`AgentSessionConfiguration` 处理 `null` 结果：请求了协议但解析器不支持时抛 `ArgumentException("Protocol selection is unsupported.")`；解析器缺失时的既有行为不变（仅显式 `protocol` 参数报错）。
+4. **调用能力分组**：新增 `InvocationQueryCapabilities` / `InvocationControlCapabilities` / `InvocationInspectionCapabilities` 视图 record，`InvocationCapabilities` 暴露 `QueryCapabilities` / `Control` / `InspectionCapabilities`（`[JsonIgnore]`，扁平 JSON 字段集合与顺序不变，远端 Agent 身份哈希不受影响）；`InvocationClient` 的检查改为读取分组视图。明确并文档化 `Query=false` 契约：`QueryAsync` 不联系后端——有本机认领记录时返回 `pending_confirmation`，无记录时返回 `null`（现有行为，补入 XML 文档与契约测试）。
+
+证据：
+
+- 新增 `tests/CoreContracts/SemanticsContracts.cs`：能力默认与裁剪（单 Call 与 Calls 两种签名位置、调用方对象不变）、默认接口成员与包装透传、默认 `SelectRoute` 显式不支持返回 `null`、观察去重、能力分组映射与扁平 JSON 字段集合、盲后端 `Query=false` 的 `pending_confirmation` / `null` / `NotSupportedException` 契约。
+- `ChatClientContracts` 更新：断言桥接声明能力、ReasoningEffort 与签名降级后请求仍送达客户端且调用 ID 保留（原“拒绝抛异常”改为降级）。
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Semantics: provider capabilities/adaptation, route default result, observation dedup, grouped capabilities and blind query contract passed.`。
+- `python tests/ServerSmoke/smoke.py`、`provider_expansion_smoke.py` → 退出码 0。
+- 遗留观察：`remote_agents_smoke.py` 在 `a8c644f`（AR-14 后、AR-15 前）即以同一断言（远端用量 requests=0）失败，属改造前既有问题，未纳入本次。
 
 ## 六 · P2 开闭原则与静态状态
 
@@ -313,4 +323,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-02 | 已完成（2026-12-18） | 取消 partial，拆为 AgentSessionDirectory/AgentSessionConfiguration/AgentContextService/AgentInteractionService/AgentReconciliationService + AgentRuntime facade；新增 MutateSessionAsync 共享模板（Rename 补齐守卫）与 ResolveSessionExecution；RunHost 合并加锁转发；新增 SessionMutationContracts；构建 0 警告，CoreContracts 与 smoke/interaction/skills 冒烟通过 |
 | AR-03 | 已完成（2026-12-18） | AgentApi 549 → 28 行，拆出 SettingsApi/SessionApi/ContextApi/RunApi/ApiSupport；MCP 回环校验统一到 SettingsAccess；路由字面量 97 → 97 无差异；构建 0 警告，CoreContracts 与 11 个 ServerSmoke 套件全部通过 |
 | AR-04 | 已完成（2026-12-18） | ProviderSettings 拆出 ProviderCatalogBuilder/ProviderModelDirectory/ProviderProbe；Program.cs 装配闭包抽为 RuntimeComposition；新增 ServerCompositionContracts；构建 0 警告，CoreContracts 与 5 个相关 ServerSmoke 套件通过 |
-| 其余（AR-05 ～ AR-11、AR-15 ～ AR-17） | 未开始 | — |
+| AR-15 | 已完成（2026-12-18） | 新增 ModelProviderCapabilities/ModelResponseObservation；ChatClient 桥接改为显式降级与统一去重；SelectRoute 默认返回 null 显式不支持；InvocationCapabilities 分组视图保持扁平 JSON 与 Query=false 契约；新增 SemanticsContracts；构建 0 警告，CoreContracts、smoke 与 provider_expansion 冒烟通过（remote_agents 冒烟为改造前既有失败） |
+| 其余（AR-05 ～ AR-11、AR-16、AR-17） | 未开始 | — |

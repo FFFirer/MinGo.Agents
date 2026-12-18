@@ -47,6 +47,8 @@ public interface IModelProvider
 {
     IReadOnlyList<string> InputModalities => ["text"];
     ModelContextLimits? ContextLimits => null;
+    /// <summary>Optional request features the provider supports; unsupported features degrade via <see cref="ModelProviderCapabilities.Adapt"/>.</summary>
+    ModelProviderCapabilities Capabilities => ModelProviderCapabilities.Default;
 
     Task<AgentMessage> CompleteAsync(ModelRequest request, Func<string, ValueTask>? onDelta,
         CancellationToken cancellationToken);

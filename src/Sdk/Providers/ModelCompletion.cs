@@ -21,7 +21,7 @@ internal static class ModelCompletion
         string? upstreamId = null;
         string? finishReason = null;
         double? firstOutput = null;
-        ModelResponseMetadata? lastObserved = null;
+        var observation = new ModelResponseObservation(observe);
         await foreach (var update in updates.WithCancellation(ct))
         {
             if (update.Usage is { } current)
@@ -29,12 +29,8 @@ internal static class ModelCompletion
             responseModel = update.ResponseModel ?? responseModel;
             upstreamId = update.UpstreamId ?? upstreamId;
             finishReason = update.FinishReason ?? finishReason;
-            if (observe is not null && (update.Usage is not null || update.ResponseModel is not null ||
-                update.UpstreamId is not null || update.FinishReason is not null))
-            {
-                var metadata = new ModelResponseMetadata(usage, responseModel, upstreamId, finishReason, firstOutput);
-                if (metadata != lastObserved) { await observe(metadata, ct); lastObserved = metadata; }
-            }
+            await observation.DeliverAsync(new ModelResponseMetadata(usage, responseModel, upstreamId, finishReason, firstOutput),
+                update.Usage is not null || update.ResponseModel is not null || update.UpstreamId is not null || update.FinishReason is not null, ct);
             if (update.Tool is { } call)
             {
                 firstOutput ??= Stopwatch.GetElapsedTime(started).TotalMilliseconds;

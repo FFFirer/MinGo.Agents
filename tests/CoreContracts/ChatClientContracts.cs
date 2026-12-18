@@ -47,7 +47,14 @@ internal static class ChatClientContracts
             await visual.CompleteAsync(request with { Messages = [new("user", "document") { Attachments = [pdf] }] }, null, default);
             Check(client.Requests.Last().SelectMany(message => message.Contents).OfType<DataContent>().Single().Name == "fixture.pdf", "PDF lost file name.");
         }
-        await Reject<NotSupportedException>(() => adapter.CompleteAsync(request with { Messages = [new("assistant", "", new("signed", "effect", "{}") { ThoughtSignature = "private" })] }, null, default));
+        Check(!adapter.Capabilities.SupportsReasoningEffort && !adapter.Capabilities.SupportsThoughtSignatureReplay,
+            "Bridge must declare its unsupported request features.");
+        var signedCall = new ToolCall("signed", "effect", "{}") { ThoughtSignature = "private" };
+        var beforeSigned = client.Requests.Count;
+        await adapter.CompleteAsync(request with { Messages = [new("assistant", "", signedCall)], ReasoningEffort = "high" }, null, default);
+        Check(client.Requests.Count == beforeSigned + 1 &&
+            client.Requests.Last().SelectMany(message => message.Contents).OfType<FunctionCallContent>().Single().CallId == "signed" &&
+            signedCall.ThoughtSignature == "private", "Unsupported effort or signature did not degrade without mutating caller data.");
         var observations = new List<ModelResponseMetadata>();
         client.Mode = "failure";
         before = client.FinallyCount;
@@ -65,7 +72,7 @@ internal static class ChatClientContracts
         var owned = new Fake(); var owner = new ChatClientModelProvider(owned, "model", ownsClient: true);
         owner.Dispose(); owner.Dispose(); Check(owned.Disposed == 1, "Owned client must be released once.");
         await Reject<ObjectDisposedException>(() => owner.CompleteAsync(request, null, default));
-        Console.WriteLine("7C IChatClient: Core text/tool/result loop, IDs, usage/unknown/partial failure, media declaration, private-state refusal, cancellation and borrowed/owned cleanup passed.");
+        Console.WriteLine("7C IChatClient: Core text/tool/result loop, IDs, usage/unknown/partial failure, media declaration, private-state degradation, cancellation and borrowed/owned cleanup passed.");
     }
     private sealed class Fake : IChatClient
     {

@@ -92,6 +92,8 @@ public sealed class ProtocolModelProvider : IModelRouteResolver
 
     public (ModelRouteBinding Binding, IModelProvider Provider) SelectRoute(string model, string? protocol, bool preferTools)
         => Bind(model, null, preferTools, false, protocol);
+    (ModelRouteBinding Binding, IModelProvider Provider)? IModelRouteResolver.SelectRoute(string model, string? protocol, bool preferTools)
+        => SelectRoute(model, protocol, preferTools);
 
     private (ModelRouteBinding Binding, IModelProvider Provider) Bind(string model, ModelRouteBinding? binding,
         bool preferTools, bool requireUnambiguous, string? protocolId)

@@ -4,6 +4,12 @@ using System.Text.Json;
 
 namespace MinGo.Agents.Invocation;
 
+/// <summary>Query capability. When disabled, QueryAsync never contacts the backend: a recorded claim yields pending_confirmation and an unknown invocation yields null.</summary>
+public sealed record InvocationQueryCapabilities(bool Enabled);
+/// <summary>Continuation control capabilities: cancel, resume, approval decisions and reconciliation.</summary>
+public sealed record InvocationControlCapabilities(bool Cancel, bool Resume, bool Approval, bool Reconciliation);
+/// <summary>Inspection capabilities: inspection text, model call metadata and task results.</summary>
+public sealed record InvocationInspectionCapabilities(bool Inspection, bool ModelCalls, bool TaskResults);
 public sealed record InvocationCapabilities(bool HarnessInterception, bool IdempotentSubmission)
 {
     public bool Query { get; init; } = true;
@@ -14,6 +20,14 @@ public sealed record InvocationCapabilities(bool HarnessInterception, bool Idemp
     public bool Inspection { get; init; }
     public bool ModelCalls { get; init; }
     public bool TaskResults { get; init; }
+
+    // Grouped views over the flat wire fields; serialization keeps the existing flat property set.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public InvocationQueryCapabilities QueryCapabilities => new(Query);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public InvocationControlCapabilities Control => new(Cancel, Resume, Approval, Reconciliation);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public InvocationInspectionCapabilities InspectionCapabilities => new(Inspection, ModelCalls, TaskResults);
 }
 public sealed record InvocationRequest(Guid SessionId, Guid InvocationId, string? Prompt = null,
     Guid? RunId = null, int? Revision = null)
@@ -42,6 +56,8 @@ public interface IAgentInvocation
 {
     InvocationCapabilities Capabilities { get; }
     Task<InvocationStatus> SubmitAsync(InvocationRequest request, CancellationToken ct = default);
+    /// <summary>Returns recorded state. When query capability is disabled, the backend is not contacted:
+    /// a recorded claim yields pending_confirmation and an unknown invocation yields null.</summary>
     Task<InvocationStatus?> QueryAsync(Guid sessionId, Guid invocationId, CancellationToken ct = default);
     Task<InvocationStatus?> CancelAsync(Guid sessionId, Guid invocationId, CancellationToken ct = default);
     Task<InvocationStatus> ResumeAsync(InvocationRequest request, CancellationToken ct = default);
@@ -65,7 +81,7 @@ public sealed class InvocationClient(string directory, IInvocationBackend backen
 
     public Task<InvocationStatus> ResumeAsync(InvocationRequest request, CancellationToken ct = default)
     {
-        if (!Capabilities.Resume || request.Decision is not null || request.Reconciliation is not null) throw new NotSupportedException();
+        if (!Capabilities.Control.Resume || request.Decision is not null || request.Reconciliation is not null) throw new NotSupportedException();
         if (request.Prompt is not null || request.RunId is null || request.RunId == Guid.Empty ||
             request.Revision is null or < 0)
             throw new ArgumentException("A resume requires a run ID and revision.", nameof(request));
@@ -74,12 +90,12 @@ public sealed class InvocationClient(string directory, IInvocationBackend backen
 
     public Task<InvocationStatus> DecideAsync(InvocationRequest request, CancellationToken ct = default)
     {
-        if (!Capabilities.Approval || request.Decision is null || request.Reconciliation is not null) throw new NotSupportedException();
+        if (!Capabilities.Control.Approval || request.Decision is null || request.Reconciliation is not null) throw new NotSupportedException();
         ValidateContinuation(request); return DispatchAsync(request, ct);
     }
     public Task<InvocationStatus> ReconcileAsync(InvocationRequest request, CancellationToken ct = default)
     {
-        if (!Capabilities.Reconciliation || request.Reconciliation is null || request.Decision is not null) throw new NotSupportedException();
+        if (!Capabilities.Control.Reconciliation || request.Reconciliation is null || request.Decision is not null) throw new NotSupportedException();
         ValidateContinuation(request); return DispatchAsync(request, ct);
     }
     private static void ValidateContinuation(InvocationRequest request)
@@ -105,10 +121,10 @@ public sealed class InvocationClient(string directory, IInvocationBackend backen
     }
 
     public Task<InvocationStatus?> QueryAsync(Guid sessionId, Guid invocationId, CancellationToken ct = default) =>
-        LookupAsync(sessionId, invocationId, Capabilities.Query ? backend.QueryAsync : static (_, _, _) => Task.FromResult<InvocationStatus?>(null), ct);
+        LookupAsync(sessionId, invocationId, Capabilities.QueryCapabilities.Enabled ? backend.QueryAsync : static (_, _, _) => Task.FromResult<InvocationStatus?>(null), ct);
 
     public Task<InvocationStatus?> CancelAsync(Guid sessionId, Guid invocationId, CancellationToken ct = default) =>
-        Capabilities.Cancel ? LookupAsync(sessionId, invocationId, backend.CancelAsync, ct) : throw new NotSupportedException();
+        Capabilities.Control.Cancel ? LookupAsync(sessionId, invocationId, backend.CancelAsync, ct) : throw new NotSupportedException();
 
     private async Task<InvocationStatus?> LookupAsync(Guid sessionId, Guid invocationId,
         Func<Guid, Guid, CancellationToken, Task<InvocationStatus?>> operation, CancellationToken ct)
