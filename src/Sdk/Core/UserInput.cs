@@ -33,7 +33,16 @@ public sealed record UserInput(Question[] Questions)
               "description":{"type":"string"},"recommended":{"type":"boolean"}}}}
           }}}
         }}
-        """)), (_, _) => throw new InvalidOperationException("Requires an interactive agent loop."));
+        """)), (_, _) => throw new InvalidOperationException("Requires an interactive agent loop."))
+    {
+        Semantics = new ToolSemantics
+        {
+            Kind = ToolKind.AskUser,
+            ParseQuestions = Parse,
+            AnswerQuestions = (input, answers) => input.Result(answers),
+            InvalidArgumentsResult = "Invalid request_user_input questions. Check ids, types, options and selection limits."
+        }
+    };
 
     private static bool Blank(string? value) => string.IsNullOrWhiteSpace(value);
     public static UserInput? Parse(string arguments)

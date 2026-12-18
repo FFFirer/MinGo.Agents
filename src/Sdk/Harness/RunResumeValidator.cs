@@ -124,7 +124,7 @@ internal sealed class RunResumeValidator(HarnessOptions options)
         IReadOnlyDictionary<string, AgentTool> allowedTools)
     {
         if (accepted?.Kind == "question" && (!allowedTools.TryGetValue(accepted.ToolName, out var questionTool) ||
-            questionTool.Execute != UserInput.Tool.Execute)) throw new ApprovalConflictException();
+            questionTool.Semantics.Kind != ToolKind.AskUser)) throw new ApprovalConflictException();
         if (decision?.Approved == true && previous?.Continuation is { Pending.Count: > 0 } pending &&
             !allowedTools.ContainsKey(pending.Pending[0].Call.Name))
             throw new ApprovalConflictException();

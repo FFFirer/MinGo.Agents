@@ -60,7 +60,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
         if (resume?.Answers is not null && (resume.Approved is not null ||
             resume.Continuation.Pending.FirstOrDefault() is not { } pending ||
             pending.OperationId != resume.AnswerOperationId ||
-            !input.Tools.TryGetValue(pending.Call.Name, out var target) || target.Execute != UserInput.Tool.Execute))
+            !input.Tools.TryGetValue(pending.Call.Name, out var target) || target.Semantics.Kind != ToolKind.AskUser))
             throw new ArgumentException("Answers require the original question operation.", nameof(resume));
         resume = resume is null ? null : resume with { Continuation = Freeze(resume.Continuation)!,
             Answers = resume.Answers?.Select(a => a with { SelectedOptionIds = a.SelectedOptionIds?.ToArray() }).ToArray() };
@@ -147,6 +147,8 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
             var expanded = allowedTools.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
             if (expanded.ContainsKey(ToolResultReader.Name))
                 throw new ArgumentException("read_tool_result is reserved for the runtime.");
+            if (expanded.Values.Any(tool => tool.Semantics.Kind == ToolKind.ResultReference))
+                throw new ArgumentException("Result reference tools are reserved for the runtime.");
             expanded.Add(ToolResultReader.Name, ToolResultReader.Create(() => context));
             allowedTools = expanded;
         }
@@ -176,9 +178,10 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 var repeated = steering is null && ToolProgress.RepeatedRound(context, originalCount);
                 if (steering is not null) context.Add(new AgentMessage("user", steering));
                 AgentMessage assistant;
-                var availableDefinitions = context.Any(m => m.Role == "tool" && m.Text.Length > ToolResultReader.PageSize && m.Call?.Name != ToolResultReader.Name)
-                    && allowedTools.TryGetValue(ToolResultReader.Name, out var reader)
-                    ? definitions.Append(reader.Definition).ToArray() : definitions;
+                var resultReader = allowedTools.Values.FirstOrDefault(tool => tool.Semantics.Kind == ToolKind.ResultReference);
+                var availableDefinitions = resultReader is not null && context.Any(m => m.Role == "tool" && m.Text.Length > ToolResultReader.PageSize &&
+                        !(m.Call is { } call && allowedTools.TryGetValue(call.Name, out var source) && source.Semantics.Kind == ToolKind.ResultReference))
+                    ? definitions.Append(resultReader.Definition).ToArray() : definitions;
                 var roundTools = options.FinishWithoutTools && round >= options.MaxToolRounds ? [] : availableDefinitions;
                 var systemIndex = context.FindIndex(message => message.Role == "system");
                 var request = new ModelRequest(input.SessionId, systemIndex >= 0 ? context[systemIndex].Text : null,
@@ -346,10 +349,10 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     continue;
                 }
                 var asking = allowedTools.TryGetValue(execution.Call.Name, out var candidate) &&
-                    candidate.Execute == UserInput.Tool.Execute;
-                if (asking && UserInput.Parse(execution.Call.Arguments) is null)
+                    candidate.Semantics.Kind == ToolKind.AskUser;
+                if (asking && candidate!.Semantics.ParseQuestions?.Invoke(execution.Call.Arguments) is null)
                 {
-                    const string error = "Invalid request_user_input questions. Check ids, types, options and selection limits.";
+                    var error = candidate.Semantics.InvalidArgumentsResult;
                     executions[index] = execution = execution with { Status = "failed", Result = error, EndedAt = DateTimeOffset.UtcNow };
                     context.Add(new AgentMessage("tool", error, execution.Call) { ToolError = true });
                     SaveToolProgress(round, index + 1);
@@ -405,7 +408,8 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
 
                 if (asking)
                 {
-                    var inputRequest = UserInput.Parse(execution.Call.Arguments) ?? throw new ArgumentException("Invalid transformed questions.");
+                    var inputRequest = candidate!.Semantics.ParseQuestions?.Invoke(execution.Call.Arguments)
+                        ?? throw new ArgumentException("Invalid transformed questions.");
                     if (!resumingPendingCalls || index != first || restoration?.Answers is not { } answers)
                     {
                         continuation = new(round, originalCount, context.ToArray(), executions.Skip(index).ToArray());
@@ -414,7 +418,7 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                     }
                     if (decided || restoration.AnswerOperationId != execution.OperationId)
                         throw new ArgumentException("Answer does not match the pending tool call.");
-                    var result = inputRequest.Result(answers);
+                    var result = (candidate.Semantics.AnswerQuestions ?? throw new ArgumentException("Invalid transformed questions."))(inputRequest, answers);
                     executions[index] = execution = execution with { Status = "completed", Result = result, EndedAt = DateTimeOffset.UtcNow };
                     context.Add(new AgentMessage("tool", result, execution.Call));
                     SaveToolProgress(round, index + 1);

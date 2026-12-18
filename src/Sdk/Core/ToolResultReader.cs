@@ -23,7 +23,10 @@ public static class ToolResultReader
             return ValueTask.FromResult(JsonSerializer.Serialize(Read(message.Text, reference!,
                 args.TryGetProperty("offset", out var offset) ? offset.GetInt32() : 0,
                 args.TryGetProperty("limit", out var limit) ? limit.GetInt32() : PageSize), Json));
-        });
+        })
+    {
+        Semantics = new ToolSemantics { Kind = ToolKind.ResultReference }
+    };
 
     public static ToolResultPage Read(string text, string reference, int offset = 0, int limit = PageSize)
     {

@@ -20,7 +20,7 @@
 | AR-15 | 统一契约语义（LSP/ISP） | P1 | 小-中 | ✅ 已完成 |
 | AR-05 | 供应商能力声明化 | P2 | 小-中 | ✅ 已完成 |
 | AR-08 | 供应商注册表注入化 | P2 | 小 | ✅ 已完成 |
-| AR-06 | 工具语义元数据化 | P2 | 小 | 待办 |
+| AR-06 | 工具语义元数据化 | P2 | 小 | ✅ 已完成 |
 | AR-07 | 组合指纹配置化 | P2 | 小 | 待办 |
 | AR-09 | 静态状态收敛 | P2 | 小 | ✅ 已完成 |
 | AR-10 | 运行时注册表原子改写 | P2 | 小 | 待办 |
@@ -266,13 +266,24 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 - `dotnet run --project tests/CoreContracts -c Release` → 退出码 0（供应商目录、容量目录、凭据作用域、自定义适配器用例均通过）。
 - `python tests/ServerSmoke/smoke.py`、`provider_expansion_smoke.py --server <dll>` → 退出码 0。
 
-### AR-06 工具语义元数据化
+### AR-06 工具语义元数据化 ✅
 
-现状：`src/Sdk/Core/AgentLoop.cs:63` 与 `:348-349` 以委托等值（`Execute == UserInput.Tool.Execute`）识别提问工具，保留名 `read_tool_result` 硬编码，问题解析内嵌在循环里。
+完成内容：
 
-改动：以工具元数据（如 `ToolSemantics.Kind = AskUser | ResultReference`）替代委托等值与硬编码名称；问题解析移出循环。
+1. 新增 `ToolKind`（`Standard` / `AskUser` / `ResultReference`）与 `ToolSemantics` 声明，挂在 `AgentTool.Semantics`（默认 `ToolSemantics.Standard`）；`AskUser` 语义携带 `ParseQuestions` / `AnswerQuestions` 回调与 `InvalidArgumentsResult` 文案。`UserInput.Tool` 声明 `AskUser` 及其解析、回答渲染与失败文案；`ToolResultReader.Create` 返回的工具声明 `ResultReference`。
+2. `AgentLoop` 不再识别委托或内嵌用户输入解析：
+   - 恢复参数校验（原 `target.Execute != UserInput.Tool.Execute`）改为 `target.Semantics.Kind != ToolKind.AskUser`。
+   - 提问工具判定与非法参数失败文案改为读取 `candidate.Semantics.Kind`、`ParseQuestions` 与 `InvalidArgumentsResult`；回答渲染改为调用 `AnswerQuestions`（循环内不再引用 `UserInput.Parse` / `UserInput.Tool`）。
+   - 工具结果读取器的注入按名称保留原冲突提示，并新增语义保留校验（宿主不得自行声明 `ResultReference` 工具）；长结果可用性判断改为按 `ToolSemantics.Kind` 查找读取器并排除结果引用类工具产生的工具消息。
+3. `RunResumeValidator.ValidateToolIdentity` 的提问工具检查改为语义类型判断（`ToolKind.AskUser`）。
+4. 说明：`ContextProjector` 与 `ToolResultReader` 内的结果读取器名称判断仍以 `ToolResultReader.Name` 常量表示（依赖模型请求仅含 `AgentToolDefinition`，未携带运行时语义）；Harness 的 `RunStatusTransitions.ForPause` 仍以 `UserInput.Parse` 构造人工交互中的问题结构。
 
-验收：新增同类工具无需修改循环。
+证据：
+
+- 新增 `tests/CoreContracts/ToolSemanticsContracts.cs`：断言内置工具语义声明；用与 `UserInput.Tool` 委托不同、名称任意的自定义 `AskUser` 工具验证暂停、恢复回答渲染（`custom:hello`）与自定义失败文案；验证语义声明的 `ResultReference` 工具被循环按保留语义拒绝。
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Tool semantics: declared kinds, custom AskUser pause/answer/validation and reserved ResultReference passed.`。
+- `python tests/ServerSmoke/smoke.py`、`interaction_smoke.py`、`skills_smoke.py` → 退出码 0。
 
 ### AR-07 组合指纹配置化
 
@@ -354,4 +365,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-05 | 已完成（2026-12-18） | ISupplierAdapter/SupplierAdapter 增加能力声明与校验钩子，内置适配器各自声明；通用工厂、目录构建与模型解析不再按类型/ID/主机特判；新增 SupplierContracts（含自定义适配器注册/构建/发现/调用）；构建 0 警告，CoreContracts、smoke、provider_expansion 冒烟通过 |
 | AR-08 | 已完成（2026-12-18） | 删除 ProviderDirectory.Suppliers 静态注册表及依赖它的静态便捷入口，改用 DefaultAdapters 工厂 + 注入注册表；ModelCapacityCatalog.Apply 显式接收适配器，DashScope 信任规则下沉为 UsesCapacityCatalog 能力；构建 0 警告，CoreContracts、smoke、provider_expansion 冒烟通过 |
 | AR-09 | 已完成（2026-12-19） | 三处文件存储静态 Gates 改为实例级可选共享 gate 并更新类型文档；HarnessComposition.Empty 删除，AgentRuntime 构造显式要求组合并新增 CreateDirect 工厂；ToolCalls/ListSkills/RunTurnAsync/InvokeAsync/TurnExecutionId 及技能异常公开化，移除 Core→Providers 与 Harness→Hosting 的 IVT；构建 0 警告，CoreContracts、RegistryContracts、smoke/interaction/skills 通过 |
-| 其余（AR-06、AR-07、AR-10、AR-11、AR-16、AR-17） | 未开始 | — |
+| AR-06 | 已完成（2026-12-19） | 新增 ToolKind/ToolSemantics（AskUser 携带解析/回答/失败文案回调，ResultReference 标记读取器）；AgentLoop 与恢复校验改为按语义判定，移除委托等值与内嵌 UserInput 解析；新增 ToolSemanticsContracts；构建 0 警告，CoreContracts 与 smoke/interaction/skills 通过 |
+| 其余（AR-07、AR-10、AR-11、AR-16、AR-17） | 未开始 | — |
