@@ -19,7 +19,7 @@
 | AR-02 | `AgentRuntime` 按领域分型 | P1 | 中 | ✅ 已完成 |
 | AR-15 | 统一契约语义（LSP/ISP） | P1 | 小-中 | ✅ 已完成 |
 | AR-05 | 供应商能力声明化 | P2 | 小-中 | ✅ 已完成 |
-| AR-08 | 供应商注册表注入化 | P2 | 小 | 待办 |
+| AR-08 | 供应商注册表注入化 | P2 | 小 | ✅ 已完成 |
 | AR-06 | 工具语义元数据化 | P2 | 小 | 待办 |
 | AR-07 | 组合指纹配置化 | P2 | 小 | 待办 |
 | AR-09 | 静态状态收敛 | P2 | 小 | 待办 |
@@ -250,13 +250,21 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 - `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Suppliers: capability declarations, adapter-owned validation and custom adapter registration/build/discovery passed.`。
 - `python tests/ServerSmoke/smoke.py`、`provider_expansion_smoke.py --server <dll>` → 退出码 0（含 DashScope 区域、分页、推理强度编码与私有 reasoning 重放用例）。
 
-### AR-08 供应商注册表注入化
+### AR-08 供应商注册表注入化 ✅
 
-现状：`ProviderDirectory.Suppliers` 为静态单例注册表，`ModelCapacityCatalog.Apply` 反向回查该静态表。
+完成内容：
 
-改动：注册表改为构建期注入实例，`ModelCapacityCatalog` 依赖显式传入的注册表。
+1. 删除 `ProviderDirectory.Suppliers` 静态单例注册表，改为 `ProviderDirectory.DefaultAdapters()` 工厂方法，每次调用返回全新适配器实例；`Program.cs` 用该工厂逐个注册 DI 适配器，`SupplierRegistry` 仍由 DI 按构建期实例组装。
+2. 删除所有依赖静态注册表的便捷静态入口（`ListTypes`、`Protocols` 两个重载、`Address`、`Inference`、`DiscoverAsync(provider…)`、`DiscoverAuthenticatedAsync(provider…)`、`ResolveProtocols(kind…)`、`Create(provider…)`、`CreateAuthenticated(provider…)`）；保留按显式 `ISupplierAdapter` 操作的入口，`Create` 改为必须传入 `SupplierRegistry`。
+3. `ModelCapacityCatalog.Apply` 改为 `Apply(ISupplierAdapter? supplier, ProviderSetting provider, ModelSetting model)`：由调用方从注入的注册表解析适配器后显式传入（不引入注册表反向回查）；同时把原先 `supplier is not DashScopeSupplier` 的信任判断下沉为适配器能力 `UsesCapacityCatalog(provider)`（DashScope 覆盖为默认地址或未显式覆盖时信任），移除最后一处供应商标识类型测试。
+4. 更新服务端调用点：`ProviderCatalogBuilder`、`ProviderModelDirectory.ViewModels`、`ProviderSettings.ResolveProtocols` 显式传入解析出的适配器；测试 `ProviderExpansionContracts` 自建 `SupplierRegistry(DefaultAdapters())` 并传入 `Create`/`Apply`。
 
-验收：无静态单例访问点；供应商注册与目录构建用例通过。
+证据：
+
+- 源码中已无 `ProviderDirectory.Suppliers` 或 `ModelCapacityCatalog.Apply(provider, model)` 双参静态回查调用点（全仓检索确认）。
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0（供应商目录、容量目录、凭据作用域、自定义适配器用例均通过）。
+- `python tests/ServerSmoke/smoke.py`、`provider_expansion_smoke.py --server <dll>` → 退出码 0。
 
 ### AR-06 工具语义元数据化
 
@@ -333,4 +341,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-04 | 已完成（2026-12-18） | ProviderSettings 拆出 ProviderCatalogBuilder/ProviderModelDirectory/ProviderProbe；Program.cs 装配闭包抽为 RuntimeComposition；新增 ServerCompositionContracts；构建 0 警告，CoreContracts 与 5 个相关 ServerSmoke 套件通过 |
 | AR-15 | 已完成（2026-12-18） | 新增 ModelProviderCapabilities/ModelResponseObservation；ChatClient 桥接改为显式降级与统一去重；SelectRoute 默认返回 null 显式不支持；InvocationCapabilities 分组视图保持扁平 JSON 与 Query=false 契约；新增 SemanticsContracts；构建 0 警告，CoreContracts、smoke 与 provider_expansion 冒烟通过（remote_agents 冒烟为改造前既有失败） |
 | AR-05 | 已完成（2026-12-18） | ISupplierAdapter/SupplierAdapter 增加能力声明与校验钩子，内置适配器各自声明；通用工厂、目录构建与模型解析不再按类型/ID/主机特判；新增 SupplierContracts（含自定义适配器注册/构建/发现/调用）；构建 0 警告，CoreContracts、smoke、provider_expansion 冒烟通过 |
-| 其余（AR-06 ～ AR-11、AR-16、AR-17） | 未开始 | — |
+| AR-08 | 已完成（2026-12-18） | 删除 ProviderDirectory.Suppliers 静态注册表及依赖它的静态便捷入口，改用 DefaultAdapters 工厂 + 注入注册表；ModelCapacityCatalog.Apply 显式接收适配器，DashScope 信任规则下沉为 UsesCapacityCatalog 能力；构建 0 警告，CoreContracts、smoke、provider_expansion 冒烟通过 |
+| 其余（AR-06、AR-07、AR-09 ～ AR-11、AR-16、AR-17） | 未开始 | — |

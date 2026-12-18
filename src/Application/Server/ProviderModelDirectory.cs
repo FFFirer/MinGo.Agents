@@ -34,7 +34,8 @@ internal sealed class ProviderModelDirectory(ProviderSettings settings)
 
     public ModelSetting[] ViewModels(ProviderSetting provider)
     {
-        if (Snapshot(provider) is not { } snapshot) return provider.Models.Select(model => ModelCapacityCatalog.Default.Apply(provider, model)).ToArray();
+        var supplier = settings.Suppliers.Find(provider.Kind);
+        if (Snapshot(provider) is not { } snapshot) return provider.Models.Select(model => ModelCapacityCatalog.Default.Apply(supplier, provider, model)).ToArray();
         var configured = provider.Models.ToDictionary(model => model.Id);
         var discovered = snapshot.Models.Select(remote =>
         {
@@ -58,7 +59,7 @@ internal sealed class ProviderModelDirectory(ProviderSettings settings)
                 ReasoningEffortOverride = local.ReasoningEffortOverride, ContextWindowOverride = local.ContextWindowOverride };
         });
         return discovered.Concat(configured.Values.Select(model => model with { Unavailable = model.Discovered == true }))
-            .Select(model => ModelCapacityCatalog.Default.Apply(provider, model)).ToArray();
+            .Select(model => ModelCapacityCatalog.Default.Apply(supplier, provider, model)).ToArray();
     }
 
     public Task<ModelSetting[]> DiscoverAsync(ProviderSetting provider, AgentRuntime runtime, CancellationToken ct) =>

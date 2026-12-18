@@ -34,12 +34,10 @@ public sealed class ModelCapacityCatalog
             return entry;
         }).ToDictionary(entry => (entry.Supplier, entry.Model, entry.Protocol));
     }
-    public ModelSetting Apply(ProviderSetting provider, ModelSetting model)
+    public ModelSetting Apply(ISupplierAdapter? supplier, ProviderSetting provider, ModelSetting model)
     {
         // An arbitrary proxy, even if given the native kind, is not proof of upstream capacity.
-        var supplier = ProviderDirectory.Suppliers.Find(provider.Kind);
-        var trusted = supplier is not null && (provider.Endpoint is null || supplier is not DashScopeSupplier ||
-            string.Equals(provider.Endpoint.TrimEnd('/'), supplier.Definition.Address?.TrimEnd('/'), StringComparison.Ordinal));
+        var trusted = supplier is not null && supplier.UsesCapacityCatalog(provider);
         return model with { Protocols = model.Protocols?.Select(route =>
         {
             var old = route.CatalogFields ?? [];

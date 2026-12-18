@@ -31,28 +31,17 @@ public static class ProviderDirectory
         public string[]? DirectEndpointProtocols { get; init; }
     }
 
-    public static SupplierRegistry Suppliers { get; } = new([
+    /// <summary>Creates fresh default adapter instances for a build-time registry; no shared static registry exists.</summary>
+    public static IReadOnlyList<ISupplierAdapter> DefaultAdapters() => [
         new OpenAiSupplier(), new DeepSeekSupplier(), new OpenCodeZenSupplier(),
         new OpenCodeGoSupplier(), new CompatibleSupplier(),
         new DashScopeSupplier(), new DashScopeSupplier("dashscope-intl"),
         new DashScopeSupplier("dashscope-us"), new DashScopeSupplier("dashscope-hk")
-    ]);
+    ];
 
-    public static IReadOnlyDictionary<string, ProviderType> ListTypes() => Suppliers.ListTypes();
-
-    public static string[] Protocols(string kind) =>
-        Suppliers.Find(kind)?.Definition.Protocols.ToArray() ?? [];
-
-    public static string[] Protocols(ProviderSetting provider) =>
-        Suppliers.Find(provider.Kind)?.Protocols(provider) ?? [];
-
-    public static ProtocolModelProvider Create(ProviderSetting provider, HttpClient http, Func<string?> apiKey,
-        int? maxOutputTokens = null)
-        => CreateClient(Suppliers.Get(provider.Kind), provider, http, apiKey, maxOutputTokens);
-
-    public static ProtocolModelProvider CreateAuthenticated(ProviderSetting provider, HttpClient http,
-        ICredentialResolver credentials, int? maxOutputTokens = null)
-        => CreateAuthenticated(Suppliers.Get(provider.Kind), provider, http, credentials, maxOutputTokens);
+    public static ProtocolModelProvider Create(SupplierRegistry suppliers, ProviderSetting provider, HttpClient http,
+        Func<string?> apiKey, int? maxOutputTokens = null)
+        => CreateClient(suppliers.Get(provider.Kind), provider, http, apiKey, maxOutputTokens);
 
     public static ProtocolModelProvider CreateAuthenticated(ISupplierAdapter supplier, ProviderSetting provider,
         HttpClient http, ICredentialResolver credentials, int? maxOutputTokens = null,
@@ -65,7 +54,7 @@ public static class ProviderDirectory
         Func<HttpRequestMessage, CancellationToken, ValueTask>? authenticate = null,
         IReadOnlyDictionary<string, IModelProtocol>? protocols = null)
     {
-        provider = provider with { Models = provider.Models.Select(model => ModelCapacityCatalog.Default.Apply(provider,
+        provider = provider with { Models = provider.Models.Select(model => ModelCapacityCatalog.Default.Apply(supplier, provider,
             ResolveProtocols(supplier, model))).ToArray() };
         supplier.ValidateProvider(provider);
         return new ProtocolModelProvider(provider.Id, http, provider.Models.ToDictionary(model => model.Id,
@@ -84,22 +73,6 @@ public static class ProviderDirectory
             Protocols = protocols ?? ProtocolModelProvider.DefaultProtocols
         };
     }
-
-    public static string? Address(ProviderSetting provider) => Suppliers.Find(provider.Kind)?.Address(provider);
-
-    public static Uri Inference(ProviderSetting provider, string protocol, string model) =>
-        Suppliers.Get(provider.Kind).Inference(provider, protocol, model);
-
-    public static Task<ModelSetting[]> DiscoverAsync(ProviderSetting provider, HttpClient http, string? key, CancellationToken ct)
-        => Suppliers.Get(provider.Kind).DiscoverAsync(provider, http, (request, _) =>
-        {
-            ConnectionAuthentication.ApplyBearer(request, key);
-            return ValueTask.CompletedTask;
-        }, ct);
-
-    public static Task<ModelSetting[]> DiscoverAuthenticatedAsync(ProviderSetting provider, HttpClient http,
-        ICredentialResolver credentials, CancellationToken ct)
-        => DiscoverAuthenticatedAsync(Suppliers.Get(provider.Kind), provider, http, credentials, ct);
 
     public static Task<ModelSetting[]> DiscoverAuthenticatedAsync(ISupplierAdapter supplier, ProviderSetting provider,
         HttpClient http, ICredentialResolver credentials, CancellationToken ct)
@@ -143,9 +116,6 @@ public static class ProviderDirectory
 
         return new ModelSetting(id, routes[0].Id, routes.ToArray(), ReadString(item, "name"), source, Discovered: true);
     }
-
-    public static ModelSetting ResolveProtocols(string kind, ModelSetting model) =>
-        ResolveProtocols(Suppliers.Find(kind), model);
 
     public static ModelSetting ResolveProtocols(ISupplierAdapter? supplier, ModelSetting model)
     {

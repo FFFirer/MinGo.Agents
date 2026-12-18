@@ -15,6 +15,8 @@ public sealed class DashScopeSupplier : SupplierAdapter
     public override bool ValidatesExplicitEndpoint => true;
     public override bool RestrictsEndpointQuery => true;
     public override bool AllowsCustomEndpoints => true;
+    public override bool UsesCapacityCatalog(ProviderSetting provider) =>
+        provider.Endpoint is null || string.Equals(provider.Endpoint.TrimEnd('/'), Definition.Address?.TrimEnd('/'), StringComparison.Ordinal);
     public override string[]? DocumentedEfforts(string model, string protocol) => Efforts(model);
     public override void ValidateSettings(ProviderSetting setting)
     {

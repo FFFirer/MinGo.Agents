@@ -61,7 +61,7 @@ builder.Services.AddSingleton(sp => new RunHost(sp.GetRequiredService<AgentRunti
     sp.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping,
     reportError: (sessionId, errorType) => sp.GetRequiredService<ILogger<RunHost>>()
         .LogDebug("Execution ended for session {SessionId} ({ErrorType})", sessionId, errorType)));
-foreach (var supplier in ProviderDirectory.Suppliers.Adapters)
+foreach (var supplier in ProviderDirectory.DefaultAdapters())
     builder.Services.AddSingleton(supplier);
 foreach (var protocol in ProtocolModelProvider.DefaultProtocols.Values)
     builder.Services.AddSingleton(protocol);

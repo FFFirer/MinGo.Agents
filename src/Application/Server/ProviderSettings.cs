@@ -49,11 +49,16 @@ internal sealed class ProviderSettings
     }
 
     internal ProviderSetting[] ResolveProtocols(ProviderSetting[] settings) => settings.Select(provider =>
-        provider?.Models is { } models
-            ? provider with { Models = models.Select(model => string.IsNullOrWhiteSpace(model?.Id)
-                ? model! : ModelCapacityCatalog.Default.Apply(provider,
-                    ProviderDirectory.ResolveProtocols(suppliers.Find(provider.Kind), model with { Unavailable = false }))).ToArray() }
-            : provider!).ToArray();
+    {
+        if (provider?.Models is not { } models) return provider!;
+        var supplier = suppliers.Find(provider.Kind);
+        return provider with
+        {
+            Models = models.Select(model => string.IsNullOrWhiteSpace(model?.Id)
+                ? model! : ModelCapacityCatalog.Default.Apply(supplier, provider,
+                    ProviderDirectory.ResolveProtocols(supplier, model with { Unavailable = false }))).ToArray()
+        };
+    }).ToArray();
 
     public ProviderSetting[] Current => current;
 

@@ -60,7 +60,7 @@ internal static class ProviderCatalogBuilder
             if (setting.Models.SelectMany(m => m.Protocols ?? []).Any(p =>
                 p.ContextWindow is < 1024 || p.MaxInputTokens is <= 0 || p.MaxOutputTokens is <= 0))
                 throw new ArgumentException("模型上下文、输入或输出上限无效。");
-            var effective = viewModels(setting).Select(model => ModelCapacityCatalog.Default.Apply(setting,
+            var effective = viewModels(setting).Select(model => ModelCapacityCatalog.Default.Apply(supplier, setting,
                 ProviderDirectory.ResolveProtocols(supplier, model))).ToArray();
             providers.Add(new(id, ProviderDirectory.CreateAuthenticated(supplier!, setting with { Models = effective }, http, credentials, protocols: protocols)));
 

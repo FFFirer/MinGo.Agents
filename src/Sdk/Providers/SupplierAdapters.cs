@@ -31,6 +31,8 @@ public interface ISupplierAdapter
     string[]? DocumentedEfforts(string model, string protocol) => null;
     /// <summary>Whether a model ID is valid for this provider kind.</summary>
     bool IsValidModelId(string id) => true;
+    /// <summary>Whether reviewed capacity fallbacks may be applied for this provider's configured endpoint.</summary>
+    bool UsesCapacityCatalog(ProviderSetting provider) => true;
     /// <summary>Provider-specific configuration rules validated while building the catalog.</summary>
     void ValidateSettings(ProviderSetting setting) { }
     /// <summary>Provider-specific rules over resolved model protocols and routes.</summary>
@@ -83,6 +85,7 @@ public abstract class SupplierAdapter(string id, string name, string? address, p
     public virtual bool AllowsCustomEndpoints => false;
     public virtual string[]? DocumentedEfforts(string model, string protocol) => null;
     public virtual bool IsValidModelId(string id) => true;
+    public virtual bool UsesCapacityCatalog(ProviderSetting provider) => true;
     public virtual void ValidateSettings(ProviderSetting setting) { }
     public virtual void ValidateProvider(ProviderSetting provider) { }
     public virtual string? Address(ProviderSetting provider) => address;
