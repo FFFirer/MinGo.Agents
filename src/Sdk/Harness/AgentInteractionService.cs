@@ -3,7 +3,8 @@ using MinGo.Agents.Core;
 
 namespace MinGo.Agents.Harness;
 
-public sealed partial class AgentRuntime
+/// <summary>Interaction responses, interaction cancellation and paused skill cancellation.</summary>
+internal sealed class AgentInteractionService(AgentRuntime runtime)
 {
     // A receipt is independent of the lifetime of the HTTP request and the execution stream.
     public async Task<(InteractionReceipt Receipt, bool Replay)> AcceptInteractionAsync(Guid sessionId, Guid runId,
@@ -19,8 +20,8 @@ public sealed partial class AgentRuntime
             throw new ArgumentException("Interaction response too large.");
         async Task<(AgentSession, AgentRun, HumanInteraction)> Read()
         {
-            var session = await store.GetAsync(sessionId, ct) ?? throw new KeyNotFoundException();
-            RequireLocal(session);
+            var session = await runtime.Store.GetAsync(sessionId, ct) ?? throw new KeyNotFoundException();
+            AgentRuntime.RequireLocal(session);
             var run = session.Runs.FirstOrDefault(r => r.Id == runId) ?? throw new KeyNotFoundException();
             run = run.WithLegacyApproval();
             var item = run.Interactions.FirstOrDefault(i => i.Id == interactionId) ?? throw new KeyNotFoundException();
@@ -44,7 +45,7 @@ public sealed partial class AgentRuntime
             return prior.Receipt;
         }
         if (Replay() is { } existing) return (existing, true);
-        using var lease = operations.Enter(sessionId);
+        using var lease = runtime.Operations.Enter(sessionId);
         (session, run, item) = await Read();
         if (Replay() is { } saved) return (saved, true);
         if (run.Status != "waiting_for_human" || item.Status != "pending" ||
@@ -62,7 +63,7 @@ public sealed partial class AgentRuntime
             ApprovalId = null, Status = "paused", PauseReason = "interaction_accepted", Revision = revision,
             Interactions = run.Interactions.Select(i => i.Id == item.Id ? resolved : i).ToArray()
         };
-        await store.CommitAsync(session with { UpdatedAt = now,
+        await runtime.Store.CommitAsync(session with { UpdatedAt = now,
             Runs = session.Runs.Select(r => r.Id == runId ? updated : r).ToArray() }, session.Revision, ct);
         return (receipt, false);
     }
@@ -77,9 +78,9 @@ public sealed partial class AgentRuntime
 
     private async Task CancelAsync(Guid sessionId, Guid runId, Guid? interactionId, int revision, CancellationToken ct)
     {
-        using var lease = operations.Enter(sessionId);
-        var session = await store.GetAsync(sessionId, ct) ?? throw new KeyNotFoundException();
-        RequireLocal(session);
+        using var lease = runtime.Operations.Enter(sessionId);
+        var session = await runtime.Store.GetAsync(sessionId, ct) ?? throw new KeyNotFoundException();
+        AgentRuntime.RequireLocal(session);
         var run = session.Runs.FirstOrDefault(r => r.Id == runId) ?? throw new KeyNotFoundException();
         if (interactionId is not null)
         {
@@ -103,7 +104,7 @@ public sealed partial class AgentRuntime
             Stages = run.Stages.Select(s => s.Status is "waiting_for_human" or "paused" ? s with { Status = "cancelled", EndedAt = now } : s).ToArray(),
             Interactions = run.Interactions.Select(i => i.Id == interactionId ? i with { Status = "cancelled" } : i).ToArray()
         };
-        await store.CommitAsync(session with { UpdatedAt = now,
+        await runtime.Store.CommitAsync(session with { UpdatedAt = now,
             Runs = session.Runs.Select(r => r.Id == runId ? cancelled : r).ToArray() }, session.Revision, ct);
     }
 }

@@ -128,25 +128,3 @@ public sealed partial class HarnessBuilder
 }
 
 public sealed class HarnessProfileCompatibilityException() : AgentExecutionException("harness_profile_changed");
-
-public sealed partial class AgentRuntime
-{
-    private readonly Dictionary<string, AgentRuntime> profileRuntimes = new(StringComparer.Ordinal);
-    public string? DefaultHarnessId { get; private set; }
-    internal void AttachProfiles(IEnumerable<(AgentRuntime Runtime, HarnessDefinition Plan)> profiles, string? defaultId)
-    {
-        foreach (var (runtime, plan) in profiles)
-        {
-            profileRuntimes.Add(plan.Profile!.ExecutionId, runtime);
-            registrations.AddPlan(plan);
-        }
-        DefaultHarnessId = defaultId;
-    }
-    private AgentRuntime ForPlan(HarnessDefinition plan) => plan.Profile is null ? this
-        : profileRuntimes.GetValueOrDefault(plan.Profile.ExecutionId) ?? throw new HarnessProfileCompatibilityException();
-    private static void CheckProfileModel(HarnessDefinition plan, string modelId)
-    {
-        if (plan.Profile is { Models.Count: > 0 } binding && binding.Models.All(model => model.Id != modelId))
-            throw new ArgumentException("The model is outside the saved profile's allowed models.");
-    }
-}

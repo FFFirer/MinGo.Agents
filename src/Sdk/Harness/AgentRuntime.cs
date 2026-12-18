@@ -3,7 +3,7 @@ using static MinGo.Agents.Harness.RunRecovery;
 
 namespace MinGo.Agents.Harness;
 
-public sealed partial class AgentRuntime
+public sealed class AgentRuntime
 {
     private readonly ISessionStore store;
     private readonly RuntimeRegistrations registrations;
@@ -11,6 +11,12 @@ public sealed partial class AgentRuntime
     private readonly HarnessOptions options;
     private readonly SemaphoreSlim ledgerInitialization = new(1);
     private bool ledgerInitialized;
+    private readonly Dictionary<string, AgentRuntime> profileRuntimes = new(StringComparer.Ordinal);
+    private readonly AgentSessionDirectory sessions;
+    private readonly AgentSessionConfiguration configuration;
+    private readonly AgentContextService context;
+    private readonly AgentInteractionService interactions;
+    private readonly AgentReconciliationService reconciliation;
     public IModelCallStore ModelCalls => options.ModelCalls!;
 
     public async Task InitializeModelCallsAsync(CancellationToken ct = default)
@@ -43,9 +49,22 @@ public sealed partial class AgentRuntime
         this.options = (options ?? new()) with { ModelCalls = options?.ModelCalls ?? new InMemoryModelCallStore(),
             CallbackIdentityAliases = HarnessCallbackIdentity.Freeze(options?.CallbackIdentityAliases) };
         registrations = new(providers, models, tools ?? [AgentTool.UtcTime], harnesses ?? []);
+        sessions = new(this);
+        configuration = new(this);
+        context = new(this);
+        interactions = new(this);
+        reconciliation = new(this);
     }
 
+    internal ISessionStore Store => store;
+    internal RuntimeRegistrations Registrations => registrations;
+    internal SessionOperations Operations => operations;
+    internal HarnessOptions Options => options;
+    internal IReadOnlyDictionary<string, AgentRuntime> ProfileRuntimes => profileRuntimes;
+
     internal HarnessComposition Composition { get; init; } = HarnessComposition.Empty;
+    public string? DefaultHarnessId { get; private set; }
+
     public void SetModelCatalog(AgentModelCatalog next)
     {
         registrations.Catalog = next;
@@ -78,10 +97,7 @@ public sealed partial class AgentRuntime
         var session = await store.GetAsync(id, ct);
         if (session is null) return null;
         if (session.Remote is not null) return HarnessComposition.Hash(new { session.Remote, session.Plan });
-        var effective = ForPlan(session.Plan);
-        if (!effective.registrations.Catalog.Models.TryGetValue(session.ModelId, out var model)) throw new InvalidOperationException("Session model unavailable.");
-        var registration = effective.registrations.Catalog.Providers[model.Provider];
-        var tools = effective.registrations.ResolveTools(session, HarnessPlan.Compile(session.Plan), effective.options);
+        var (effective, model, registration, tools) = ResolveSessionExecution(session);
         var route = registration.Resolver?.BindRoute(model.Name, session.Route, tools.Count > 0).Binding;
         return HarnessComposition.Hash(new
         {
@@ -93,162 +109,55 @@ public sealed partial class AgentRuntime
         });
     }
 
-    public async Task<AgentSession[]> ListAsync(CancellationToken ct = default) =>
-        (await store.ListAsync(ct)).Select(session => IsRunning(session.Id) ? session : session with
-            { Runs = session.Runs.Select(RecoverInterrupted).ToArray() }).ToArray();
-    public async Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default)
-    {
-        var session = await store.GetAsync(id, ct);
-        return session is not null && !IsRunning(id)
-            ? session with { Runs = session.Runs.Select(RecoverInterrupted).ToArray() } : session;
-    }
+    // Session directory
+    public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => sessions.ListAsync(ct);
+    public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => sessions.GetAsync(id, ct);
+    public Task<AgentSession> CreateAsync(string modelId, string? title, string harnessId, Guid? workspaceId = null,
+        string? reasoningEffort = null, CancellationToken ct = default) =>
+        sessions.CreateAsync(modelId, title, harnessId, workspaceId, reasoningEffort, ct);
+    public Task<bool> DeleteAsync(Guid id, CancellationToken ct = default) => sessions.DeleteAsync(id, ct);
+    public Task<AgentSession?> RenameAsync(Guid id, string title, CancellationToken ct = default) => sessions.RenameAsync(id, title, ct);
 
-    public async Task<AgentSession> CreateAsync(string modelId, string? title, string harnessId, Guid? workspaceId = null,
-        string? reasoningEffort = null, CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(harnessId) || !registrations.Plans.TryGetValue(harnessId, out var plan))
-            throw new ArgumentException("Unknown harness.", nameof(harnessId));
-        var effective = ForPlan(plan);
-        if (string.IsNullOrWhiteSpace(modelId)) modelId = plan.Profile?.DefaultModel ?? modelId;
-        CheckProfileModel(plan, modelId);
-        if (!registrations.Catalog.Models.TryGetValue(modelId, out var model))
-            throw new ArgumentException("Unknown model.");
-        if (reasoningEffort is not null && !model.ReasoningEfforts.Contains(reasoningEffort))
-            throw new ArgumentException("Unsupported model reasoning effort.", nameof(reasoningEffort));
-        var session = new AgentSession(Guid.NewGuid(), string.IsNullOrWhiteSpace(title) ? "新会话" : title.Trim(),
-            modelId, DateTimeOffset.UtcNow, []) { HarnessId = harnessId, Plan = plan, WorkspaceId = workspaceId,
-                ReasoningEffort = reasoningEffort ?? model.DefaultReasoningEffort };
-        if (plan.Profile is { } binding)
-        {
-            var registration = effective.registrations.Catalog.Providers[model.Provider];
-            var provider = registration.Resolver?.BindRoute(model.Name, null, plan.ToolNames.Count > 0).Provider ?? registration.Provider;
-            var maximum = provider?.ContextLimits ?? ModelContextLimits.Default;
-            if (binding.ContextTokens is { } context)
-            {
-                var output = binding.OutputTokens ?? Math.Min(maximum.ReservedOutputTokens, Math.Max(1, context / 4));
-                if (context > maximum.WindowTokens || output > (maximum.MaxOutputTokens ?? maximum.ReservedOutputTokens))
-                    throw new ArgumentException("Profile context budget exceeds model capability.");
-                session = session with { ContextLimits = new(context, output) };
-            }
-            try { effective.registrations.ResolveTools(session, plan, effective.options); }
-            catch (InvalidOperationException error) { throw new ArgumentException("A required profile tool is unavailable for this session.", error); }
-        }
-        return await store.CommitAsync(session, null, ct);
-    }
-
-    public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
-    {
-        using var operation = operations.Enter(id);
-        return await store.DeleteAsync(id, ct);
-    }
-
+    // Session configuration
     public Task<AgentSession?> ConfigureContextAsync(Guid id, ModelContextLimits? limits, CancellationToken ct = default)
-        => ConfigureContextCoreAsync(id, limits, false, ct);
-
+        => configuration.ConfigureContextAsync(id, limits, ct);
     /// <summary>Select a session window; the SDK chooses an output allowance independently of model output capability.</summary>
     public Task<AgentSession?> ConfigureContextWindowAsync(Guid id, int windowTokens, CancellationToken ct = default)
-        => ConfigureContextCoreAsync(id, new(windowTokens, 1), true, ct);
-
-    private async Task<AgentSession?> ConfigureContextCoreAsync(Guid id, ModelContextLimits? limits, bool defaultOutput, CancellationToken ct)
-    {
-        using var operation = operations.Enter(id);
-        var session = await store.GetAsync(id, ct);
-        if (session is null) return null;
-        RequireLocal(session);
-        if (session.Runs.Any(IsBlocking))
-            throw new SessionBusyException();
-        if (session.Plan.Profile?.ContextTokens is { } cap && (limits is null || limits.WindowTokens > cap ||
-            session.Plan.Profile.OutputTokens is { } outputCap && limits.ReservedOutputTokens > outputCap && !defaultOutput))
-            throw new ArgumentException("Context configuration exceeds the saved profile budget.");
-        if (limits is not null)
-        {
-            if (!registrations.Catalog.Models.TryGetValue(session.ModelId, out var model))
-                throw new ArgumentException("The session model is unavailable.");
-            var registration = registrations.Catalog.Providers[model.Provider];
-            var provider = registration.Resolver is { } resolver
-                ? resolver.BindRoute(model.Name, session.Route, session.Plan.ToolNames.Count > 0).Provider
-                : registration.Provider;
-            var maximum = provider?.ContextLimits ?? ModelContextLimits.Default;
-            if (defaultOutput) limits = limits with { ReservedOutputTokens = Math.Min(session.Plan.Profile?.OutputTokens ?? int.MaxValue,
-                Math.Min(maximum.ReservedOutputTokens, Math.Max(1, limits.WindowTokens / 4))) };
-            if (limits.WindowTokens < 1024 || limits.WindowTokens > maximum.WindowTokens ||
-                limits.ReservedOutputTokens < 1 || limits.ReservedOutputTokens >= limits.WindowTokens ||
-                limits.ReservedOutputTokens > (maximum.MaxOutputTokens ?? maximum.ReservedOutputTokens))
-                throw new ArgumentException("Context budget exceeds the configured model limits.");
-            var resolved = ModelContextLimits.Resolve(limits, maximum);
-            if (new ContextBudget(0, resolved.WindowTokens, resolved.ReservedOutputTokens)
-                { MaxInputTokens = resolved.MaxInputTokens, SafetyMarginTokens = resolved.SafetyMarginTokens }.InputLimit <= 0)
-                throw new ArgumentException("Context budget must leave room for input and safety margin.");
-        }
-        return await store.CommitAsync(session with { ContextLimits = limits, UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, ct);
-    }
-
-    public async Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, CancellationToken ct = default)
-        => await ConfigureModelAsync(id, modelId, reasoningEffort, null, ct);
-
-    public async Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol, CancellationToken ct = default)
-        => await ConfigureModelCoreAsync(id, modelId, reasoningEffort, protocol, null, ct);
-
+        => configuration.ConfigureContextWindowAsync(id, windowTokens, ct);
+    public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, CancellationToken ct = default)
+        => configuration.ConfigureModelAsync(id, modelId, reasoningEffort, ct);
+    public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol, CancellationToken ct = default)
+        => configuration.ConfigureModelAsync(id, modelId, reasoningEffort, protocol, ct);
     public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol,
-        long expectedRevision, CancellationToken ct = default) => ConfigureModelCoreAsync(id, modelId, reasoningEffort, protocol, expectedRevision, ct);
+        long expectedRevision, CancellationToken ct = default)
+        => configuration.ConfigureModelAsync(id, modelId, reasoningEffort, protocol, expectedRevision, ct);
+    public Task<AgentSession?> ConfigureAutoContextAsync(Guid id, bool enabled, CancellationToken ct = default)
+        => configuration.ConfigureAutoContextAsync(id, enabled, ct);
+    public Task<AgentSession?> ConfigureWorkspaceAsync(Guid id, Guid? workspaceId, long expectedRevision, CancellationToken ct = default)
+        => configuration.ConfigureWorkspaceAsync(id, workspaceId, expectedRevision, ct);
 
-    private async Task<AgentSession?> ConfigureModelCoreAsync(Guid id, string modelId, string? reasoningEffort, string? protocol,
-        long? expectedRevision, CancellationToken ct)
-    {
-        using var operation = operations.Enter(id);
-        var session = await store.GetAsync(id, ct);
-        if (session is null) return null;
-        RequireLocal(session);
-        if (session.Runs.Any(IsBlocking))
-            throw new SessionBusyException();
-        RequireRevision(session, expectedRevision);
-        CheckProfileModel(session.Plan, modelId);
-        if (!registrations.Catalog.Models.TryGetValue(modelId, out var model))
-            throw new ArgumentException("Unknown model.");
-        var preferences = session.ModelPreferences.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);
-        var currentRoute = session.Route;
-        if (currentRoute is null && registrations.Catalog.Models.TryGetValue(session.ModelId, out var currentModel))
-            currentRoute = registrations.Catalog.Providers[currentModel.Provider].Resolver?
-                .SelectRoute(currentModel.Name, null, session.Plan.ToolNames.Count > 0).Binding;
-        preferences[session.ModelId] = new(session.ReasoningEffort, session.ContextLimits, currentRoute);
-        static string Key(string model, string? route) => System.Text.Json.JsonSerializer.Serialize(new[] { model, route ?? "" });
-        preferences[Key(session.ModelId, currentRoute?.Protocol)] = preferences[session.ModelId];
-        preferences.TryGetValue(modelId, out var saved);
-        var registration = registrations.Catalog.Providers[model.Provider];
-        if (registration.Resolver is null && protocol is not null) throw new ArgumentException("Protocol selection is unsupported.");
-        var bound = registration.Resolver?.SelectRoute(model.Name, protocol ?? saved?.Route?.Protocol, session.Plan.ToolNames.Count > 0);
-        if (!preferences.TryGetValue(Key(modelId, bound?.Binding.Protocol), out var matching))
-            matching = saved?.Route?.Protocol == bound?.Binding.Protocol ? saved : null;
-        saved = matching;
-        var profile = model.Protocols.FirstOrDefault(p => p.Id == bound?.Binding.Protocol);
-        var effort = reasoningEffort ?? saved?.ReasoningEffort ?? profile?.DefaultReasoningEffort ?? model.DefaultReasoningEffort;
-        if (effort is not null && !(profile?.ReasoningEfforts ?? model.ReasoningEfforts).Contains(effort))
-            throw new ArgumentException("Unsupported reasoning effort.");
-        var maximum = bound?.Provider.ContextLimits ?? registration.Provider?.ContextLimits ?? ModelContextLimits.Default;
-        var limits = saved?.ContextLimits;
-        if (session.Plan.Profile is { ContextTokens: { } cap } binding)
-        {
-            limits ??= new(cap, binding.OutputTokens ?? Math.Min(maximum.ReservedOutputTokens, Math.Max(1, cap / 4)));
-            if (limits.WindowTokens > cap || binding.OutputTokens is { } outputCap && limits.ReservedOutputTokens > outputCap)
-                throw new ArgumentException("Saved model preference exceeds profile budget.");
-        }
-        if (limits is not null && (limits.WindowTokens > maximum.WindowTokens || limits.ReservedOutputTokens > (maximum.MaxOutputTokens ?? maximum.ReservedOutputTokens)))
-            throw new ArgumentException("Saved context budget exceeds model limits.");
-        return await store.CommitAsync(session with {
-            ModelId = modelId, ReasoningEffort = effort, ContextLimits = limits,
-            Route = bound?.Binding, ModelPreferences = preferences, UpdatedAt = DateTimeOffset.UtcNow
-        }, session.Revision, ct);
-    }
+    // Context
+    public Task<SessionContextSnapshot?> GetContextAsync(Guid id, CancellationToken ct = default) => context.GetContextAsync(id, ct);
+    public Task<AgentSession?> CompressContextAsync(Guid id, CancellationToken ct = default) => context.CompressContextAsync(id, ct);
 
-    public async Task<AgentSession?> RenameAsync(Guid id, string title, CancellationToken ct = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(title);
-        using var operation = operations.Enter(id);
-        var session = await store.GetAsync(id, ct);
-        if (session is null) return null;
-        session = session with { Title = title.Trim(), UpdatedAt = DateTimeOffset.UtcNow };
-        return await store.CommitAsync(session, session.Revision, ct);
-    }
+    // Interactions
+    // A receipt is independent of the lifetime of the HTTP request and the execution stream.
+    public Task<(InteractionReceipt Receipt, bool Replay)> AcceptInteractionAsync(Guid sessionId, Guid runId,
+        Guid interactionId, InteractionSubmission response, CancellationToken ct = default) =>
+        interactions.AcceptInteractionAsync(sessionId, runId, interactionId, response, ct);
+    public Task CancelInteractionAsync(Guid sessionId, Guid runId, Guid interactionId, int revision,
+        CancellationToken ct = default) => interactions.CancelInteractionAsync(sessionId, runId, interactionId, revision, ct);
+    /// <summary>Revoke a paused skill run without authorizing another tool or model call.
+    /// Waiting interactions use CancelInteractionAsync. Unknown effects still require reconciliation.</summary>
+    public Task CancelPausedSkillAsync(Guid sessionId, Guid runId, int revision, CancellationToken ct = default) =>
+        interactions.CancelPausedSkillAsync(sessionId, runId, revision, ct);
+
+    // Reconciliation
+    public Task<RunRecoveryInfo?> GetRecoveryAsync(Guid sessionId, Guid runId, CancellationToken ct = default) =>
+        reconciliation.GetRecoveryAsync(sessionId, runId, ct);
+    /// <summary>Records an operator decision atomically; never invokes a model, middleware or tool.</summary>
+    public Task<AgentSession> ReconcileAsync(Guid sessionId, Guid runId, ReconciliationDecision decision, CancellationToken ct = default) =>
+        reconciliation.ReconcileAsync(sessionId, runId, decision, ct);
 
     public IAsyncEnumerable<AgentEvent> RunAsync(Guid id, string prompt, CancellationToken ct = default) =>
         RunAsync(id, prompt, null, ct);
@@ -315,17 +224,67 @@ public sealed partial class AgentRuntime
     {
         var session = await store.GetAsync(id, ct) ?? throw new KeyNotFoundException();
         RequireLocal(session);
-        var effective = ForPlan(session.Plan);
-        var model = registrations.Catalog.Models[session.ModelId];
-        var registration = registrations.Catalog.Providers[model.Provider];
-        var tools = effective.registrations.ResolveTools(session, HarnessPlan.Compile(session.Plan), effective.options);
+        var (_, model, registration, tools) = ResolveSessionExecution(session);
         var provider = registration.Resolver?.BindRoute(model.Name, session.Route, tools.Count > 0).Provider ?? registration.Provider!;
         AgentAttachment.Validate(attachments, provider.InputModalities);
         foreach (var message in session.Messages) AgentAttachment.Validate(message.Attachments, provider.InputModalities);
     }
 
-    private static void RequireLocal(AgentSession session)
+    internal void AttachProfiles(IEnumerable<(AgentRuntime Runtime, HarnessDefinition Plan)> profiles, string? defaultId)
+    {
+        foreach (var (runtime, plan) in profiles)
+        {
+            profileRuntimes.Add(plan.Profile!.ExecutionId, runtime);
+            registrations.AddPlan(plan);
+        }
+        DefaultHarnessId = defaultId;
+    }
+
+    internal AgentRuntime ForPlan(HarnessDefinition plan) => plan.Profile is null ? this
+        : profileRuntimes.GetValueOrDefault(plan.Profile.ExecutionId) ?? throw new HarnessProfileCompatibilityException();
+
+    internal static void CheckProfileModel(HarnessDefinition plan, string modelId)
+    {
+        if (plan.Profile is { Models.Count: > 0 } binding && binding.Models.All(model => model.Id != modelId))
+            throw new ArgumentException("The model is outside the saved profile's allowed models.");
+    }
+
+    internal static void RequireLocal(AgentSession session)
     { if (session.Remote is not null) throw new RemoteSessionOperationException(); }
+
+    internal static void RequireRevision(AgentSession session, long? revision)
+    {
+        if (revision is < 0) throw new ArgumentOutOfRangeException(nameof(revision));
+        if (revision is { } expected && expected != session.Revision)
+            throw new SessionRevisionConflictException(session.Id, expected, session.Revision);
+    }
+
+    /// <summary>Single guarded mutation entry for idle local sessions: lease, blocking check, revision check and commit.</summary>
+    internal async Task<AgentSession?> MutateSessionAsync(Guid id, long? expectedRevision,
+        Func<AgentSession, AgentSession> mutate, CancellationToken ct)
+    {
+        using var operation = operations.Enter(id);
+        var session = await store.GetAsync(id, ct);
+        if (session is null) return null;
+        RequireLocal(session);
+        if (session.Runs.Any(IsBlocking)) throw new SessionBusyException();
+        RequireRevision(session, expectedRevision);
+        var updated = mutate(session);
+        if (ReferenceEquals(updated, session)) return session;
+        return await store.CommitAsync(updated, session.Revision, ct);
+    }
+
+    /// <summary>Single model resolution chain for a session: effective runtime, model, provider registration and resolved tools.</summary>
+    internal (AgentRuntime Runtime, AgentModel Model, ModelProviderRegistration Registration, IReadOnlyDictionary<string, AgentTool> Tools)
+        ResolveSessionExecution(AgentSession session)
+    {
+        var effective = ForPlan(session.Plan);
+        if (!effective.registrations.Catalog.Models.TryGetValue(session.ModelId, out var model))
+            throw new InvalidOperationException("Session model unavailable.");
+        var registration = effective.registrations.Catalog.Providers[model.Provider];
+        var tools = effective.registrations.ResolveTools(session, HarnessPlan.Compile(session.Plan), effective.options);
+        return (effective, model, registration, tools);
+    }
 }
 
 public sealed class SessionBusyException() : Exception("This session already has an active operation.");

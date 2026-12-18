@@ -16,7 +16,7 @@
 | AR-03 | `AgentApi` 按端点域拆分 | P1 | 小-中 | 待办 |
 | AR-04 | `ProviderSettings` 按域拆分 | P1 | 小-中 | 待办 |
 | AR-01 | `RunExecution.ExecuteAsync` 拆分 | P1 | 中 | ✅ 已完成 |
-| AR-02 | `AgentRuntime` 按领域分型 | P1 | 中 | 待办 |
+| AR-02 | `AgentRuntime` 按领域分型 | P1 | 中 | ✅ 已完成 |
 | AR-15 | 统一契约语义（LSP/ISP） | P1 | 小-中 | 待办 |
 | AR-05 | 供应商能力声明化 | P2 | 小-中 | 待办 |
 | AR-08 | 供应商注册表注入化 | P2 | 小 | 待办 |
@@ -143,24 +143,30 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 
 遗留观察：`tests/ProfileCompatibility` 不在 `MinGo.Agents.slnx` 中，且当前无法编译（`Program.cs` 缺少 `ModelRequest`/`AgentMessage` 引用），属本次改造前的状态，待后续单独处理。
 
-### AR-02 `AgentRuntime` 按领域分型
+### AR-02 `AgentRuntime` 按领域分型 ✅
 
-现状：`src/Sdk/Harness/AgentRuntime.cs` 322 行、6 个 partial 文件、约 51 个 public 成员，仍是单一类型；`RenameAsync`（约 242-251 行）缺运行中守卫与修订参数；模型解析链重复 5 处以上；守护-变更-提交模板重复 9 处且分叉。
+完成内容：
 
-拆分目标（保留 `AgentRuntime` facade 与旧签名，Server / Embedded / RunHost 零改动起步）：
+1. 取消 partial：原 6 个 partial 文件（AgentRuntime、HarnessProfiles 中的 AgentRuntime 段、SessionContext、SessionInteractions、SessionReconciliation、SessionWorkspace）收敛为单一 `AgentRuntime` facade（`AgentRuntime.cs`，291 行）+ 5 个组合服务：
 
-| 新类型 | 方法 |
-| --- | --- |
-| `AgentSessionDirectory` | ListAsync / GetAsync / CreateAsync / DeleteAsync / RenameAsync |
-| `AgentSessionConfiguration` | ConfigureModelAsync 系列、ConfigureContextAsync、ConfigureContextWindowAsync、ConfigureAutoContextAsync、ConfigureWorkspaceAsync |
-| `AgentInteractionService` | AcceptInteractionAsync / CancelInteractionAsync |
-| `AgentReconciliationService` | GetRecoveryAsync / ReconcileAsync |
-| `AgentContextService` | GetContextAsync / CompressContextAsync |
-| `AgentRuntime`（保留） | RunAsync 系列、RunWithAttachments、DecideAsync、ContinueAsync 系列、Execute、模型/工具/预设目录 |
+| 文件 | 行数 | 职责 |
+| --- | --- | --- |
+| `AgentSessionDirectory.cs` | 66 | ListAsync / GetAsync / CreateAsync / DeleteAsync / RenameAsync |
+| `AgentSessionConfiguration.cs` | 114 | ConfigureContextAsync / ConfigureContextWindowAsync / ConfigureModelAsync 系列 / ConfigureAutoContextAsync / ConfigureWorkspaceAsync |
+| `AgentContextService.cs` | 51 | GetContextAsync / CompressContextAsync |
+| `AgentInteractionService.cs` | 110 | AcceptInteractionAsync / CancelInteractionAsync / CancelPausedSkillAsync |
+| `AgentReconciliationService.cs` | 103 | GetRecoveryAsync / ReconcileAsync |
 
-同步修复：提取单一入口 `MutateSessionAsync(id, expectedRevision?, Func<AgentSession, AgentSession>, ct)`；提取单一 `ResolveSessionExecution(session)`；`RunHost` 去掉重复的 `ConfigureModelAsync` 转发。
+2. 共享变更入口 `MutateSessionAsync(id, expectedRevision, Func<AgentSession, AgentSession>, ct)`：统一租约、本地会话校验、阻塞检查、修订校验与提交，替换配置上下文、配置模型、自动上下文、工作区、重命名 5 处模板。`RenameAsync` 因此补齐运行中守卫与远端会话守卫（原实现缺失）；无变更时以 `ReferenceEquals` 跳过提交。交互/核对/取消保持各自的租约与校验流程（作用于阻塞中或暂停中的运行，空闲守卫不适用）。
+3. 统一解析链 `ResolveSessionExecution(session)`：返回生效运行时、模型、提供方注册与工具表，用于 `GetExecutionIdentityAsync` 与 `ValidateAttachmentsAsync`；配置路径保留各自面向用户的 `ArgumentException` 文案（异常契约不同）。
+4. `RunHost` 提取 `Configure(id, action)` 合并 7 处重复的加锁转发，保留全部 `ConfigureModelAsync` 重载以兼容既有调用方。
+5. 新增 `tests/CoreContracts/SessionMutationContracts.cs`：重命名裁剪与修订、缺失会话、无变更不增修订、远端会话守卫、阻塞运行守卫。
 
-验收：public 签名兼容；新增共享模板与解析链单测；CoreContracts 全量通过。
+证据：
+
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，新增 `Session mutations: rename trim/revision, no-op configuration, remote and blocking guards passed.`。
+- `python tests/ServerSmoke/smoke.py`、`interaction_smoke.py`、`skills_smoke.py` → 退出码 0（`workspace_smoke.py`、`profiles_smoke.py` 需 `--server` 参数，对应行为由 CoreContracts 的工作区与 Profile 用例覆盖）。
 
 ### AR-03 `AgentApi` 按端点域拆分
 
@@ -278,4 +284,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-13 | 已完成（2026-12-17） | 修正 `feedback.ts` 引用；HTTP API 表重写为 5 组共 95 个端点行；审批范围对齐 `Program.cs:113-114`；`core-refactoring.md` 依赖图补齐 `Providers.ExtensionsAI`、`Skills` 与 AR-12 显式化直接引用；已合并主线 `f681dec` 后执行 |
 | AR-14 | 已完成（2026-12-17） | 删除 Server 源码 `<Compile Include>`，改为 ProjectReference + InternalsVisibleTo；Server 补 4 条显式引用并更新守护矩阵与依赖图；容量断言改用新增的 `AgentEvent.Code`；构建 0 警告，CoreContracts 与 RegistryContracts 退出码 0 |
 | AR-01 | 已完成（2026-12-17） | 拆为 RunState/RunJournal/RunStatusTransitions/RunResumeValidator/CompressionTrigger/StageExecutor 六个类型；ExecuteAsync 455 → 60 行；新增 RunTransitionContracts 纯单测；构建 0 警告，CoreContracts、smoke、interaction、skills 冒烟通过 |
-| 其余（AR-02 ～ AR-11、AR-15 ～ AR-17） | 未开始 | — |
+| AR-02 | 已完成（2026-12-18） | 取消 partial，拆为 AgentSessionDirectory/AgentSessionConfiguration/AgentContextService/AgentInteractionService/AgentReconciliationService + AgentRuntime facade；新增 MutateSessionAsync 共享模板（Rename 补齐守卫）与 ResolveSessionExecution；RunHost 合并加锁转发；新增 SessionMutationContracts；构建 0 警告，CoreContracts 与 smoke/interaction/skills 冒烟通过 |
+| 其余（AR-03 ～ AR-11、AR-15 ～ AR-17） | 未开始 | — |

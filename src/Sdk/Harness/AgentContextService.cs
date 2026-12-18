@@ -1,56 +1,51 @@
 using MinGo.Agents.Core;
 using static MinGo.Agents.Harness.RunRecovery;
+
 namespace MinGo.Agents.Harness;
-public sealed partial class AgentRuntime
+
+/// <summary>Context diagnostics and manual compression.</summary>
+internal sealed class AgentContextService(AgentRuntime runtime)
 {
     private SessionContextManager ContextManager(AgentSession session)
     {
-        RequireLocal(session);
-        var effective = ForPlan(session.Plan);
-        return new(store, effective.registrations, effective.options, new([], [], []));
+        AgentRuntime.RequireLocal(session);
+        var effective = runtime.ForPlan(session.Plan);
+        return new(runtime.Store, effective.Registrations, effective.Options, new([], [], []));
     }
+
     public async Task<SessionContextSnapshot?> GetContextAsync(Guid id, CancellationToken ct = default)
     {
-        var session = await store.GetAsync(id, ct);
+        var session = await runtime.Store.GetAsync(id, ct);
         if (session is null) return null;
         var (_, limits, request) = ContextManager(session).ContextRequest(session);
         var projection = ContextProjector.Project(request, limits, 0).Diagnostics;
         projection = projection with { MessageTokens = projection.Before.EstimatedInputTokens - projection.SystemTokens - projection.ToolDefinitionTokens };
         return new(DateTimeOffset.UtcNow, session.Revision, projection, session.ContextSummary,
-            !IsRunning(id) && !session.Runs.Any(IsBlocking)
+            !runtime.IsRunning(id) && !session.Runs.Any(IsBlocking)
             && SessionContextManager.CompressionBoundary(session) > (session.ContextSummary?.MessageCount ?? 0))
             { AutoCompress = session.AutoCompressContext, Operations = session.ContextOperations, LastOperation = session.ContextOperations.LastOrDefault(),
-                CanConfigure = !IsRunning(id) && !session.Runs.Any(IsBlocking) };
+                CanConfigure = !runtime.IsRunning(id) && !session.Runs.Any(IsBlocking) };
     }
-    public async Task<AgentSession?> ConfigureAutoContextAsync(Guid id, bool enabled, CancellationToken ct = default)
-    {
-        using var operation = operations.Enter(id);
-        var session = await store.GetAsync(id, ct);
-        if (session is null) return null;
-        RequireLocal(session);
-        if (session.Runs.Any(IsBlocking)) throw new SessionBusyException();
-        if (session.AutoCompressContext == enabled) return session;
-        return await store.CommitAsync(session with { AutoCompressContext = enabled, UpdatedAt = DateTimeOffset.UtcNow }, session.Revision, ct);
-    }
+
     public async Task<AgentSession?> CompressContextAsync(Guid id, CancellationToken ct = default)
     {
-        await InitializeModelCallsAsync(ct);
-        using var operation = operations.Enter(id, running: true);
-        var session = await store.GetAsync(id, ct);
+        await runtime.InitializeModelCallsAsync(ct);
+        using var operation = runtime.Operations.Enter(id, running: true);
+        var session = await runtime.Store.GetAsync(id, ct);
         if (session is null) return null;
-        RequireLocal(session);
+        AgentRuntime.RequireLocal(session);
         if (session.Runs.Any(IsBlocking)) throw new SessionBusyException();
-        var model = registrations.Catalog.Models.GetValueOrDefault(session.ModelId)
+        var model = runtime.Registrations.Catalog.Models.GetValueOrDefault(session.ModelId)
             ?? throw new InvalidOperationException("The session model is unavailable.");
-        options.Admission?.Enter(model.Provider);
+        runtime.Options.Admission?.Enter(model.Provider);
         try
         {
-            var effective = ForPlan(session.Plan);
+            var effective = runtime.ForPlan(session.Plan);
             await using var scope = await effective.Composition.OpenAsync();
-            var result = await new SessionContextManager(store, effective.registrations, effective.options, scope.Pipeline).CompressAsync(session, "manual", ct);
+            var result = await new SessionContextManager(runtime.Store, effective.Registrations, effective.Options, scope.Pipeline).CompressAsync(session, "manual", ct);
             if (result.Error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(result.Error).Throw();
             return result.Session;
         }
-        finally { options.Admission?.Exit(model.Provider); }
+        finally { runtime.Options.Admission?.Exit(model.Provider); }
     }
 }

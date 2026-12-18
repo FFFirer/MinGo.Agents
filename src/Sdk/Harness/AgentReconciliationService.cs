@@ -2,11 +2,12 @@ using MinGo.Agents.Core;
 
 namespace MinGo.Agents.Harness;
 
-public sealed partial class AgentRuntime
+/// <summary>Recovery inspection and operator reconciliation for unknown tool results.</summary>
+internal sealed class AgentReconciliationService(AgentRuntime runtime)
 {
     public async Task<RunRecoveryInfo?> GetRecoveryAsync(Guid sessionId, Guid runId, CancellationToken ct = default)
     {
-        var session = await GetAsync(sessionId, ct);
+        var session = await runtime.GetAsync(sessionId, ct);
         var run = session?.Runs.FirstOrDefault(item => item.Id == runId);
         if (run is null) return null;
         var pending = run.Continuation?.Pending ?? [];
@@ -18,8 +19,8 @@ public sealed partial class AgentRuntime
                 return new ReconciliationOperation(tool.ForPublicView(), supported,
                     supported ? null : "此记录缺少可恢复检查点或冻结参数；请保留外部核对记录并另开会话。");
             }).ToArray();
-        var busy = IsRunning(sessionId);
-        var compatible = session!.Plan.Profile is null || profileRuntimes.ContainsKey(session.Plan.Profile.ExecutionId);
+        var busy = runtime.IsRunning(sessionId);
+        var compatible = session!.Plan.Profile is null || runtime.ProfileRuntimes.ContainsKey(session.Plan.Profile.ExecutionId);
         return new(run.Id, run.Revision, run.Status, unknown.Length > 0,
             !busy && compatible && run.Status == "needs_reconciliation" && unknown.Any(item => item.CanReconcile),
             !busy && compatible && run.Status == "paused" && run.Continuation is not null && unknown.Length == 0 && run.CompositionHash is not null,
@@ -36,9 +37,9 @@ public sealed partial class AgentRuntime
             !decision.Applied && decision.Result is not null)
             throw new ArgumentException("A reconciliation requires an operation, digest, revision, verified evidence and an applied result.");
         decision = decision with { Evidence = decision.Evidence.Trim() };
-        using var operation = operations.Enter(sessionId);
-        var session = await store.GetAsync(sessionId, ct) ?? throw new KeyNotFoundException();
-        _ = ForPlan(session.Plan);
+        using var operation = runtime.Operations.Enter(sessionId);
+        var session = await runtime.Store.GetAsync(sessionId, ct) ?? throw new KeyNotFoundException();
+        _ = runtime.ForPlan(session.Plan);
         session = session with { Runs = session.Runs.Select(RunRecovery.RecoverInterrupted).ToArray() };
         var run = session.Runs.FirstOrDefault(item => item.Id == runId) ?? throw new KeyNotFoundException();
         var recorded = run.Reconciliations.FirstOrDefault(item => item.Decision.Id == decision.Id);
@@ -77,14 +78,14 @@ public sealed partial class AgentRuntime
         };
         try
         {
-            return await store.CommitAsync(session with
+            return await runtime.Store.CommitAsync(session with
             {
                 Runs = session.Runs.Select(item => item.Id == runId ? updated : item).ToArray(), UpdatedAt = DateTimeOffset.UtcNow
             }, session.Revision, ct);
         }
         catch (SessionRevisionConflictException)
         {
-            var current = await store.GetAsync(sessionId, ct);
+            var current = await runtime.Store.GetAsync(sessionId, ct);
             if (current?.Runs.FirstOrDefault(item => item.Id == runId)?.Reconciliations
                 .Any(item => item.Decision == decision) == true) return current;
             throw new ReconciliationConflictException();

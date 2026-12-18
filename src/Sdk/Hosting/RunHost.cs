@@ -46,58 +46,29 @@ public sealed class RunHost(AgentRuntime agent, CancellationToken shutdown = def
     public Task<AgentSession?> RenameAsync(Guid id, string title, CancellationToken ct = default) =>
         agent.RenameAsync(id, title, ct);
     public Task<bool> DeleteAsync(Guid id, CancellationToken ct = default) => agent.DeleteAsync(id, ct);
-    public Task<AgentSession?> ConfigureWorkspaceAsync(Guid id, Guid? workspaceId, long expectedRevision, CancellationToken ct = default)
+    private Task<AgentSession?> Configure(Guid id, Func<Task<AgentSession?>> action)
     {
         lock (gate)
         {
             if (active.ContainsKey(id)) throw new SessionBusyException();
-            return agent.ConfigureWorkspaceAsync(id, workspaceId, expectedRevision, ct);
+            return action();
         }
     }
+    public Task<AgentSession?> ConfigureWorkspaceAsync(Guid id, Guid? workspaceId, long expectedRevision, CancellationToken ct = default) =>
+        Configure(id, () => agent.ConfigureWorkspaceAsync(id, workspaceId, expectedRevision, ct));
+    public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, CancellationToken ct = default) =>
+        Configure(id, () => agent.ConfigureModelAsync(id, modelId, reasoningEffort, ct));
+    public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol, CancellationToken ct = default) =>
+        Configure(id, () => agent.ConfigureModelAsync(id, modelId, reasoningEffort, protocol, ct));
     public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol,
-        long expectedRevision, CancellationToken ct = default)
-    {
-        lock (gate)
-        {
-            if (active.ContainsKey(id)) throw new SessionBusyException();
-            return agent.ConfigureModelAsync(id, modelId, reasoningEffort, protocol, expectedRevision, ct);
-        }
-    }
-    public Task<AgentSession?> ConfigureAutoContextAsync(Guid id, bool enabled, CancellationToken ct = default)
-    {
-        lock (gate)
-        {
-            if (active.ContainsKey(id)) throw new SessionBusyException();
-            return agent.ConfigureAutoContextAsync(id, enabled, ct);
-        }
-    }
-    public Task<AgentSession?> ConfigureContextWindowAsync(Guid id, int windowTokens, CancellationToken ct = default)
-    {
-        lock (gate)
-        {
-            if (active.ContainsKey(id)) throw new SessionBusyException();
-            return agent.ConfigureContextWindowAsync(id, windowTokens, ct);
-        }
-    }
-    public Task<AgentSession?> ConfigureContextAsync(Guid id, ModelContextLimits? limits, CancellationToken ct = default)
-    {
-        lock (gate)
-        {
-            if (active.ContainsKey(id)) throw new SessionBusyException();
-            return agent.ConfigureContextAsync(id, limits, ct);
-        }
-    }
-    public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, CancellationToken ct = default)
-        => ConfigureModelAsync(id, modelId, reasoningEffort, null, ct);
-
-    public Task<AgentSession?> ConfigureModelAsync(Guid id, string modelId, string? reasoningEffort, string? protocol, CancellationToken ct = default)
-    {
-        lock (gate)
-        {
-            if (active.ContainsKey(id)) throw new SessionBusyException();
-            return agent.ConfigureModelAsync(id, modelId, reasoningEffort, protocol, ct);
-        }
-    }
+        long expectedRevision, CancellationToken ct = default) =>
+        Configure(id, () => agent.ConfigureModelAsync(id, modelId, reasoningEffort, protocol, expectedRevision, ct));
+    public Task<AgentSession?> ConfigureAutoContextAsync(Guid id, bool enabled, CancellationToken ct = default) =>
+        Configure(id, () => agent.ConfigureAutoContextAsync(id, enabled, ct));
+    public Task<AgentSession?> ConfigureContextWindowAsync(Guid id, int windowTokens, CancellationToken ct = default) =>
+        Configure(id, () => agent.ConfigureContextWindowAsync(id, windowTokens, ct));
+    public Task<AgentSession?> ConfigureContextAsync(Guid id, ModelContextLimits? limits, CancellationToken ct = default) =>
+        Configure(id, () => agent.ConfigureContextAsync(id, limits, ct));
     public bool IsRunning(Guid id)
     {
         lock (gate) return active.ContainsKey(id) || agent.IsRunning(id);
