@@ -23,7 +23,7 @@
 | AR-06 | 工具语义元数据化 | P2 | 小 | ✅ 已完成 |
 | AR-07 | 组合指纹配置化 | P2 | 小 | ✅ 已完成 |
 | AR-09 | 静态状态收敛 | P2 | 小 | ✅ 已完成 |
-| AR-10 | 运行时注册表原子改写 | P2 | 小 | 待办 |
+| AR-10 | 运行时注册表原子改写 | P2 | 小 | ✅ 已完成 |
 | AR-11 | 读时投影语义显式化 | P2 | 小 | 待办 |
 | AR-16 | AIFunction / IChatClient 双向适配 | P3 | 大 | 待办 |
 | AR-17 | 测试迁移到标准框架 | P3 | 大 | 待办 |
@@ -320,13 +320,23 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 - `python tests/ServerSmoke/smoke.py`、`interaction_smoke.py`、`skills_smoke.py` → 退出码 0。
 - 生产项目 csproj 中已无跨生产程序集的 `InternalsVisibleTo`。
 
-### AR-10 运行时注册表原子改写
+### AR-10 运行时注册表原子改写 ✅
 
-现状：`src/Sdk/Harness/RuntimeRegistrations.cs:12` 的 `AddPlan` 是读-改-写字典；`AgentRuntime.SetTools` / `SetModelCatalog` 交叉改写预设运行时。
+完成内容：
 
-改动：不可变字典 + 原子替换（锁或 `Interlocked`），所有写入口走同一替换路径。
+1. **不可变快照**：`RuntimeRegistrations` 改为 `RuntimeRegistrationSnapshot`（`Catalog` + `Tools` + `Plans`）单一不可变快照；`Tools`/`Plans` 使用 `ReadOnlyDictionary` 冻结（保留插入顺序），`Catalog` 本身按不可变对象处理。每次读取获取一致的快照引用（`Volatile.Read`）。
+2. **单一替换路径**：新增 `Replace(RuntimeRegistrationSnapshot)` 作为唯一写入入口（`Volatile.Write`）；`AddPlan`/`AddPlans` 在同一把 `Gate` 锁内基于当前快照重建 `Plans` 字典并一次替换，校验失败不改动状态。
+3. **共享锁与跨运行时原子提交**：`HarnessBuilder.BuildCore` 将根运行时的 `Gate` 传入所有 profile 子运行时（`RuntimeRegistrations` 共享 gate）。`SetTools` 在锁内先计算并校验根与全部 profile 运行时的下一快照（冲突在提交前抛出），再统一替换；`SetModelCatalog` 同样在锁内统一替换全部运行时。`ListTools` 在锁内捕获根与 profile 工具快照，`ListTools` 调用 `GeneralTools` 回调在锁外执行。
+4. **profile 运行时快照**：`profileRuntimes` 由可变 `Dictionary` 改为 `ReadOnlyDictionary` 快照，`AttachProfiles` 在锁内先校验并注册计划，再发布新的 profile 快照；`ForPlan`/`ProfileRuntimes` 读取原子快照。
 
-验收：并发新增预设与并发切换工具目录不丢更新。
+证据：
+
+- 新增 `tests/CoreContracts/RuntimeRegistrationContracts.cs`：
+  - 32 并发任务在同一屏障释放后调用 `Registrations.AddPlan`，20 轮校验所有预设全部保留且顺序稳定。
+  - profile 运行时（含 profile 专属工具）上并发执行 24×5 次 `SetTools`、8 次 `AddPlan` 与 8 次 `SetModelCatalog`，并并发读取 `ListTools`：读线程从未观察到混合工具集；最终根运行时与 profile 运行时的工具目录及模型目录一致，且并发的预设与目录更新全部保留（12 轮）。
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Runtime registrations: immutable snapshots, atomic replacement and concurrent plan/tool/catalog updates passed.`。
+- `python tests/ServerSmoke/smoke.py`、`profiles_smoke.py --server <dll>` → 退出码 0。
 
 ### AR-11 读时投影语义显式化
 
@@ -375,4 +385,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-09 | 已完成（2026-12-19） | 三处文件存储静态 Gates 改为实例级可选共享 gate 并更新类型文档；HarnessComposition.Empty 删除，AgentRuntime 构造显式要求组合并新增 CreateDirect 工厂；ToolCalls/ListSkills/RunTurnAsync/InvokeAsync/TurnExecutionId 及技能异常公开化，移除 Core→Providers 与 Harness→Hosting 的 IVT；构建 0 警告，CoreContracts、RegistryContracts、smoke/interaction/skills 通过 |
 | AR-06 | 已完成（2026-12-19） | 新增 ToolKind/ToolSemantics（AskUser 携带解析/回答/失败文案回调，ResultReference 标记读取器）；AgentLoop 与恢复校验改为按语义判定，移除委托等值与内嵌 UserInput 解析；新增 ToolSemanticsContracts；构建 0 警告，CoreContracts 与 smoke/interaction/skills 通过 |
 | AR-07 | 已完成（2026-12-19） | HarnessCallbackIdentity 改为组件 ID@版本:语义哈希声明式身份，删除 IL 指纹与别名；HarnessOptions/Builder 声明宿主回调组件；删除 ApplicationCompositionIdentity 与 --callback-identities 入口；legacy stage-4 常量标注失效期限；新增 CompositionIdentityContracts；构建 0 警告，CoreContracts、smoke/interaction/skills/profiles 通过 |
-| 其余（AR-10、AR-11、AR-16、AR-17） | 未开始 | — |
+| AR-10 | 已完成（2026-12-19） | RuntimeRegistrations 改为单一不可变快照（ReadOnlyDictionary + Volatile.Read/Write）与 Replace 单一替换路径；BuildCore 将根 Gate 共享给 profile 运行时；SetTools/SetModelCatalog/AttachProfiles 锁内先校验后统一提交；profileRuntimes 改为不可变快照；新增 RuntimeRegistrationContracts 并发校验；构建 0 警告，CoreContracts、smoke/profiles 通过 |
+| 其余（AR-11、AR-16、AR-17） | 未开始 | — |

@@ -108,6 +108,7 @@ await RefactoringContracts.VerifyAsync();
 await SessionMutationContracts.VerifyAsync();
 await SemanticsContracts.VerifyAsync();
 await CompositionIdentityContracts.VerifyAsync();
+await RuntimeRegistrationContracts.VerifyAsync();
 await SupplierContracts.VerifyAsync();
 await ToolSemanticsContracts.VerifyAsync();
 ServerCompositionContracts.Verify();

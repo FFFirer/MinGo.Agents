@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using MinGo.Agents.Core;
 using static MinGo.Agents.Harness.RunRecovery;
 
@@ -12,7 +13,8 @@ public sealed class AgentRuntime
     private readonly HarnessComposition composition;
     private readonly SemaphoreSlim ledgerInitialization = new(1);
     private bool ledgerInitialized;
-    private readonly Dictionary<string, AgentRuntime> profileRuntimes = new(StringComparer.Ordinal);
+    private IReadOnlyDictionary<string, AgentRuntime> profileRuntimes =
+        new ReadOnlyDictionary<string, AgentRuntime>(new Dictionary<string, AgentRuntime>(StringComparer.Ordinal));
     private readonly AgentSessionDirectory sessions;
     private readonly AgentSessionConfiguration configuration;
     private readonly AgentContextService context;
@@ -51,12 +53,13 @@ public sealed class AgentRuntime
 
     internal AgentRuntime(ISessionStore store, IEnumerable<ModelProviderRegistration> providers,
         IEnumerable<AgentModel> models, IEnumerable<AgentTool>? tools,
-        IEnumerable<HarnessDefinition>? harnesses, HarnessOptions? options, HarnessComposition composition)
+        IEnumerable<HarnessDefinition>? harnesses, HarnessOptions? options, HarnessComposition composition,
+        object? registrationGate = null)
     {
         this.store = store;
         this.composition = composition;
         this.options = (options ?? new()) with { ModelCalls = options?.ModelCalls ?? new InMemoryModelCallStore() };
-        registrations = new(providers, models, tools ?? [AgentTool.UtcTime], harnesses ?? []);
+        registrations = new(providers, models, tools ?? [AgentTool.UtcTime], harnesses ?? [], registrationGate);
         sessions = new(this);
         configuration = new(this);
         context = new(this);
@@ -68,31 +71,52 @@ public sealed class AgentRuntime
     internal RuntimeRegistrations Registrations => registrations;
     internal SessionOperations Operations => operations;
     internal HarnessOptions Options => options;
-    internal IReadOnlyDictionary<string, AgentRuntime> ProfileRuntimes => profileRuntimes;
+    internal IReadOnlyDictionary<string, AgentRuntime> ProfileRuntimes => Volatile.Read(ref profileRuntimes);
 
     internal HarnessComposition Composition => composition;
     public string? DefaultHarnessId { get; private set; }
 
     public void SetModelCatalog(AgentModelCatalog next)
     {
-        registrations.Catalog = next;
-        foreach (var runtime in profileRuntimes.Values) runtime.registrations.Catalog = next;
+        lock (registrations.Gate)
+        {
+            var profiles = ProfileRuntimes.Values.ToArray();
+            foreach (var runtime in profiles)
+                runtime.registrations.Replace(runtime.registrations.State with { Catalog = next });
+            registrations.Replace(registrations.State with { Catalog = next });
+        }
     }
     public bool TrySteer(Guid sessionId, Guid runId, string text) => operations.TrySteer(sessionId, runId, text);
 
     public AgentModel[] Models => registrations.Catalog.Models.Values.ToArray();
 
-    public AgentToolDefinition[] ListTools() => registrations.Tools.Values.Concat(profileRuntimes.Values.SelectMany(runtime => runtime.registrations.Tools.Values))
-        .Concat(options.GeneralTools?.Invoke() ?? []).DistinctBy(tool => tool.Definition.Name).Select(tool => tool.Definition)
-        .OrderBy(tool => tool.Name, StringComparer.Ordinal).ToArray();
+    public AgentToolDefinition[] ListTools()
+    {
+        AgentTool[] registered;
+        lock (registrations.Gate)
+            registered = [.. registrations.Tools.Values,
+                .. ProfileRuntimes.Values.SelectMany(runtime => runtime.registrations.Tools.Values)];
+        return registered.Concat(options.GeneralTools?.Invoke() ?? []).DistinctBy(tool => tool.Definition.Name)
+            .Select(tool => tool.Definition).OrderBy(tool => tool.Name, StringComparer.Ordinal).ToArray();
+    }
 
     public void SetTools(IEnumerable<AgentTool> tools)
     {
         var next = RuntimeRegistrations.FreezeTools(tools);
-        foreach (var runtime in profileRuntimes.Values)
-            runtime.registrations.Tools = RuntimeRegistrations.FreezeTools(next.Values.Concat(runtime.registrations.Tools.Values
-                .Where(tool => !registrations.Tools.ContainsKey(tool.Definition.Name))));
-        registrations.Tools = next;
+        lock (registrations.Gate)
+        {
+            var root = registrations.State;
+            // Validate every target before publishing so a collision cannot partially update profile runtimes.
+            var profileUpdates = ProfileRuntimes.Values.Select(runtime =>
+            {
+                var current = runtime.registrations.State;
+                var merged = RuntimeRegistrations.FreezeTools(next.Values.Concat(current.Tools.Values
+                    .Where(tool => !root.Tools.ContainsKey(tool.Definition.Name))));
+                return (runtime.registrations, Next: current with { Tools = merged });
+            }).ToArray();
+            foreach (var (target, state) in profileUpdates) target.Replace(state);
+            registrations.Replace(root with { Tools = next });
+        }
     }
 
     public HarnessDefinition[] ListHarnesses() => registrations.Plans.Values.ToArray();
@@ -240,16 +264,20 @@ public sealed class AgentRuntime
 
     internal void AttachProfiles(IEnumerable<(AgentRuntime Runtime, HarnessDefinition Plan)> profiles, string? defaultId)
     {
-        foreach (var (runtime, plan) in profiles)
+        lock (registrations.Gate)
         {
-            profileRuntimes.Add(plan.Profile!.ExecutionId, runtime);
-            registrations.AddPlan(plan);
+            var entries = profiles.ToArray();
+            var next = new Dictionary<string, AgentRuntime>(ProfileRuntimes, StringComparer.Ordinal);
+            foreach (var (runtime, plan) in entries)
+                next.Add(plan.Profile!.ExecutionId, runtime);
+            registrations.AddPlans(entries.Select(entry => entry.Plan));
+            Volatile.Write(ref profileRuntimes, new ReadOnlyDictionary<string, AgentRuntime>(next));
+            DefaultHarnessId = defaultId;
         }
-        DefaultHarnessId = defaultId;
     }
 
     internal AgentRuntime ForPlan(HarnessDefinition plan) => plan.Profile is null ? this
-        : profileRuntimes.GetValueOrDefault(plan.Profile.ExecutionId) ?? throw new HarnessProfileCompatibilityException();
+        : ProfileRuntimes.GetValueOrDefault(plan.Profile.ExecutionId) ?? throw new HarnessProfileCompatibilityException();
 
     internal static void CheckProfileModel(HarnessDefinition plan, string modelId)
     {
@@ -287,9 +315,10 @@ public sealed class AgentRuntime
         ResolveSessionExecution(AgentSession session)
     {
         var effective = ForPlan(session.Plan);
-        if (!effective.registrations.Catalog.Models.TryGetValue(session.ModelId, out var model))
+        var catalog = effective.registrations.Catalog;
+        if (!catalog.Models.TryGetValue(session.ModelId, out var model))
             throw new InvalidOperationException("Session model unavailable.");
-        var registration = effective.registrations.Catalog.Providers[model.Provider];
+        var registration = catalog.Providers[model.Provider];
         var tools = effective.registrations.ResolveTools(session, HarnessPlan.Compile(session.Plan), effective.options);
         return (effective, model, registration, tools);
     }

@@ -105,7 +105,7 @@ public sealed partial class HarnessBuilder
                     IncludeGeneralTools = profile.IncludeGeneralTools, Stages = profile.Stages
                 });
                 child.AddPreset(plan);
-                var built = child.Build(store, options with { ModelCalls = runtime.ModelCalls });
+                var built = child.BuildCore(store, options with { ModelCalls = runtime.ModelCalls }, runtime.Registrations.Gate);
                 if (built.Models.Any(model => models.All(item => item.Id != model.Id)))
                     throw new HarnessProfileException(path, "Profiles select host models; registering new models requires host configuration.");
                 compiled.Add((built, plan));

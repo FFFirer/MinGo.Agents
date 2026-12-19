@@ -127,7 +127,9 @@ public sealed partial class HarnessBuilder
         return frozen;
     }
 
-    public AgentRuntime Build(ISessionStore store, HarnessOptions? options = null)
+    public AgentRuntime Build(ISessionStore store, HarnessOptions? options = null) => BuildCore(store, options, null);
+
+    private AgentRuntime BuildCore(ISessionStore store, HarnessOptions? options, object? registrationGate)
     {
         options ??= new();
         var orderedRuns = HarnessComposition.Order(runs);
@@ -161,7 +163,7 @@ public sealed partial class HarnessBuilder
             RequiresApprovalComponent = approvalComponent,
             GeneralTools = sources.Length == 0 ? null : () => sources.SelectMany(source => source()).ToArray(),
             GeneralToolsComponent = generalComponent
-        }, composition);
+        }, composition, registrationGate);
         CompileProfiles(runtime, store, options);
         return runtime;
     }
