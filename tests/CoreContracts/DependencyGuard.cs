@@ -124,5 +124,5 @@ internal static class DependencyGuard
         return null;
     }
 
-    private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+    private static void Check(bool condition, string message) { Xunit.Assert.True(condition, message); }
 }

@@ -6,12 +6,12 @@ using MinGo.Agents.Providers.ExtensionsAI;
 
 internal static class ExtensionsAIBridgeContracts
 {
-    private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+    private static void Check(bool value, string message) { Xunit.Assert.True(value, message); }
     private static async Task Reject<T>(Func<Task> action) where T : Exception
     {
         try { await action(); }
         catch (T) { return; }
-        throw new Exception($"Expected {typeof(T).Name}.");
+        Xunit.Assert.Fail($"Expected {typeof(T).Name}.");
     }
 
     public static async Task VerifyAsync()

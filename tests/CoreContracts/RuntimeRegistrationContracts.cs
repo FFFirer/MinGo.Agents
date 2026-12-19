@@ -4,7 +4,7 @@ using MinGo.Agents.Harness;
 
 internal static class RuntimeRegistrationContracts
 {
-    private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+    private static void Check(bool value, string message) { Xunit.Assert.True(value, message); }
 
     public static async Task VerifyAsync()
     {

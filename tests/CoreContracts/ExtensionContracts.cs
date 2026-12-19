@@ -133,12 +133,12 @@ internal static class ExtensionContracts
     {
         try { await action(); }
         catch (T) { return; }
-        throw new Exception($"Expected {typeof(T).Name}.");
+        Xunit.Assert.Fail($"Expected {typeof(T).Name}.");
     }
 
     private static void Require(bool condition, string message)
     {
-        if (!condition) throw new Exception(message);
+        Xunit.Assert.True(condition, message);
     }
 
     private sealed class TemporaryWorkspace : IDisposable

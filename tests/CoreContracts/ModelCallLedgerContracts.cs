@@ -6,7 +6,7 @@ using MinGo.Agents.Hosting;
 
 internal static class ModelCallLedgerContracts
 {
-    private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+    private static void Check(bool value, string message) { Xunit.Assert.True(value, message); }
     private static async Task Drain(IAsyncEnumerable<AgentEvent> events) { await foreach (var _ in events) { } }
     private static async Task Reject(Func<Task> action)
     { try { await action(); } catch (Exception e) when (e is IOException or AgentExecutionException or OperationCanceledException) { return; } throw new Exception("Expected a visible persistence/cancellation failure."); }

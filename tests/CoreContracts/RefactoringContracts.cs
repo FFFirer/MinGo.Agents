@@ -176,7 +176,7 @@ internal static class RefactoringContracts
     }
 
     private static JsonElement Schema() => JsonSerializer.SerializeToElement(new { type = "object", properties = new { } });
-    private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+    private static void Check(bool condition, string message) { Xunit.Assert.True(condition, message); }
     private static async Task<List<AgentEvent>> CollectAsync(IAsyncEnumerable<AgentEvent> source)
     {
         var values = new List<AgentEvent>();
@@ -187,7 +187,7 @@ internal static class RefactoringContracts
     {
         try { await action(); }
         catch (T) { return; }
-        throw new Exception($"Expected {typeof(T).Name}.");
+        Xunit.Assert.Fail($"Expected {typeof(T).Name}.");
     }
 
     private sealed class DelegateProvider(Func<Func<string, ValueTask>?, CancellationToken, Task<AgentMessage>> complete) : IModelProvider

@@ -3,7 +3,7 @@ using MinGo.Agents.Harness;
 
 internal static class ServerCompositionContracts
 {
-    private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+    private static void Check(bool value, string message) { Xunit.Assert.True(value, message); }
     private static void Reject<T>(Action action, string message) where T : Exception
     {
         try { action(); }
@@ -52,6 +52,7 @@ internal static class ServerCompositionContracts
     {
         try { action(); }
         catch (T error) { return error; }
-        throw new Exception($"Expected {typeof(T).Name}.");
+        Xunit.Assert.Fail($"Expected {typeof(T).Name}.");
+        throw new InvalidOperationException("Unreachable.");
     }
 }

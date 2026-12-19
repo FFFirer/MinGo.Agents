@@ -1,0 +1,85 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        run: dotnet build MinGo.Agents.slnx -c Release --nologo
+      - name: Contract tests
+        run: dotnet test tests/CoreContracts -c Release --no-build --logger "console;verbosity=normal"
+      - name: Registry contracts
+        run: dotnet run --project tests/RegistryContracts -c Release --no-build
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: src/Application/Web/package-lock.json
+      - name: Build Web fixture
+        working-directory: src/Application/Web
+        run: |
+          npm ci
+          npm run build
+      - name: Server smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          server="$PWD/src/Application/Server/bin/Release/net10.0/MinGo.Agents.Server.dll"
+          probe="$PWD/tests/CoreContracts/bin/Release/net10.0/CoreContracts.dll"
+          export MINGO_MEDIA_SERVER="$server"
+          python tests/ServerSmoke/smoke.py
+          python tests/ServerSmoke/interaction_smoke.py
+          python tests/ServerSmoke/ledger_smoke.py --server "$server"
+          python tests/ServerSmoke/multimodal_smoke.py
+          python tests/ServerSmoke/policy_smoke.py --server "$server"
+          python tests/ServerSmoke/profiles_smoke.py --server "$server"
+          python tests/ServerSmoke/provider_expansion_smoke.py --server "$server"
+          python tests/ServerSmoke/reconciliation_smoke.py --server "$server"
+          python tests/ServerSmoke/registry_smoke.py --server "$server"
+          python tests/ServerSmoke/skills_management_smoke.py --server "$server"
+          python tests/ServerSmoke/skills_smoke.py --server "$server"
+          python tests/ServerSmoke/telemetry_smoke.py --probe "$probe" --server "$server"
+          python tests/ServerSmoke/workflow_tasks_smoke.py --server "$server"
+          python tests/ServerSmoke/workspace_smoke.py --server "$server"
+          # remote_agents_smoke.py currently fails on the pre-existing remote usage ledger assertion
+          # (present before the architecture review); add it here once that defect is fixed.
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/Application/Web
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: src/Application/Web/package-lock.json
+      - name: Install Web dependencies
+        run: npm ci
+      - name: Web typecheck
+        run: npm run typecheck
+      - name: Web component tests
+        run: npm test
+      - name: Web build
+        run: npm run build

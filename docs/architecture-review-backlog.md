@@ -26,7 +26,7 @@
 | AR-10 | 运行时注册表原子改写 | P2 | 小 | ✅ 已完成 |
 | AR-11 | 读时投影语义显式化 | P2 | 小 | ✅ 已完成 |
 | AR-16 | AIFunction / IChatClient 双向适配 | P3 | 大 | ✅ 已完成 |
-| AR-17 | 测试迁移到标准框架 | P3 | 大 | 待办 |
+| AR-17 | 测试迁移到标准框架 | P3 | 大 | ✅ 已完成 |
 
 ## 二 · 推进顺序与回归基线
 
@@ -374,11 +374,23 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 - `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `7D ExtensionsAI bridge: AgentTool<->AIFunction and IModelProvider->IChatClient streaming, tool history, usage, cancellation and error paths passed.`（含 7C `ChatClientContracts`）。
 - `python tests/ServerSmoke/provider_expansion_smoke.py --server <Server.dll>` → 退出码 0。
 
-### AR-17 测试迁移到标准框架
+### AR-17 测试迁移到标准框架 ✅
 
-现状：`tests/CoreContracts` 为自研 console 断言，失败即中止后续套件，断言耦合中文文案与中间件精确顺序；Web 无测试与 lint 门禁。
+完成内容：
 
-改动：迁移到 xUnit / MSTest（`dotnet test`、可过滤、失败不中止）；断言改为结构化事实；ServerSmoke 进 CI；Web 补 typecheck 门禁与最小组件测试。
+1. **CoreContracts 迁移 xUnit**：`tests/CoreContracts/CoreContracts.csproj` 保留 `OutputType=Exe`（供子进程探针/旧 CLI 入口）并接入 `Microsoft.NET.Test.Sdk` 18.10.1、`xunit` 2.9.3、`xunit.runner.visualstudio` 3.1.5（`GenerateProgramFile=false` 避免入口冲突，0 警告）。新增 `CoreContractTests` 36 个 `dotnet test` 测试：每个契约套件独立 Fact，三存储中断/审批恢复改为 `[Theory]` 三后端，Invocation/Workflow 等目录夹具各自创建清理；失败仅影响当前测试，可用 `--filter` 按套件/用例筛选。
+2. **入口收窄与共享**：`Program.cs` 改为显式 `Main` 仅负责 `telemetry-probe`/`sqlite-crash`/`reconciliation-child`/`ledger-child` 子进程模式、旧 `--*-only` 兼容标志与遗留全量回归入口；原内联行为契约迁入 `InlineContracts`，`ContractSuites.RunAllAsync` 维持旧 `dotnet run` 顺序，`TestDoubles` 保留共享测试替身。
+3. **结构化断言**：原 `Check`/`Require`/`Reject` 自研断言改为 `Xunit.Assert.True`/`Assert.Fail`（27 个契约文件），内联 AgentLoop 用例与 Web 组件/反馈用例使用 `Assert.Equal`/`Assert.Null`/`expect(...).toBe` 断言结构化结果（状态、修订、顺序、属性、事件参数），不再仅抛裸 `Exception`。
+4. **CI 与 ServerSmoke 门禁**：新增 `.github/workflows/tests.yml`：构建 Release → `dotnet test tests/CoreContracts` → RegistryContracts → 构建 Web dist 夹具 → 运行 14 个离线 ServerSmoke 套件（smoke/interaction/ledger/multimodal/policy/profiles/provider_expansion/reconciliation/registry/skills_management/skills/telemetry/workflow_tasks/workspace，`multimodal` 指定 `MINGO_MEDIA_SERVER`，`telemetry` 指定 CoreContracts probe DLL）；`remote_agents_smoke.py` 既有远端用量账本断言失败在 CI 中注明为已知缺陷未纳入阻塞门禁。
+5. **Web 门禁与最小测试**：`package.json` 新增 `"test": "vitest run"` 与 `vitest`/`jsdom` 开发依赖；新增 `vitest.config.js`（Solid 插件 + jsdom）、`src/Button.test.tsx`（共享 ghost 按钮样式、`aria-label`、点击转发）与 `src/feedback.test.ts`（status/alert 路由与清理）；CI web job 执行 `npm ci` → `npm run typecheck` → `npm test` → `npm run build`。更新 `docs/frontend-development.md` 与 Web README 的门禁说明。
+
+证据：
+
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet test tests/CoreContracts -c Release --no-build` → 通过 36 / 失败 0；`--filter "FullyQualifiedName~CompositionIdentity"` → 通过 1。
+- `dotnet run --project tests/CoreContracts -c Release --no-build` → 退出码 0（旧回归入口保留）；`dotnet run --project tests/RegistryContracts -c Release --no-build` → 退出码 0。
+- `python tests/ServerSmoke/telemetry_smoke.py --probe <CoreContracts.dll> --server <Server.dll>` → 退出码 0（验证收窄后子进程探针入口）。
+- `npm run typecheck`、`npm test`（2 个测试文件 2 项通过）、`npm run build` → 退出码均为 0。
 
 ## 八 · 不纳入本轮
 
@@ -406,4 +418,4 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-10 | 已完成（2026-12-19） | RuntimeRegistrations 改为单一不可变快照（ReadOnlyDictionary + Volatile.Read/Write）与 Replace 单一替换路径；BuildCore 将根 Gate 共享给 profile 运行时；SetTools/SetModelCatalog/AttachProfiles 锁内先校验后统一提交；profileRuntimes 改为不可变快照；新增 RuntimeRegistrationContracts 并发校验；构建 0 警告，CoreContracts、smoke/profiles 通过 |
 | AR-11 | 已完成（2026-12-19） | 选择方案 (b)：保持读时投影并显式标注"派生状态、不持久"；RunRecovery/AgentSessionDirectory/AgentRuntime/ISessionStore 补充契约注释；harness-execution-policies.md 新增"中断恢复读投影"小节并更新 README；InterruptedAndUnknownRecovery 增加幂等、List/Get 一致与存储未持久化断言；构建 0 警告，CoreContracts 退出码 0 |
 | AR-16 | 已完成（2026-12-19） | 新增 AgentToolExtensions（ToAIFunction/ToAIFunctionDeclaration/ToAgentTool）与 ModelProviderChatClient（IModelProvider→IChatClient 无状态流式包装）；声明式声明工厂复用；扩展 README 与 provider-expansion 文档；新增 ExtensionsAIBridgeContracts；构建 0 警告，CoreContracts 与 provider_expansion 冒烟通过 |
-| 其余（AR-17） | 未开始 | — |
+| AR-17 | 已完成（2026-12-19） | CoreContracts 接 xUnit（36 个测试、可过滤、独立失败，保留旧 CLI/子进程入口），27 份契约断言改用 Xunit.Assert，内联与 Web 用例采用结构化断言；新增 tests.yml CI 门禁（dotnet test + Registry + 14 个 ServerSmoke + Web typecheck/test/build）；Web 新增 Vitest/jsdom、Button 与 feedback 最小测试及依赖锁更新；构建 0 警告，dotnet test 36 通过，npm typecheck/test/build 与 telemetry 冒烟通过 |

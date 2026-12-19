@@ -6,7 +6,7 @@ using MinGo.Agents.Providers;
 
 internal static class SupplierContracts
 {
-    private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+    private static void Check(bool value, string message) { Xunit.Assert.True(value, message); }
     private static void Reject<T>(Action action, string message) where T : Exception
     {
         try { action(); }

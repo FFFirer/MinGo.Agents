@@ -61,5 +61,5 @@ internal static class RunTransitionContracts
         Console.WriteLine("Run transitions: loop outcomes, pause transitions, context-limit and cleanup statuses passed.");
     }
 
-    private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+    private static void Check(bool condition, string message) { Xunit.Assert.True(condition, message); }
 }

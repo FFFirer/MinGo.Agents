@@ -126,7 +126,7 @@ internal static class InvocationContracts
 
     private static void Check(bool condition, string message)
     {
-        if (!condition) throw new InvalidOperationException(message);
+        Xunit.Assert.True(condition, message);
     }
 
     private sealed class SimulatedTransport(IInvocationBackend service) : HttpMessageHandler

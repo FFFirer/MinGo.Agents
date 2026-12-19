@@ -26,10 +26,10 @@ internal static class PolicyContracts
     {
         try { await action(); }
         catch (T) { return; }
-        throw new Exception($"Expected {typeof(T).Name}.");
+        Xunit.Assert.Fail($"Expected {typeof(T).Name}.");
     }
     private static void Check(bool condition, string message)
-    { if (!condition) throw new Exception(message); }
+    { Xunit.Assert.True(condition, message); }
 
     public static async Task VerifyAsync()
     {

@@ -12,11 +12,12 @@ npm run dev
 
 ```powershell
 npm run typecheck
+npm test
 npm run build
 npm run preview
 ```
 
-build 包含 TypeScript 检查，产物为 dist。SolidJS 前端已替换原 Svelte 前端，Server 开发运行直接加载 Web/dist；dotnet publish 会将这些产物打包到服务静态目录。
+build 包含 TypeScript 检查，产物为 dist。`npm test` 使用 Vitest + jsdom 运行最小组件/反馈测试（`src/**/*.test.ts(x)`）。SolidJS 前端已替换原 Svelte 前端，Server 开发运行直接加载 Web/dist；dotnet publish 会将这些产物打包到服务静态目录。CI 的 typecheck/test/build 门禁见 `.github/workflows/tests.yml`。
 
 页面、Layout、选择器、消息、目录浏览、MCP 和图表均为独立 TSX 组件。Button 统一封装 daisyUI，外观由原版兼容样式统一控制。迁移适配层保留部分动态类型，尚未开启 strict。
 

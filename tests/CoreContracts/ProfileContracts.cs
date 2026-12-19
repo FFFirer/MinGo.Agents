@@ -4,7 +4,7 @@ using MinGo.Agents.Harness;
 
 internal static class ProfileContracts
 {
-    private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+    private static void Check(bool value, string message) { Xunit.Assert.True(value, message); }
     private static async Task Drain(IAsyncEnumerable<AgentEvent> events) { await foreach (var _ in events) { } }
     private static HarnessProfileDocument Document(string name = "Business", string text = "resource-one", int limit = 4) =>
         HarnessProfileRegistry.Parse("""

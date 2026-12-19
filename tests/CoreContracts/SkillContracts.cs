@@ -396,7 +396,7 @@ internal static class SkillContracts
 
     private static void Check(bool condition, string message)
     {
-        if (!condition) throw new Exception(message);
+        Xunit.Assert.True(condition, message);
     }
 
     private sealed class ChatRouter : IModelRouteResolver, IModelProvider

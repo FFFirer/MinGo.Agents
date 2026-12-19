@@ -7,9 +7,9 @@ internal static class ReconciliationContracts
 {
     private const string Secret = "private-human-result";
     private static readonly HarnessDefinition Plan = new("recovery", "Recovery", "", ["effect"], 5);
-    private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+    private static void Check(bool value, string message) { Xunit.Assert.True(value, message); }
     private static async Task Reject<T>(Func<Task> action) where T : Exception
-    { try { await action(); } catch (T) { return; } throw new Exception($"Expected {typeof(T).Name}."); }
+    { try { await action(); } catch (T) { return; } Xunit.Assert.Fail($"Expected {typeof(T).Name}."); }
     private static async Task<List<AgentEvent>> Drain(IAsyncEnumerable<AgentEvent> events)
     { var result = new List<AgentEvent>(); await foreach (var item in events) result.Add(item); return result; }
 

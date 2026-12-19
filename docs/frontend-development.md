@@ -6,7 +6,9 @@
 
 使用 SolidJS、TypeScript、daisyUI、Vite。组件使用 .tsx，非视图模块使用 .ts。新增 props、事件回调、API DTO 必须定义类型，未知外部输入先用 unknown 再收窄。禁止 @ts-nocheck、以任意类型覆盖错误或跳过类型检查。迁移适配层现存动态类型是待收敛债务，不作为新代码范例。
 
-所有交付必须通过 npm run typecheck 与 npm run build；build 已包含类型检查。后端 /api 路径、HTTP 方法、JSON 字段、错误语义和 SSE 协议保持兼容。
+所有交付必须通过 `npm run typecheck`、`npm test` 与 `npm run build`（build 已包含类型检查）；CI 在 `.github/workflows/tests.yml` 中执行这些门禁。后端 /api 路径、HTTP 方法、JSON 字段、错误语义和 SSE 协议保持兼容。
+
+组件测试使用 Vitest + jsdom，放在 `src/**/*.test.ts` / `*.test.tsx`；至少覆盖共享按钮样式/属性/事件转发与反馈区域路由等最小交互。测试应断言结构化结果，不依赖构建产物数据库或真实模型。
 
 ## 布局与视觉
 

@@ -179,9 +179,9 @@ internal static class ContextContracts
         Console.WriteLine("Context: bounded reads, inaccessible references, durable continuation, complete-turn pruning, current-turn protection, persisted budgets/diagnostics and final middleware preflight");
     }
     private static async Task Drain<T>(IAsyncEnumerable<T> stream) { await foreach (var _ in stream) { } }
-    private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private static void Require(bool condition, string message) { Xunit.Assert.True(condition, message); }
     private static async Task Reject<T>(Func<Task> action) where T : Exception
-    { try { await action(); } catch (T) { return; } throw new InvalidOperationException("Expected " + typeof(T).Name); }
+    { try { await action(); } catch (T) { return; } Xunit.Assert.Fail("Expected " + typeof(T).Name); }
     private sealed class Probe(AgentMessage[] replies) : IModelProvider
     {
         private int index;

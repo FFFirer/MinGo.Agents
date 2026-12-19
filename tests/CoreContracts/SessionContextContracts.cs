@@ -262,7 +262,7 @@ internal static class SessionContextContracts
         }
     }
 
-    private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private static void Require(bool condition, string message) { Xunit.Assert.True(condition, message); }
     private static async Task Drain<T>(IAsyncEnumerable<T> stream) { await foreach (var _ in stream) { } }
     private sealed class Probe(string reply) : IModelProvider
     {
