@@ -315,7 +315,7 @@ Server 默认允许全局同时执行 8 轮，每个提供商同时执行 4 轮�
 
 - 宿主可用 `AgentRuntime(..., tools: [...])` 注册工具。定义包含名称、描述和 JSON Schema，执行委托接收 JSON 对象及取消令牌。运行时检查 JSON 对象格式，工具负责检查自身参数约束。省略注册列表时保留 `utc_time`，空列表禁用所有工具。嵌入示例设置 `MINGO_ENABLE_TOOLS=1` 后可调用自定义 `host_name`。
 - 同一模型响应中的工具按顺序执行，各结果回传到对应调用。每次执行前后均保存检查点，成功的对话消息与运行完成状态一同提交。运行记录含输入、输出、模型、时间和工具调用及结果。工具应只返回允许写入会话历史的数据。
-- 正常收尾时，未启动的工具标记为 `skipped`，执行结果无法确认的工具标记为 `unknown`。进程突然退出时，最后的 `running` 检查点仍可能存在，应视为执行结果未确认。运行时不会自动重新执行这些调用。记录通过 `AgentRuntime.GetAsync` 或 `GET /api/sessions/{id}` 读取。
+- 正常收尾时，未启动的工具标记为 `skipped`，执行结果无法确认的工具标记为 `unknown`。进程突然退出时，最后的 `running` 检查点仍可能存在，应视为执行结果未确认。运行时不会自动重新执行这些调用。记录通过 `AgentRuntime.GetAsync` 或 `GET /api/sessions/{id}` 读取；读取返回的 `paused` / `interrupted` / `needs_reconciliation` 与派生修订是读时派生投影（派生状态、不持久），在核对、继续、取消等变更提交时才落盘，详见[执行策略](docs/harness-execution-policies.md#中断恢复读投影)。
 
 ## 用量分析
 

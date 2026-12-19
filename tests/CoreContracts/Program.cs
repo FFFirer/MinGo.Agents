@@ -350,11 +350,25 @@ async Task InterruptedAndUnknownRecovery(Func<ISessionStore> openStore)
     execution = seedRun.Continuation!.Pending[0] with { Status = "running" };
     uncertain = uncertain with { CompositionHash = seedRun.CompositionHash, Tools = [execution],
         Continuation = seedRun.Continuation with { Pending = [execution] } };
-    await store.CommitAsync(seeded with { Runs = [interrupted, uncertain] }, seeded.Revision, default);
+    var seededCommit = await store.CommitAsync(seeded with { Runs = [interrupted, uncertain] }, seeded.Revision, default);
     var recovered = (await runtime.GetAsync(initial.Id))!.Runs;
     Require(recovered[0].Status == "interrupted" && recovered[0].EndedAt.HasValue &&
         recovered[1].Status == "needs_reconciliation" && recovered[1].PauseReason == "unknown_tool_result" &&
         recovered[1].Tools.Single().Status == "unknown", "Recovery did not distinguish interrupted and unknown.");
+    Require(recovered[0].Revision == interrupted.Revision && recovered[1].Revision == uncertain.Revision + 2,
+        "Recovery projection used an unexpected derived revision.");
+    var projectedAgain = recovered.Select(RunRecovery.RecoverInterrupted).ToArray();
+    Require(projectedAgain[0].Status == "interrupted" && projectedAgain[0].Revision == recovered[0].Revision &&
+        projectedAgain[1].Status == "needs_reconciliation" && projectedAgain[1].Revision == recovered[1].Revision,
+        "Recovery projection is not idempotent.");
+    var listed = (await runtime.ListAsync()).Single(session => session.Id == initial.Id);
+    Require(listed.Runs[1].Status == "needs_reconciliation" && listed.Runs[1].Revision == recovered[1].Revision,
+        "Session listing did not apply the same recovery projection.");
+    var stored = (await store.GetAsync(initial.Id, default))!;
+    Require(stored.Revision == seededCommit.Revision && stored.Runs[0].Status == "running" &&
+        stored.Runs[0].Revision == interrupted.Revision && stored.Runs[0].EndedAt is null &&
+        stored.Runs[1].Status == "running" && stored.Runs[1].Revision == uncertain.Revision,
+        "Read-time recovery projection persisted derived state.");
     await Reject<ReconciliationConflictException>(() =>
         Collect(runtime.ContinueAsync(new RunResumeInput(initial.Id, uncertain.Id, uncertain.Revision))));
     var verified = await runtime.ReconcileAsync(initial.Id, uncertain.Id,

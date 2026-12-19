@@ -2,7 +2,11 @@ namespace MinGo.Agents.Harness;
 
 public interface ISessionStore
 {
+    /// <summary>Returns persisted session snapshots; runtime interruption-recovery projection is applied by the SDK
+    /// on read copies and is never persisted by store reads.</summary>
     Task<AgentSession[]> ListAsync(CancellationToken ct);
+    /// <summary>Returns the persisted session snapshot (or null); runtime interruption-recovery projection is applied
+    /// by the SDK on read copies and is never persisted by store reads.</summary>
     Task<AgentSession?> GetAsync(Guid id, CancellationToken ct);
 
     /// <summary>Atomically commits the complete session, including messages, runs and checkpoints.

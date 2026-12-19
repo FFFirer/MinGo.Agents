@@ -24,7 +24,7 @@
 | AR-07 | 组合指纹配置化 | P2 | 小 | ✅ 已完成 |
 | AR-09 | 静态状态收敛 | P2 | 小 | ✅ 已完成 |
 | AR-10 | 运行时注册表原子改写 | P2 | 小 | ✅ 已完成 |
-| AR-11 | 读时投影语义显式化 | P2 | 小 | 待办 |
+| AR-11 | 读时投影语义显式化 | P2 | 小 | ✅ 已完成 |
 | AR-16 | AIFunction / IChatClient 双向适配 | P3 | 大 | 待办 |
 | AR-17 | 测试迁移到标准框架 | P3 | 大 | 待办 |
 
@@ -338,13 +338,23 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 - `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `Runtime registrations: immutable snapshots, atomic replacement and concurrent plan/tool/catalog updates passed.`。
 - `python tests/ServerSmoke/smoke.py`、`profiles_smoke.py --server <dll>` → 退出码 0。
 
-### AR-11 读时投影语义显式化
+### AR-11 读时投影语义显式化 ✅
 
-现状：`RunRecovery.RecoverInterrupted` 在 `GetAsync` / `ListAsync` 时改写内存副本但不持久化。
+选项：**(b) 保持投影，但明确标注"派生状态、不持久"**。不把 `GetAsync`/`ListAsync` 改为写入路径，保持读取无副作用、不额外占用会话修订 CAS；派生状态在后续变更提交时落盘。
 
-改动：二选一并写进契约注释与文档：(a) 立即持久化派生修订；(b) 保持投影但明确标注"派生状态、不持久"。
+完成内容：
 
-验收：中断恢复用例通过；契约文档更新。
+1. **契约注释**：
+   - `RunRecovery` 类与 `RecoverInterrupted` 增加 XML 契约说明：纯派生函数、不写存储；`GetAsync`/`ListAsync` 只对空闲本地会话的内存副本应用；投影出的 paused/interrupted/needs_reconciliation、工具 unknown 与派生修订均为"派生状态、不持久"，存储保留原始状态与修订直至变更操作提交；派生修订对给定持久运行确定，是恢复/决定/核对校验使用的值；远端运行与进程内执行中的运行原样返回；无 `Continuation` 的 `interrupted` 投影 `EndedAt` 为读取观察时刻，不是持久崩溃时间；对其自身输出幂等。
+   - `AgentSessionDirectory`、`AgentRuntime.ListAsync`/`GetAsync`（公开 XML 文档）标注读时投影不持久。
+   - `ISessionStore.ListAsync`/`GetAsync` 标注返回原始持久快照，不应用运行中断恢复投影。
+2. **契约文档**：`docs/harness-execution-policies.md` 新增"中断恢复读投影"小节，说明各状态投影规则、派生修订、幂等性、远端/活跃运行边界与 `EndedAt` 语义；`README.md` 运行记录条目补充读时派生投影与落盘时机说明及文档链接。
+3. **契约用例**：`tests/CoreContracts/Program.cs` 的 `InterruptedAndUnknownRecovery`（内存/JSON/SQLite 三存储同组）新增断言：派生修订符合预期（`interrupted` 不变，`needs_reconciliation` 为原修订 + 2）；对投影结果再次应用 `RecoverInterrupted` 幂等；`ListAsync` 与 `GetAsync` 投影一致；读取与列表后原始存储仍为 `running`、原修订、`EndedAt` 为空，未持久化派生状态；核对与继续仍按派生修订正常提交。
+
+证据：
+
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出包含 `memory/JSON/SQLite: atomic commits, revision conflicts, approval and interruption recovery` 及 `Invocation (...)` 等全部契约通过。
 
 ## 七 · P3 中期
 
@@ -386,4 +396,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-06 | 已完成（2026-12-19） | 新增 ToolKind/ToolSemantics（AskUser 携带解析/回答/失败文案回调，ResultReference 标记读取器）；AgentLoop 与恢复校验改为按语义判定，移除委托等值与内嵌 UserInput 解析；新增 ToolSemanticsContracts；构建 0 警告，CoreContracts 与 smoke/interaction/skills 通过 |
 | AR-07 | 已完成（2026-12-19） | HarnessCallbackIdentity 改为组件 ID@版本:语义哈希声明式身份，删除 IL 指纹与别名；HarnessOptions/Builder 声明宿主回调组件；删除 ApplicationCompositionIdentity 与 --callback-identities 入口；legacy stage-4 常量标注失效期限；新增 CompositionIdentityContracts；构建 0 警告，CoreContracts、smoke/interaction/skills/profiles 通过 |
 | AR-10 | 已完成（2026-12-19） | RuntimeRegistrations 改为单一不可变快照（ReadOnlyDictionary + Volatile.Read/Write）与 Replace 单一替换路径；BuildCore 将根 Gate 共享给 profile 运行时；SetTools/SetModelCatalog/AttachProfiles 锁内先校验后统一提交；profileRuntimes 改为不可变快照；新增 RuntimeRegistrationContracts 并发校验；构建 0 警告，CoreContracts、smoke/profiles 通过 |
-| 其余（AR-11、AR-16、AR-17） | 未开始 | — |
+| AR-11 | 已完成（2026-12-19） | 选择方案 (b)：保持读时投影并显式标注"派生状态、不持久"；RunRecovery/AgentSessionDirectory/AgentRuntime/ISessionStore 补充契约注释；harness-execution-policies.md 新增"中断恢复读投影"小节并更新 README；InterruptedAndUnknownRecovery 增加幂等、List/Get 一致与存储未持久化断言；构建 0 警告，CoreContracts 退出码 0 |
+| 其余（AR-16、AR-17） | 未开始 | — |

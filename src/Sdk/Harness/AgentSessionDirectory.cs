@@ -3,7 +3,9 @@ using static MinGo.Agents.Harness.RunRecovery;
 
 namespace MinGo.Agents.Harness;
 
-/// <summary>Session listing, lookup, creation, deletion and renaming.</summary>
+/// <summary>Session listing, lookup, creation, deletion and renaming.
+/// List/get apply <see cref="RunRecovery.RecoverInterrupted"/> as a non-persisted read-time projection to idle local
+/// sessions; see <see cref="RunRecovery"/> for the derived-state contract.</summary>
 internal sealed class AgentSessionDirectory(AgentRuntime runtime)
 {
     public async Task<AgentSession[]> ListAsync(CancellationToken ct = default) =>

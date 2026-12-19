@@ -128,4 +128,15 @@ public interface IHarnessObserver
 
 `AgentRun.FailureCode` 用于区分 `tool_policy`、`tool_projection`、`approval_arguments_changed`、`result_postprocessing_incomplete`、`text_filter` 等情况。取消沿用取消状态与恢复路径。投影器若调用外部服务，应自行采用可重复执行的查询/变换语义；投影恢复可能再次调用它，但不会再次调用实际工具。
 
+### 中断恢复读投影
+
+`RunRecovery.RecoverInterrupted` 是持久运行记录上的纯派生函数。`AgentRuntime.GetAsync` / `ListAsync`（经 `AgentSessionDirectory`）只对空闲本地会话的内存副本应用它，不写回存储：读取不会提交会话、不推进会话语义修订，也不会把存储中的 `running` 改成 `paused` / `interrupted` / `needs_reconciliation`。这些状态属于**派生状态、不持久**，只有后续变更操作（批准/继续、核对、取消或执行收尾清理）重新加载原始会话、应用同一投影并以会话修订 CAS 提交时才落盘。存储接口（`ISessionStore`）始终只返回原始持久快照。
+
+- 有 `Continuation` 的 `running` 运行投影为 `paused`（`PauseReason = "interrupted"`，运行中的待办与工具转为 `unknown`，阶段 `running` 转为 `paused`），随后若存在 `unknown` 工具则进一步投影为 `needs_reconciliation`（`PauseReason = "unknown_tool_result"`）并递增派生修订。
+- 无 `Continuation` 的 `running` 运行投影为 `interrupted`，`running` 工具标为 `unknown`、`pending` 工具标为 `skipped`，阶段 `running` 标为 `interrupted` 并记录观察时刻的 `EndedAt`；若存在 `unknown` 工具同样进一步投影为 `needs_reconciliation`。无 `Continuation` 时投影的 `EndedAt` 是读取时刻的观察值，不是持久崩溃时间，持久值以变更提交或执行中断清理写入的值为准。
+- 对已处于非 `running` 状态的运行，仅当存在 `unknown` 工具时统一投影为 `needs_reconciliation`；`completed` / `failed` / `cancelled` 与远端运行（`Remote` 非空）保持原样，当前进程内仍在执行的会话原样返回（远程运行由远端 Agent 拥有，本地进程丢失不能推断其结果）。
+- 投影对其自身输出幂等。派生修订由持久运行确定性计算，`ContinueAsync` / `DecideAsync` / `ReconcileAsync` / `CancelPausedSkillAsync` 在校验前对原始会话应用同一投影，因此可直接使用读取返回的修订；读取本身不产生提交，写入冲突仍由会话修订 CAS 判定。
+
+`tests/CoreContracts/Program.cs` 的三存储契约（`InterruptedAndUnknownRecovery`）断言：读取与列表后存储仍保留原始 `running` 状态、原始修订与空 `EndedAt`，派生修订幂等，且基于派生修订的核对与继续可正常提交。
+
 本阶段的离线契约覆盖最终参数授权、拒绝优先、冻结审批、三存储恢复、原始/公开结果隔离、分页续读、跨 delta 过滤、取消与观察器失败。生产 HTTP 验证见 `tests/ServerSmoke/policy_smoke.py`；未据离线测试宣称真实模型或外部策略服务已验收。

@@ -142,7 +142,13 @@ public sealed class AgentRuntime
     }
 
     // Session directory
+    /// <summary>Lists sessions with read-time recovery projection applied to idle local runs. Projected
+    /// paused/interrupted/needs_reconciliation states and derived revisions are not persisted until a mutating
+    /// operation commits; see <see cref="RunRecovery.RecoverInterrupted"/>.</summary>
     public Task<AgentSession[]> ListAsync(CancellationToken ct = default) => sessions.ListAsync(ct);
+    /// <summary>Returns a session with read-time recovery projection applied to idle local runs. Projected
+    /// paused/interrupted/needs_reconciliation states and derived revisions are not persisted until a mutating
+    /// operation commits; see <see cref="RunRecovery.RecoverInterrupted"/>.</summary>
     public Task<AgentSession?> GetAsync(Guid id, CancellationToken ct = default) => sessions.GetAsync(id, ct);
     public Task<AgentSession> CreateAsync(string modelId, string? title, string harnessId, Guid? workspaceId = null,
         string? reasoningEffort = null, CancellationToken ct = default) =>
