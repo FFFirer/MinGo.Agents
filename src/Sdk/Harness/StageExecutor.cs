@@ -116,7 +116,7 @@ internal sealed class StageExecutor(RunState state, RunJournal journal, HarnessO
                 yield return update;
                 yield break;
             }
-            var transition = RunStatusTransitions.ForPause(current, snapshot, update.Type, Guid.NewGuid(), DateTimeOffset.UtcNow);
+            var transition = RunStatusTransitions.ForPause(current, snapshot, update.Type, Guid.NewGuid(), DateTimeOffset.UtcNow, fact.UserInput);
             if (transition is not null)
             {
                 if (transition.Interaction is { } interaction)

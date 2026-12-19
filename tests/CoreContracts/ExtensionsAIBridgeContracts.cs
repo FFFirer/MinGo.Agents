@@ -126,7 +126,7 @@ internal static class ExtensionsAIBridgeContracts
         var options = new ChatOptions
         {
             Instructions = "agent instructions",
-            ModelId = "options-model",
+            ModelId = "default-model",
             MaxOutputTokens = 256,
             Tools = [declaration],
             Reasoning = new() { Effort = ReasoningEffort.High }
@@ -153,6 +153,7 @@ internal static class ExtensionsAIBridgeContracts
         await foreach (var update in client.GetStreamingResponseAsync(messages, options)) updates.Add(update);
         Check(updates.Take(2).Select(update => update.Contents.OfType<TextContent>().Single().Text)
                 .SequenceEqual(["hel", "lo"]) &&
+            updates.Take(2).All(update => update.ModelId == "default-model") &&
             updates.Last().FinishReason == ChatFinishReason.ToolCalls,
             "Streaming adapter did not yield live text increments or finish reason.");
         var aggregated = updates.ToChatResponse();
@@ -253,6 +254,42 @@ internal static class ExtensionsAIBridgeContracts
             .GetService(typeof(ChatClientMetadata));
         Check(namedMetadata is { ProviderName: "MinGo.Test", DefaultModelId: "default-model" },
             "Constructor metadata was not exposed.");
+
+        // Fixed-model adapter: mismatched explicit model selection is rejected before provider invocation.
+        var boundClient = new ModelProviderChatClient(provider, "default-model", "MinGo.Test");
+        var mismatchBefore = provider.Requests.Count;
+        await Reject<NotSupportedException>(() => boundClient.GetResponseAsync(messages,
+            new ChatOptions { ModelId = "different-model" }));
+        await Reject<NotSupportedException>(async () =>
+        {
+            await foreach (var _ in boundClient.GetStreamingResponseAsync(messages,
+                new ChatOptions { ModelId = "different-model" })) { }
+        });
+        Check(provider.Requests.Count == mismatchBefore, "Mismatched model selection invoked the provider.");
+
+        // Unbound adapter never reports a requested ChatOptions.ModelId as the actual model.
+        var requested = new ChatOptions { ModelId = "requested-model" };
+        var unboundResponse = await new ModelProviderChatClient(new BridgeProvider { Mode = "plain" })
+            .GetResponseAsync(messages, requested);
+        Check(unboundResponse.ModelId is null, "Unbound adapter reported the requested model as the actual model.");
+        var unboundUpdates = new List<ChatResponseUpdate>();
+        await foreach (var update in new ModelProviderChatClient(new BridgeProvider { Mode = "plain" })
+            .GetStreamingResponseAsync(messages, requested)) unboundUpdates.Add(update);
+        Check(unboundUpdates.All(update => update.ModelId is null),
+            "Unbound streaming adapter reported the requested model as the actual model.");
+
+        var actualResponse = await new ModelProviderChatClient(new BridgeProvider())
+            .GetResponseAsync(messages, requested);
+        Check(actualResponse.ModelId == "response-model", "Actual response model did not win over the requested model.");
+
+        var fallbackResponse = await new ModelProviderChatClient(new BridgeProvider { Mode = "plain" }, "default-model")
+            .GetResponseAsync(messages);
+        var fallbackUpdates = new List<ChatResponseUpdate>();
+        await foreach (var update in new ModelProviderChatClient(new BridgeProvider { Mode = "plain" }, "default-model")
+            .GetStreamingResponseAsync(messages)) fallbackUpdates.Add(update);
+        Check(fallbackResponse.ModelId == "default-model" &&
+            fallbackUpdates.All(update => update.ModelId == "default-model"),
+            "Bound model was not used as the response ModelId fallback.");
     }
 
     private sealed class ScriptedBridgeProvider(params AgentMessage[] responses) : IModelProvider

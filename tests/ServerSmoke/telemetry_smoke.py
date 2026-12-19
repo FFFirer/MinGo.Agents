@@ -212,22 +212,33 @@ def verify_probe(dll):
 def verify_faults(dll):
     receiver=Receiver(); probe=None
     try:
-        probe=Probe(dll,receiver.endpoint)
+        probe=Probe(dll,receiver.endpoint,"fault")
         receiver.delay=1; receiver.status=503
         burst=probe.command("burst 10000")
         assert burst["elapsedMs"]<5000 and burst["traceQueue"]["capacity"]==16 and burst["traceQueue"]["batchSize"]==8,burst
-        normal=probe.command("flow"); assert normal["callCount"]==2 and normal["effects"]==1
+        expected_effects=1
+        normal=probe.command("flow"); assert normal["callCount"]==2 and normal["effects"]==expected_effects,normal
         time.sleep(.5)
         receiver.delay=0; receiver.status=200
         probe.command("flush")
         assert max((len(decode(path,body)) for path,body in receiver.packets if path.endswith(("traces","logs"))),default=0)<=8
         assert len(receiver.rows("traces"))<10000 and len(receiver.rows("logs"))<10000,"Saturated queue did not drop telemetry"
         port=receiver.server_port; receiver.close()
-        disconnected=probe.command("flow"); assert disconnected["callCount"]==2
-        receiver=Receiver(port)
-        restarted=probe.command("flow"); assert restarted["callCount"]==2
+        expected_effects+=1
+        disconnected=probe.command("flow"); assert disconnected["callCount"]==2 and disconnected["effects"]==expected_effects,disconnected
+        # Attempt to drain the old connection's pending batch while the collector is unavailable.
         probe.command("flush")
-        assert any(row["attrs"].get("gen_ai.conversation.id")==restarted["sessionId"] for row in receiver.rows("traces"))
+        receiver=Receiver(port)
+        deadline=time.monotonic()+8
+        while True:
+            expected_effects+=1
+            restarted=probe.command("flow"); assert restarted["callCount"]==2 and restarted["effects"]==expected_effects,restarted
+            probe.command("flush")
+            if any(row["attrs"].get("gen_ai.conversation.id")==restarted["sessionId"] for row in receiver.rows("traces")): break
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                raise AssertionError(f"Restarted collector did not observe any post-restart flow trace within 8 seconds; last session {restarted['sessionId']}")
+            time.sleep(min(.2,remaining))
         receiver.delay=3
         probe.command("burst 32")
         stopped=probe.close(); probe=None; assert stopped["elapsedMs"]<2600

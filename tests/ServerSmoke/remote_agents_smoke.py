@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -75,7 +76,7 @@ class Remote(BaseHTTPRequestHandler):
                 assert (session,invocation) not in Remote.records,"Duplicate remote dispatch"
                 prompt=body["prompt"]
                 state={"wait":"waiting_for_human","paused":"paused","reconcile":"needs_reconciliation","cancel":"running","slow":"running"}.get(prompt,"completed")
-                run=str(uuid.uuid4()); at="2026-12-10T01:00:00+00:00"
+                run=str(uuid.uuid4()); at=datetime.now(timezone.utc).isoformat()
                 status=dict(invocationId=invocation,runId=run,state=state,revision=1,output="remote answer" if state=="completed" else None,
                     inspection="Remote checkpoint inspected", modelCalls=[dict(id=str(uuid.uuid4()),revision=1,startedAt=at,endedAt=at,status="completed",input=11,output=4)] if state=="completed" else None,
                     approval=dict(id=str(uuid.uuid4()),summary="远端请求批准一次外部操作") if state=="waiting_for_human" else None,

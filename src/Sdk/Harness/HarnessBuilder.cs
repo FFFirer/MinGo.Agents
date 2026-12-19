@@ -37,6 +37,7 @@ public sealed partial class HarnessBuilder
     private readonly List<HarnessComponent> generalToolComponents = [];
     private readonly List<HarnessDefinition> presets = [];
     private readonly List<Func<ToolCall, bool>> approval = [];
+    private readonly List<Func<ToolCall, bool>> implicitApprovalPolicies = [];
     private readonly List<HarnessComponent> approvalComponents = [];
     private readonly List<MiddlewareRegistration<RunMiddleware>> runs = [];
     private readonly List<MiddlewareRegistration<ModelMiddleware>> modelCalls = [];
@@ -92,8 +93,13 @@ public sealed partial class HarnessBuilder
     }
 
     public HarnessBuilder AddPreset(HarnessDefinition definition) { presets.Add(HarnessPlan.Compile(definition)); return this; }
-    public HarnessBuilder RequireApproval(Func<ToolCall, bool> policy) =>
-        RequireApproval(new HarnessComponent($"approval:{approval.Count}", "1"), policy);
+    public HarnessBuilder RequireApproval(Func<ToolCall, bool> policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        RequireApproval(new HarnessComponent($"approval:{approval.Count}", HarnessCallbackIdentity.DescribeMethod(policy)), policy);
+        implicitApprovalPolicies.Add(policy);
+        return this;
+    }
     public HarnessBuilder RequireApproval(HarnessComponent component, Func<ToolCall, bool> policy)
     {
         ArgumentNullException.ThrowIfNull(policy);
@@ -156,9 +162,23 @@ public sealed partial class HarnessBuilder
         var approvals = hostPolicy is null ? approvalComponents.ToArray() :
             [.. approvalComponents, options.RequiresApprovalComponent ?? new HarnessComponent("host:requires-approval", "1")];
         var approvalComponent = approvals.Length == 0 ? null : Combine("builder:requires-approval", approvals);
+        var legacySimple = profileDocument is null &&
+            options.RequiresApproval is null && options.GeneralTools is null &&
+            options.WorkspaceTools is null && options.WorkspaceRules is null &&
+            options.WorkspaceAvailable is null && options.WorkspaceIdentity is null &&
+            options.AllowSkill is null && options.Skills is null &&
+            options.Price is null && options.Admission is null &&
+            runs.Count == 0 && modelCalls.Count == 0 && toolCalls.Count == 0 &&
+            implicitApprovalPolicies.Count == approval.Count &&
+            components.Count == implicitApprovalPolicies.Count &&
+            compatibility.Count == implicitApprovalPolicies.Count &&
+            authorizers.Count == 0 && projectors.Count == 0 && filters.Count == 0 && observers.Count == 0 &&
+            generalToolSources.Count == 0;
+        var legacyBuilder = new LegacyBuilderCompatibility(legacySimple, Array.AsReadOnly(implicitApprovalPolicies.ToArray()));
         var runtime = new AgentRuntime(store, providers, models, tools, presets, options with
         {
             BuilderApproval = true,
+            LegacyBuilder = legacyBuilder,
             RequiresApproval = call => hostPolicy?.Invoke(call) == true || policies.Any(policy => policy(call)),
             RequiresApprovalComponent = approvalComponent,
             GeneralTools = sources.Length == 0 ? null : () => sources.SelectMany(source => source()).ToArray(),

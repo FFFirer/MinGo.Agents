@@ -10,6 +10,11 @@ public static class HarnessCallbackIdentity
     internal static string Describe(Delegate? callback, HarnessComponent? component) =>
         callback is null ? "" : component is null ? "undeclared:" + callback.GetType().FullName : Describe(component);
 
+    // Default identity for old-style, unversioned builder approvals. Captured state still
+    // belongs to the host version (CompositionVersion or an explicit component version).
+    internal static string DescribeMethod(Delegate callback) => callback is null ? "" :
+        string.Join("|", callback.GetInvocationList().Select(item => $"{item.Method.DeclaringType?.FullName}:{item.Method}"));
+
     internal static string SemanticHash(HarnessComponent component) =>
         HarnessComposition.Hash(new { component.Id, component.Version, component.Before, component.After });
 }

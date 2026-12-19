@@ -350,9 +350,9 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
                 }
                 var asking = allowedTools.TryGetValue(execution.Call.Name, out var candidate) &&
                     candidate.Semantics.Kind == ToolKind.AskUser;
-                if (asking && candidate!.Semantics.ParseQuestions?.Invoke(execution.Call.Arguments) is null)
+                if (asking && ParseQuestions(candidate!, execution.Call.Arguments) is null)
                 {
-                    var error = candidate.Semantics.InvalidArgumentsResult;
+                    var error = candidate!.Semantics.InvalidArgumentsResult;
                     executions[index] = execution = execution with { Status = "failed", Result = error, EndedAt = DateTimeOffset.UtcNow };
                     context.Add(new AgentMessage("tool", error, execution.Call) { ToolError = true });
                     SaveToolProgress(round, index + 1);
@@ -408,17 +408,21 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
 
                 if (asking)
                 {
-                    var inputRequest = candidate!.Semantics.ParseQuestions?.Invoke(execution.Call.Arguments)
+                    var askTool = candidate!;
+                    var inputRequest = ParseQuestions(askTool, execution.Call.Arguments)
                         ?? throw new ArgumentException("Invalid transformed questions.");
                     if (!resumingPendingCalls || index != first || restoration?.Answers is not { } answers)
                     {
                         continuation = new(round, originalCount, context.ToArray(), executions.Skip(index).ToArray());
-                        yield return new AgentLoopEvent("interaction_required") { Execution = execution.ForPublicView() };
+                        yield return new AgentLoopEvent("interaction_required")
+                        {
+                            Execution = execution.ForPublicView(), UserInput = inputRequest
+                        };
                         yield break;
                     }
                     if (decided || restoration.AnswerOperationId != execution.OperationId)
                         throw new ArgumentException("Answer does not match the pending tool call.");
-                    var result = (candidate.Semantics.AnswerQuestions ?? throw new ArgumentException("Invalid transformed questions."))(inputRequest, answers);
+                    var result = (askTool.Semantics.AnswerQuestions ?? throw new ArgumentException("Invalid transformed questions."))(inputRequest, answers);
                     executions[index] = execution = execution with { Status = "completed", Result = result, EndedAt = DateTimeOffset.UtcNow };
                     context.Add(new AgentMessage("tool", result, execution.Call));
                     SaveToolProgress(round, index + 1);
@@ -479,6 +483,9 @@ public sealed class AgentLoop(IModelProvider provider, AgentModel model)
     }
 
     private sealed class ToolRoundLimitException() : InvalidOperationException("Tool round limit reached.");
+
+    private static UserInput? ParseQuestions(AgentTool tool, string arguments) =>
+        tool.Semantics.ParseQuestions?.Invoke(arguments) is { Questions: { Length: > 0 } } input ? input : null;
 
     private static bool HasObjectArguments(string arguments)
     {

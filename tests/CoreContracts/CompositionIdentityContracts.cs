@@ -56,7 +56,97 @@ internal static class CompositionIdentityContracts
             .DecideAsync(second.SessionId, second.Run.Id, new(second.Run.ApprovalId!.Value, second.Run.Revision, true))));
         await Drain(Runtime(ApproveAll, new HarnessComponent("host-approval", "1"))
             .DecideAsync(second.SessionId, second.Run.Id, new(second.Run.ApprovalId!.Value, second.Run.Revision, true)));
-        Console.WriteLine("Composition identity: declarative ID/version/semantic hash, rename stability and versioned resume passed.");
+
+        // Old-style builder RequireApproval(Func) without an explicit version must distinguish
+        // policies by declaring type + method signature, reject a same-version policy change and
+        // still resume the original policy. The pre-fix sequence-only hash must be rejected.
+        var legacyStore = new InMemorySessionStore();
+        var legacyEffects = 0;
+        var legacyTool = AgentTool.UtcTime with
+        {
+            Execute = (_, _) => { legacyEffects++; return ValueTask.FromResult("effect"); }
+        };
+        AgentRuntime LegacyRuntime(Func<ToolCall, bool> policy) => new HarnessBuilder()
+            .AddModels([new("fake", new ApprovalProbe())], [new("fake", "fake", "fake")])
+            .AddTools([legacyTool])
+            .AddPreset(new("general", "General", "", ["utc_time"], 2))
+            .RequireApproval(policy)
+            .Build(legacyStore);
+        var legacySession = await LegacyRuntime(LegacyApproveAll).CreateAsync("fake", null, "general");
+        await Drain(LegacyRuntime(LegacyApproveAll).RunAsync(legacySession.Id, "pause"));
+        var legacyRun = (await legacyStore.GetAsync(legacySession.Id, default))!.Runs.Single();
+        Check(legacyRun is { Status: "waiting_for_human", CompositionHash: not null } && legacyEffects == 0,
+            "Expected waiting legacy builder approval run.");
+        await Reject<InvalidOperationException>(() => Drain(LegacyRuntime(LegacyApproveChanged)
+            .DecideAsync(legacySession.Id, legacyRun.Id, new(legacyRun.ApprovalId!.Value, legacyRun.Revision, true))));
+        Check(legacyEffects == 0 && (await legacyStore.GetAsync(legacySession.Id, default))!.Runs.Single().Status == "waiting_for_human",
+            "Same-version old-style approval policy change executed an approved operation.");
+        await Drain(LegacyRuntime(LegacyApproveAll)
+            .DecideAsync(legacySession.Id, legacyRun.Id, new(legacyRun.ApprovalId!.Value, legacyRun.Revision, true)));
+        Check(legacyEffects == 1 && (await legacyStore.GetAsync(legacySession.Id, default))!.Runs.Single().Status == "completed",
+            "Original old-style approval policy did not resume once.");
+
+        var staleStore = new InMemorySessionStore();
+        var staleEffects = 0;
+        var staleTool = AgentTool.UtcTime with
+        {
+            Execute = (_, _) => { staleEffects++; return ValueTask.FromResult("effect"); }
+        };
+        AgentRuntime StaleRuntime(Func<ToolCall, bool> policy) => new HarnessBuilder()
+            .AddModels([new("fake", new ApprovalProbe())], [new("fake", "fake", "fake")])
+            .AddTools([staleTool])
+            .AddPreset(new("general", "General", "", ["utc_time"], 2))
+            .RequireApproval(policy)
+            .Build(staleStore);
+        var staleSession = await StaleRuntime(LegacyApproveAll).CreateAsync("fake", null, "general");
+        await Drain(StaleRuntime(LegacyApproveAll).RunAsync(staleSession.Id, "pause"));
+        var staleSaved = (await staleStore.GetAsync(staleSession.Id, default))!;
+        var staleRun = staleSaved.Runs.Single();
+        var preFixHash = PreFixSequenceHash(staleTool);
+        Check(preFixHash != staleRun.CompositionHash, "Pre-fix sequence hash unexpectedly matched the new policy fingerprint.");
+        await staleStore.CommitAsync(staleSaved with { Runs = [staleRun with { CompositionHash = preFixHash }] }, staleSaved.Revision, default);
+        await Reject<InvalidOperationException>(() => Drain(StaleRuntime(LegacyApproveAll)
+            .DecideAsync(staleSession.Id, staleRun.Id, new(staleRun.ApprovalId!.Value, staleRun.Revision, true))));
+        Check(staleEffects == 0 && (await staleStore.GetAsync(staleSession.Id, default))!.Runs.Single().Status == "waiting_for_human",
+            "Ambiguous pre-fix sequence approval fingerprint was accepted.");
+
+        Console.WriteLine("Composition identity: declarative ID/version/semantic hash, rename stability, versioned resume and legacy policy migration passed.");
+    }
+
+    private static bool LegacyApproveAll(ToolCall call) => true;
+    private static bool LegacyApproveChanged(ToolCall call) => false;
+
+    // Exact pre-fix HEAD (f5630c1) fingerprint for one old-style builder approval using approval:0@1.
+    private static string PreFixSequenceHash(AgentTool tool)
+    {
+        var approval = HarnessComposition.Freeze(new HarnessComponent("approval:0", "1"));
+        var pipeline = HarnessComposition.Hash(new
+        {
+            Components = new[] { approval },
+            Runs = Array.Empty<string>(),
+            Models = Array.Empty<string>(),
+            Tools = Array.Empty<string>(),
+            Authorizers = Array.Empty<string>(),
+            Projectors = Array.Empty<string>(),
+            Filters = Array.Empty<string>(),
+            Observers = Array.Empty<string>(),
+            Compatibility = new[] { HarnessCallbackIdentity.Describe(approval) },
+            HostApproval = "",
+            HostGeneralTools = ""
+        });
+        var plan = HarnessPlan.Compile(new HarnessDefinition("general", "General", "", ["utc_time"], 2));
+        return HarnessComposition.Hash(new
+        {
+            Pipeline = pipeline,
+            CompositionVersion = "1",
+            ToolPolicyVersion = 2,
+            Approval = "harness-builder-policy-v1",
+            Workspace = "",
+            General = "",
+            Provider = new { Id = "fake", Revision = "1" },
+            Plan = plan,
+            Tools = new[] { new { Key = "utc_time", tool.Revision, tool.Definition } }
+        });
     }
 
     private sealed class ApprovalProbe : IModelProvider

@@ -148,7 +148,7 @@ internal sealed class RunExecution(ISessionStore store, RuntimeRegistrations reg
         } : previous with
         {
             Status = "running", ApprovalId = null, PauseReason = null, EndedAt = null,
-            FailureCode = null,
+            FailureCode = null, CompositionHash = compositionHash,
             Revision = request.Revision.HasValue ? checked(previous.Revision + 1) : previous.Revision,
             ToolRoundBudget = previous.PauseReason == "tool_budget"
                 ? checked(previous.ToolRoundBudget!.Value + 1) : previous.ToolRoundBudget,

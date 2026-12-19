@@ -22,6 +22,7 @@ public sealed partial class HarnessBuilder
         var copy = new HarnessBuilder();
         copy.providers.AddRange(providers); copy.models.AddRange(models); copy.tools.AddRange(tools);
         copy.generalToolSources.AddRange(generalToolSources); copy.presets.AddRange(presets); copy.approval.AddRange(approval);
+        copy.implicitApprovalPolicies.AddRange(implicitApprovalPolicies);
         copy.runs.AddRange(runs); copy.modelCalls.AddRange(modelCalls); copy.toolCalls.AddRange(toolCalls);
         foreach (var item in components) copy.components.Add(item.Key, item.Value);
         copy.compatibility.AddRange(compatibility); copy.authorizers.AddRange(authorizers); copy.projectors.AddRange(projectors);

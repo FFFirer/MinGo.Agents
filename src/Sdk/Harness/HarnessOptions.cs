@@ -9,6 +9,7 @@ public sealed record HarnessOptions
     public IModelCallStore? ModelCalls { get; init; }
     /// <summary>Increment when host callbacks or their captured configuration change execution semantics.</summary>
     public string CompositionVersion { get; init; } = "1";
+    internal LegacyBuilderCompatibility? LegacyBuilder { get; init; }
     /// <summary>Declarative identity of the host approval predicate; bump its version when captured semantics change.</summary>
     public HarnessComponent? RequiresApprovalComponent { get; init; }
     /// <summary>Declarative identity of the host general-tools callback; bump its version when captured semantics change.</summary>

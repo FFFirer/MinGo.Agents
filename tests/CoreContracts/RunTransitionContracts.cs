@@ -42,7 +42,8 @@ internal static class RunTransitionContracts
         var questionContinuation = waiting with { Pending = [new ToolExecution(1, asking, "pending") { ArgumentsHash = "hash" }] };
         var questionSnapshot = new AgentLoopSnapshot("", [], [], [], null, questionContinuation, null);
         var questionId = Guid.NewGuid();
-        var question = RunStatusTransitions.ForPause(run with { Revision = 1 }, questionSnapshot, "interaction_required", questionId, now);
+        var question = RunStatusTransitions.ForPause(run with { Revision = 1 }, questionSnapshot, "interaction_required", questionId, now,
+            new UserInput([new Question("scope", "Which scope?", "text")]));
         Check(question is { Status: "waiting_for_human", ApprovalId: null, PauseReason: null } &&
             question.Interaction is { Kind: "question", Revision: 2 } &&
             question.Interaction.Question is { Questions: [{ Id: "scope", Type: "text" }] } &&

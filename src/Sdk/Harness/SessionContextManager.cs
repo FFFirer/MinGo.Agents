@@ -5,11 +5,15 @@ namespace MinGo.Agents.Harness;
 internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistrations registrations,
     HarnessOptions options, HarnessPipeline pipeline)
 {
-    internal (IModelProvider Provider, ModelContextLimits Limits, ModelRequest Request) ContextRequest(AgentSession session)
+    internal (IModelProvider Provider, ModelContextLimits Limits, ModelRequest Request) ContextRequest(AgentSession session) =>
+        ContextRequest(session, registrations.Catalog);
+
+    private (IModelProvider Provider, ModelContextLimits Limits, ModelRequest Request) ContextRequest(
+        AgentSession session, AgentModelCatalog catalog)
     {
-        var model = registrations.Catalog.Models.GetValueOrDefault(session.ModelId)
+        var model = catalog.Models.GetValueOrDefault(session.ModelId)
             ?? throw new InvalidOperationException("The session model is unavailable.");
-        var registration = registrations.Catalog.Providers[model.Provider];
+        var registration = catalog.Providers[model.Provider];
         var plan = HarnessPlan.Compile(session.Plan);
         var tools = registrations.ResolveTools(session, plan, options);
         var provider = (registration.Resolver is { } resolver
@@ -55,11 +59,12 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
     }
 
     internal async Task<(AgentSession Session, Exception? Error)> CompressAsync(AgentSession session, string reason, CancellationToken ct,
-        System.Diagnostics.ActivityContext? parent = null, Guid? runId = null)
+        System.Diagnostics.ActivityContext? parent = null, Guid? runId = null, AgentModelCatalog? catalogSnapshot = null)
     {
         var boundary = CompressionBoundary(session);
         if (boundary <= (session.ContextSummary?.MessageCount ?? 0)) throw new ArgumentException("没有可压缩的早期对话。");
-        var (provider, limits, original) = ContextRequest(session);
+        var catalog = catalogSnapshot ?? registrations.Catalog;
+        var (provider, limits, original) = ContextRequest(session, catalog);
         var before = ContextProjector.Project(original, limits, 0).Diagnostics.Before.EstimatedInputTokens;
         var started = DateTimeOffset.UtcNow;
         var calls = new List<ModelCall>();
@@ -91,7 +96,7 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
                     if (ContextProjector.Project(Build(), summaryLimits, 0).Diagnostics.Before.Exceeded && attempt > 0)
                         throw new SummaryTruncatedException();
                     var request = Build();
-                    var model = registrations.Catalog.Models[session.ModelId];
+                    var model = catalog.Models[session.ModelId];
                     var call = new ModelCall(attempt == 0 ? logicalCallId : Guid.NewGuid(), calls.Count, model.Provider, model.Name, DateTimeOffset.UtcNow)
                         { Purpose = "compaction", LogicalCallId = logicalCallId, Attempt = attempt + 1 };
                     using var modelSpan = AgentDiagnostics.Start(AgentOperation.Model, session.Id, runId, call.Id, operationId,
@@ -154,7 +159,7 @@ internal sealed class SessionContextManager(ISessionStore store, RuntimeRegistra
             }
             ct.ThrowIfCancellationRequested();
             next = session with { ContextSummary = new(summary, boundary, DateTimeOffset.UtcNow) };
-            var candidate = ContextRequest(next);
+            var candidate = ContextRequest(next, catalog);
             after = ContextProjector.Project(candidate.Request, candidate.Limits, 0).Diagnostics.Before.EstimatedInputTokens;
             if (after >= before) throw new ArgumentException("本次摘要未减少上下文，已保留原上下文。");
         }

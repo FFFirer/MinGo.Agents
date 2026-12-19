@@ -28,7 +28,8 @@ internal sealed class AgentSessionDirectory(AgentRuntime runtime)
         var effective = runtime.ForPlan(plan);
         if (string.IsNullOrWhiteSpace(modelId)) modelId = plan.Profile?.DefaultModel ?? modelId;
         AgentRuntime.CheckProfileModel(plan, modelId);
-        if (!registrations.Catalog.Models.TryGetValue(modelId, out var model))
+        var catalog = effective.Registrations.Catalog;
+        if (!catalog.Models.TryGetValue(modelId, out var model))
             throw new ArgumentException("Unknown model.");
         if (reasoningEffort is not null && !model.ReasoningEfforts.Contains(reasoningEffort))
             throw new ArgumentException("Unsupported model reasoning effort.", nameof(reasoningEffort));
@@ -37,7 +38,7 @@ internal sealed class AgentSessionDirectory(AgentRuntime runtime)
                 ReasoningEffort = reasoningEffort ?? model.DefaultReasoningEffort };
         if (plan.Profile is { } binding)
         {
-            var registration = effective.Registrations.Catalog.Providers[model.Provider];
+            var registration = catalog.Providers[model.Provider];
             var provider = registration.Resolver?.BindRoute(model.Name, null, plan.ToolNames.Count > 0).Provider ?? registration.Provider;
             var maximum = provider?.ContextLimits ?? ModelContextLimits.Default;
             if (binding.ContextTokens is { } context)

@@ -53,13 +53,12 @@ jobs:
           python tests/ServerSmoke/provider_expansion_smoke.py --server "$server"
           python tests/ServerSmoke/reconciliation_smoke.py --server "$server"
           python tests/ServerSmoke/registry_smoke.py --server "$server"
+          python tests/ServerSmoke/remote_agents_smoke.py --server "$server"
           python tests/ServerSmoke/skills_management_smoke.py --server "$server"
           python tests/ServerSmoke/skills_smoke.py --server "$server"
           python tests/ServerSmoke/telemetry_smoke.py --probe "$probe" --server "$server"
           python tests/ServerSmoke/workflow_tasks_smoke.py --server "$server"
           python tests/ServerSmoke/workspace_smoke.py --server "$server"
-          # remote_agents_smoke.py currently fails on the pre-existing remote usage ledger assertion
-          # (present before the architecture review); add it here once that defect is fixed.
 
   web:
     runs-on: ubuntu-latest

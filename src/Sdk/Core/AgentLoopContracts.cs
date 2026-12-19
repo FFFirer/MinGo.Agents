@@ -42,6 +42,8 @@ public sealed record AgentLoopResume(ToolContinuation Continuation, bool? Approv
 public sealed record AgentLoopEvent(string Type, string? Text = null)
 {
     public ToolExecution? Execution { get; init; }
+    /// <summary>Parsed, non-empty questions carried by interaction_required events.</summary>
+    public UserInput? UserInput { get; init; }
 }
 
 /// <summary>Execution state used by observers and durable checkpoints. Protocol-private data stays internal to hosts.</summary>

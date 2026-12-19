@@ -15,7 +15,12 @@ namespace MinGo.Agents.Providers.ExtensionsAI;
 /// the host passes declaration-only tools (<see cref="AgentToolExtensions.ToAIFunctionDeclaration"/>) or disables any
 /// FunctionInvokingChatClient layer. Conversation/continuation identifiers, private reasoning content and thought
 /// signatures are never replayed; sampling and response-format options not represented by ModelRequest are ignored.
-/// The wrapped provider lifetime is owned by the host and is not disposed by this adapter.</summary>
+/// The wrapped provider lifetime is owned by the host and is not disposed by this adapter.
+/// The adapter is fixed-model and has no routing capability: when constructed with a modelId, an explicit
+/// <see cref="ChatOptions.ModelId"/> for a different model throws <see cref="NotSupportedException"/> before the
+/// provider is invoked. When unbound, a requested <see cref="ChatOptions.ModelId"/> is never reported as the actual
+/// response model. Responses and final stream updates use the provider-reported response model when present and
+/// fall back to the bound constructor model; live deltas can only use that bound fallback.</summary>
 public sealed class ModelProviderChatClient : IChatClient
 {
     private readonly IModelProvider provider;
@@ -41,7 +46,7 @@ public sealed class ModelProviderChatClient : IChatClient
         var request = BuildRequest(messages, options);
         var response = await provider.CompleteAsync(request, null, cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The model provider returned no response.");
-        return ToResponse(response, options);
+        return ToResponse(response);
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
@@ -84,12 +89,12 @@ public sealed class ModelProviderChatClient : IChatClient
                 while (channel.Reader.TryRead(out var delta))
                 {
                     streamed = true;
-                    yield return new ChatResponseUpdate(ChatRole.Assistant, delta) { ModelId = options?.ModelId ?? defaultModelId };
+                    yield return new ChatResponseUpdate(ChatRole.Assistant, delta) { ModelId = defaultModelId };
                 }
             var (response, error) = await observed.ConfigureAwait(false);
             if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
             var message = response ?? throw new InvalidOperationException("The model provider returned no response.");
-            var modelId = EffectiveModelId(message, options);
+            var modelId = EffectiveModelId(message);
             var responseId = message.ModelResponse?.UpstreamId;
             if (!streamed && message.Text.Length > 0)
                 yield return new ChatResponseUpdate(ChatRole.Assistant, message.Text) { ModelId = modelId, ResponseId = responseId };
@@ -117,8 +122,17 @@ public sealed class ModelProviderChatClient : IChatClient
 
     public void Dispose() { }
 
+    void ValidateModelSelection(ChatOptions? options)
+    {
+        if (defaultModelId is null || string.IsNullOrWhiteSpace(options?.ModelId)) return;
+        if (!string.Equals(options!.ModelId, defaultModelId, StringComparison.Ordinal))
+            throw new NotSupportedException(
+                $"This ModelProviderChatClient is bound to '{defaultModelId}' and does not support routing to '{options.ModelId}'.");
+    }
+
     private ModelRequest BuildRequest(IEnumerable<ChatMessage> messages, ChatOptions? options)
     {
+        ValidateModelSelection(options);
         var system = new List<string>();
         if (!string.IsNullOrEmpty(options?.Instructions)) system.Add(options.Instructions);
         var mapped = new List<AgentMessage>();
@@ -251,26 +265,22 @@ public sealed class ModelProviderChatClient : IChatClient
         return result;
     }
 
-    private ChatResponse ToResponse(AgentMessage message, ChatOptions? options)
+    private ChatResponse ToResponse(AgentMessage message)
     {
         var contents = new List<AIContent>();
         if (message.Text.Length > 0) contents.Add(new TextContent(message.Text));
         foreach (var call in message.ToolCalls) contents.Add(ToFunctionCallContent(call));
         return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))
         {
-            ModelId = EffectiveModelId(message, options),
+            ModelId = EffectiveModelId(message),
             ResponseId = message.ModelResponse?.UpstreamId,
             FinishReason = ToFinishReason(message),
             Usage = ToUsageDetails(message.ModelResponse?.Usage)
         };
     }
 
-    private string? EffectiveModelId(AgentMessage message, ChatOptions? options)
-    {
-        if (!string.IsNullOrWhiteSpace(message.ModelResponse?.ResponseModel)) return message.ModelResponse!.ResponseModel;
-        if (!string.IsNullOrWhiteSpace(options?.ModelId)) return options!.ModelId;
-        return defaultModelId;
-    }
+    private string? EffectiveModelId(AgentMessage message) =>
+        !string.IsNullOrWhiteSpace(message.ModelResponse?.ResponseModel) ? message.ModelResponse!.ResponseModel : defaultModelId;
 
     private static FunctionCallContent ToFunctionCallContent(ToolCall call)
     {

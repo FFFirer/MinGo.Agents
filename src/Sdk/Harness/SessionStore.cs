@@ -9,7 +9,8 @@ public sealed class FileSessionStore : ISessionStore
     private readonly string directory;
     private readonly SemaphoreSlim gate;
 
-    public FileSessionStore(string directory, SemaphoreSlim? gate = null)
+    public FileSessionStore(string directory) : this(directory, null) { }
+    public FileSessionStore(string directory, SemaphoreSlim? gate)
     {
         this.directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(this.directory);

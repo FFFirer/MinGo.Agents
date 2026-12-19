@@ -35,14 +35,15 @@ internal sealed class AgentContextService(AgentRuntime runtime)
         if (session is null) return null;
         AgentRuntime.RequireLocal(session);
         if (session.Runs.Any(IsBlocking)) throw new SessionBusyException();
-        var model = runtime.Registrations.Catalog.Models.GetValueOrDefault(session.ModelId)
+        var effective = runtime.ForPlan(session.Plan);
+        var catalog = effective.Registrations.Catalog;
+        var model = catalog.Models.GetValueOrDefault(session.ModelId)
             ?? throw new InvalidOperationException("The session model is unavailable.");
         runtime.Options.Admission?.Enter(model.Provider);
         try
         {
-            var effective = runtime.ForPlan(session.Plan);
             await using var scope = await effective.Composition.OpenAsync();
-            var result = await new SessionContextManager(runtime.Store, effective.Registrations, effective.Options, scope.Pipeline).CompressAsync(session, "manual", ct);
+            var result = await new SessionContextManager(runtime.Store, effective.Registrations, effective.Options, scope.Pipeline).CompressAsync(session, "manual", ct, catalogSnapshot: catalog);
             if (result.Error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(result.Error).Throw();
             return result.Session;
         }

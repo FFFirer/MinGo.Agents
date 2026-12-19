@@ -20,9 +20,10 @@ internal sealed class AgentSessionConfiguration(AgentRuntime runtime)
                 throw new ArgumentException("Context configuration exceeds the saved profile budget.");
             if (limits is not null)
             {
-                if (!runtime.Registrations.Catalog.Models.TryGetValue(session.ModelId, out var model))
+                var catalog = runtime.ForPlan(session.Plan).Registrations.Catalog;
+                if (!catalog.Models.TryGetValue(session.ModelId, out var model))
                     throw new ArgumentException("The session model is unavailable.");
-                var registration = runtime.Registrations.Catalog.Providers[model.Provider];
+                var registration = catalog.Providers[model.Provider];
                 var provider = registration.Resolver is { } resolver
                     ? resolver.BindRoute(model.Name, session.Route, session.Plan.ToolNames.Count > 0).Provider
                     : registration.Provider;
@@ -56,7 +57,7 @@ internal sealed class AgentSessionConfiguration(AgentRuntime runtime)
         runtime.MutateSessionAsync(id, expectedRevision, session =>
         {
             AgentRuntime.CheckProfileModel(session.Plan, modelId);
-            var catalog = runtime.Registrations.Catalog;
+            var catalog = runtime.ForPlan(session.Plan).Registrations.Catalog;
             if (!catalog.Models.TryGetValue(modelId, out var model))
                 throw new ArgumentException("Unknown model.");
             var preferences = session.ModelPreferences.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal);

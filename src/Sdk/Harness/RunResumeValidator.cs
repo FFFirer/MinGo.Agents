@@ -91,7 +91,7 @@ internal sealed class RunResumeValidator(HarnessOptions options)
             Provider = new { registration.Id, registration.Revision },
             Plan = preset,
             Tools = allowedTools.OrderBy(entry => entry.Key, StringComparer.Ordinal)
-                .Select(entry => new { entry.Key, entry.Value.Revision, entry.Value.Definition }).ToArray()
+                .Select(entry => new { entry.Key, entry.Value.Revision, entry.Value.Semantics.Kind, entry.Value.Definition }).ToArray()
         });
 
         // Builder already binds every actual policy in Pipeline. Host callbacks use declarative
@@ -108,9 +108,23 @@ internal sealed class RunResumeValidator(HarnessOptions options)
             });
         // Legacy stage-4 IL-fingerprint approval identifier kept only as a compatibility fallback.
         // Expiry: retire with the next composition schema version (target 2027-06-30).
+        // Tool Kind is now part of the fingerprint. Fingerprints persisted before Kind was bound lack
+        // that information and are intentionally rejected: recomputing them cannot prove that the
+        // tool semantics stayed the same. The only exception is the isolated v0.2.0-rc.3 simple
+        // builder approval compatibility below, which is accepted only when the old pipeline and
+        // full old hash can be recomputed exactly with standard tools, ordinary approval and no
+        // extra callbacks/Skill/Profile; all other older paused/reconciliation runs must be recreated.
         const string stage4Approval = "MinGo.Agents.Harness.HarnessBuilder+<>c__DisplayClass41_0:Boolean <Build>b__3(MinGo.Agents.Core.ToolCall):5214C5A88EB90649716EAA49A729906203AAB3B46220A6E847B3AB491CD1068F";
         var compatibleLegacy = skill is null && previous is not null && preset.Profile is null && options.BuilderApproval &&
             previous.CompositionHash == Hash(stage4Approval);
+        // v0.2.0-rc.3 simple builders recorded an IL-based pipeline identity and a tool list without
+        // Kind. Only exact recomputation from the current simple builder/approval delegates and
+        // standard tools is accepted; the pre-fix HEAD sequence-based approval:N@1 identity is
+        // ambiguous between different policies and is deliberately never accepted.
+        if (!compatibleLegacy && previous is not null && previous.CompositionHash != compositionHash &&
+            LegacyCompositionCompatibility.TryComputeHash(options, previous, preset, registration, allowedTools, skill, out var legacyHash) &&
+            previous.CompositionHash == legacyHash)
+            compatibleLegacy = true;
         if (previous is not null && previous.CompositionHash != compositionHash && !compatibleLegacy)
             throw new InvalidOperationException(previous.CompositionHash is null
                 ? "This legacy run has no composition identity and cannot be resumed safely. Its history remains available."

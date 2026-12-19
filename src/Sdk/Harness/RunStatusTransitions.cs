@@ -29,17 +29,19 @@ internal static class RunStatusTransitions
     };
 
     internal static PauseTransition? ForPause(AgentRun run, AgentLoopSnapshot snapshot, string eventType,
-        Guid interactionId, DateTimeOffset now)
+        Guid interactionId, DateTimeOffset now, UserInput? question = null)
     {
         var budgetPaused = eventType == "run_paused";
         var waiting = budgetPaused ? snapshot.Progress : snapshot.Continuation;
         if (waiting is null) return null;
         if (budgetPaused) return new(null, "paused", null, "tool_budget", waiting);
         var asking = eventType == "interaction_required";
+        if (asking && question is not { Questions: { Length: > 0 } })
+            throw new ArgumentException("Question interactions require parsed, non-empty questions.", nameof(question));
         var tool = waiting.Pending[0];
         var interaction = new HumanInteraction(interactionId, asking ? "question" : "approval",
             checked(run.Revision + 1), tool.OperationId, tool.ArgumentsHash, tool.Call.Name, now,
-            asking ? UserInput.Parse(tool.Call.Arguments) : null);
+            asking ? question : null);
         return new(interaction, "waiting_for_human", asking ? null : interactionId, null, waiting);
     }
 
