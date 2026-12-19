@@ -25,7 +25,7 @@
 | AR-09 | 静态状态收敛 | P2 | 小 | ✅ 已完成 |
 | AR-10 | 运行时注册表原子改写 | P2 | 小 | ✅ 已完成 |
 | AR-11 | 读时投影语义显式化 | P2 | 小 | ✅ 已完成 |
-| AR-16 | AIFunction / IChatClient 双向适配 | P3 | 大 | 待办 |
+| AR-16 | AIFunction / IChatClient 双向适配 | P3 | 大 | ✅ 已完成 |
 | AR-17 | 测试迁移到标准框架 | P3 | 大 | 待办 |
 
 ## 二 · 推进顺序与回归基线
@@ -358,13 +358,21 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 
 ## 七 · P3 中期
 
-### AR-16 AIFunction / IChatClient 双向适配
+### AR-16 AIFunction / IChatClient 双向适配 ✅
 
-现状：桥接是单向的（`IChatClient` → Core）且是功能子集。
+完成内容：
 
-改动：`AgentTool → AIFunction`；`AIFunction → AgentTool`；`IModelProvider → IChatClient` 包装，使 MinGo provider 可作为 `ChatClientAgent` 内核接入 MAF 工作流。
+1. **`AgentTool → AIFunction`**：`AgentToolExtensions.ToAIFunction` 返回可调用 `AIFunction`（名称/描述/克隆 JSON Schema，`AIFunctionArguments` → JSON 对象，取消透传，结果文本/JSON 归一为字符串）；`ToAIFunctionDeclaration` 返回不可执行 `AIFunctionDeclaration`。`ChatClientModelProvider` 复用该声明工厂，仍只向借入客户端暴露声明（`ChatClientContracts` 断言 `is AIFunctionDeclaration and not AIFunction` 保持通过）。
+2. **`AIFunction → AgentTool`**：`AgentToolExtensions.ToAgentTool` 包装 `AIFunction` 为标准语义、修订 `"1"` 的 MinGo `AgentTool`；非对象参数拒绝，取消透传，`AIFunctionFactory` 返回的 `JsonElement` 字符串解包为纯文本，经 MinGo 运行时循环执行并保留工具调用关联。
+3. **`IModelProvider → IChatClient`**：新增 `ModelProviderChatClient : IChatClient`，无状态包装任意 `IModelProvider`（可作 `ChatClientAgent` 内核）：合并 `Instructions` 与 system 消息为 `SystemPrompt`；映射 user/assistant/tool 消息、`FunctionCallContent`/`FunctionResultContent`、附件 `DataContent`、工具声明（仅 `AIFunctionDeclaration`，拒绝重复名/其他工具）、`MaxOutputTokens`、`ReasoningOptions.Effort`（`none/low/medium/high/xhigh`）；非流式与流式返回文本、函数调用、`UsageContent`、`ModelId`/`ResponseId`/`FinishReason`，`GetService` 暴露自身与 `ChatClientMetadata`。不回放 `ConversationId`/`ContinuationToken`/`TextReasoningContent`/`ThoughtSignature`，不执行工具；提供者 `onDelta` 为空时返回完整文本。文档明确：MinGo 循环拥有工具执行权时须禁用 `FunctionInvokingChatClient` 或只暴露 `AIFunctionDeclaration`。
+4. **文档**：更新 `src/Sdk/Providers.ExtensionsAI/README.md` 与 `docs/provider-expansion.md`（双向适配小节及验收说明）。
 
-关键约束：MinGo 循环拥有工具执行权；桥接到 `ChatClientAgent` 时必须禁用 `FunctionInvokingChatClient` 或只暴露 `AIFunctionDeclaration`（现有 ChatClientContracts 已断言该点）。
+证据：
+
+- 新增 `tests/CoreContracts/ExtensionsAIBridgeContracts.cs`（并在 `--provider-expansion-only` 与主流程运行）：覆盖 `AgentTool ↔ AIFunction` 元数据、参数/空参数/取消/声明不可调用；`AIFunctionFactory` 函数经 MinGo 循环执行一次且保留 CallId；`ModelProviderChatClient` 非流式/流式文本增量、函数调用、usage（含 cache-read/reasoning）、模型/响应 ID、结束原因、系统指令合并、预算/推理档位、工具历史/错误标志/附件映射、未知 usage 不造值、流式取消、缓冲回退、拒绝非声明工具/重复工具/孤立工具消息/未知内容、`GetService` 元数据。
+- `dotnet build MinGo.Agents.slnx -c Release` → 0 警告 0 错误。
+- `dotnet run --project tests/CoreContracts -c Release` → 退出码 0，输出 `7D ExtensionsAI bridge: AgentTool<->AIFunction and IModelProvider->IChatClient streaming, tool history, usage, cancellation and error paths passed.`（含 7C `ChatClientContracts`）。
+- `python tests/ServerSmoke/provider_expansion_smoke.py --server <Server.dll>` → 退出码 0。
 
 ### AR-17 测试迁移到标准框架
 
@@ -397,4 +405,5 @@ python tests/ProfileCompatibility/verify.py          # 预设兼容
 | AR-07 | 已完成（2026-12-19） | HarnessCallbackIdentity 改为组件 ID@版本:语义哈希声明式身份，删除 IL 指纹与别名；HarnessOptions/Builder 声明宿主回调组件；删除 ApplicationCompositionIdentity 与 --callback-identities 入口；legacy stage-4 常量标注失效期限；新增 CompositionIdentityContracts；构建 0 警告，CoreContracts、smoke/interaction/skills/profiles 通过 |
 | AR-10 | 已完成（2026-12-19） | RuntimeRegistrations 改为单一不可变快照（ReadOnlyDictionary + Volatile.Read/Write）与 Replace 单一替换路径；BuildCore 将根 Gate 共享给 profile 运行时；SetTools/SetModelCatalog/AttachProfiles 锁内先校验后统一提交；profileRuntimes 改为不可变快照；新增 RuntimeRegistrationContracts 并发校验；构建 0 警告，CoreContracts、smoke/profiles 通过 |
 | AR-11 | 已完成（2026-12-19） | 选择方案 (b)：保持读时投影并显式标注"派生状态、不持久"；RunRecovery/AgentSessionDirectory/AgentRuntime/ISessionStore 补充契约注释；harness-execution-policies.md 新增"中断恢复读投影"小节并更新 README；InterruptedAndUnknownRecovery 增加幂等、List/Get 一致与存储未持久化断言；构建 0 警告，CoreContracts 退出码 0 |
-| 其余（AR-16、AR-17） | 未开始 | — |
+| AR-16 | 已完成（2026-12-19） | 新增 AgentToolExtensions（ToAIFunction/ToAIFunctionDeclaration/ToAgentTool）与 ModelProviderChatClient（IModelProvider→IChatClient 无状态流式包装）；声明式声明工厂复用；扩展 README 与 provider-expansion 文档；新增 ExtensionsAIBridgeContracts；构建 0 警告，CoreContracts 与 provider_expansion 冒烟通过 |
+| 其余（AR-17） | 未开始 | — |

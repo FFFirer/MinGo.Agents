@@ -59,7 +59,7 @@ public sealed class ChatClientModelProvider : IModelProvider, IDisposable
             messages.Add(new(new ChatRole(message.Role), contents));
         }
         var options = new ChatOptions { ModelId = model, MaxOutputTokens = request.MaxOutputTokens,
-            Tools = request.Tools.Select(tool => (AITool)new Declaration(tool)).ToList() };
+            Tools = request.Tools.Select(tool => (AITool)AgentToolExtensions.CreateDeclaration(tool)).ToList() };
         var text = new StringBuilder(); var resultCalls = new Dictionary<string, ToolCall>(StringComparer.Ordinal);
         ModelUsage? usage = null; string? responseModel = null, responseId = null, finish = null; double? firstOutput = null;
         var started = Stopwatch.GetTimestamp();
@@ -103,11 +103,4 @@ public sealed class ChatClientModelProvider : IModelProvider, IDisposable
             ModelResponse = new(usage, responseModel, responseId, finish, firstOutput) };
     }
     public void Dispose() { if (Interlocked.Exchange(ref disposed, 1) == 0 && ownsClient) client.Dispose(); }
-    private sealed class Declaration(AgentToolDefinition definition) : AIFunctionDeclaration
-    {
-        private readonly JsonElement schema = definition.Parameters.Clone();
-        public override string Name => definition.Name;
-        public override string Description => definition.Description;
-        public override JsonElement JsonSchema => schema;
-    }
 }

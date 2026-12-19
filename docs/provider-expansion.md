@@ -80,8 +80,17 @@ UsageContent 按 Microsoft 流更新的增量约定累加，输入/输出/cache-
 
 宿主更换 client、模型或固定策略时，须按原注册契约递增 `ModelProviderRegistration.Revision`，使不兼容的旧运行在恢复前拒绝。适配器无法推断借入客户端的内部配置或捕获状态。
 
+### 双向适配（AR-16）
+
+在 `ChatClientModelProvider`（`IChatClient` → Core）之外，`Providers.ExtensionsAI` 增加反向包装与工具桥接：
+
+- `AgentToolExtensions.ToAIFunction(AgentTool)` → 可调用 `AIFunction`：保留名称、描述、克隆后的 JSON Schema，参数从 `AIFunctionArguments` 序列化为 JSON 对象后交给 MinGo 工具委托，取消透传，文本/JSON 结果归一为字符串。`ToAIFunctionDeclaration(AgentTool)` 只返回不可执行的 `AIFunctionDeclaration`。`AIFunction.ToAgentTool()` 包装 `AIFunction` 为 MinGo `AgentTool`（标准语义、修订 `"1"`），由 MinGo 循环执行，结果归一为文本；非对象参数被拒绝。
+- `new ModelProviderChatClient(IModelProvider, modelId?, providerName?)` 实现 `IChatClient`：`GetResponseAsync` / `GetStreamingResponseAsync` 将 `ChatOptions.Instructions` 与 `ChatRole.System` 消息合并为 `ModelRequest.SystemPrompt`，映射 user/assistant/tool 消息（保留工具 CallId、调用名、参数、错误标志和附件 `DataContent`），只接受 `AIFunctionDeclaration` 工具并拒绝重复名称或其他 `AITool`，映射 `MaxOutputTokens` 与 `ReasoningOptions.Effort`（`none/low/medium/high/xhigh`）。返回与流式输出映射文本增量、`FunctionCallContent`、`UsageContent`、响应 `ModelId`/`ResponseId` 和 `FinishReason`；`GetService` 暴露自身与 `ChatClientMetadata`。提供者忽略 `onDelta` 时仍返回完整文本。
+- 无状态边界：不回放 `ConversationId`、`ContinuationToken`、`TextReasoningContent` 或 `ThoughtSignature`；`ModelRequest` 无对应字段的采样/响应格式选项被忽略；提供者生命周期归宿主，`ModelProviderChatClient.Dispose` 不释放提供者。
+- 工具执行权约束：`ChatClientModelProvider` 继续只暴露不可执行 `AIFunctionDeclaration`（`ChatClientContracts` 已断言）。当 MinGo 循环拥有工具执行权时，`ChatClientAgent` 等外部管线应禁用 `FunctionInvokingChatClient`，或只传入 `ToAIFunctionDeclaration()` / `AIFunction.AsDeclarationOnly()`，避免外部层重复执行工具。`ModelProviderChatClient` 自身只转发声明并把工具调用返回调用方，绝不执行工具。
+
 ## 验收与限制
 
-`ProviderExpansionContracts` 分别验收 7A/7B，`ChatClientContracts` 验收 7C。`provider_expansion_smoke.py` 对 JSON/SQLite 启动真实 Server，验证地域目录、加密凭据接口、分页/失败保留、容量来源与网关隔离、审批重启私有续传及公开脱敏、能力刷新保留预算。全部模型调用使用本地离线夹具；真实供应商地域密钥、网络权限和计费联调未执行，需部署方另行验证。
+`ProviderExpansionContracts` 分别验收 7A/7B，`ChatClientContracts` 与 `ExtensionsAIBridgeContracts` 验收 7C/7D（含 AIFunction 双向适配与 `IModelProvider → IChatClient` 包装）。`provider_expansion_smoke.py` 对 JSON/SQLite 启动真实 Server，验证地域目录、加密凭据接口、分页/失败保留、容量来源与网关隔离、审批重启私有续传及公开脱敏、能力刷新保留预算。全部模型调用使用本地离线夹具；真实供应商地域密钥、网络权限和计费联调未执行，需部署方另行验证。
 
 复现命令和最终结论见 [阶段 7 计划记录](capability-gap-implementation-plan.md#阶段-7--供应商与模型接入补充)。

@@ -86,6 +86,7 @@ if (args is ["--provider-expansion-only"])
         await ProviderExpansionContracts.DashScopeAsync();
         await ProviderExpansionContracts.CatalogAsync();
         await ChatClientContracts.VerifyAsync();
+        await ExtensionsAIBridgeContracts.VerifyAsync();
     }
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     return;
@@ -101,6 +102,7 @@ await ExtensionContracts.VerifyAsync();
 await ProviderExpansionContracts.DashScopeAsync();
 await ProviderExpansionContracts.CatalogAsync();
 await ChatClientContracts.VerifyAsync();
+await ExtensionsAIBridgeContracts.VerifyAsync();
 await ContextContracts.VerifyAsync();
 await SessionContextContracts.VerifyAsync();
 await MultimodalContracts.VerifyAsync();
